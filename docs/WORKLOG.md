@@ -39,7 +39,26 @@
   - `UpdateAgent.Agent-Setup-0.1.50-x64.exe`: `cae43cf4227b306f762a8fc8d7bfe41c3b0cd116dcfa415ca7696fc3f657a5c4`
   - `UpdateAgent.LabManager-Setup-0.1.50-x64.exe`: `fe862fdeb6af0f127e5799ac5b0f4fa995c56258fceaa31de89525e716ff421f`
   - `UpdateAgent.Agent-0.1.50-x64.msi`: `54e6d9dc38bbd80b82dd4788b56ec017755da4c366024a0c163af42f3ea9cd1f`
-- 게시 후 Release 자산 3개(EXE 2개 + MSI 1개)와 최종 SHA-256을 아래 릴리스 항목에 기록합니다.
+- CI: `46237834629` 성공(테스트·인스톨러·MSI·릴리스 생성 전체 통과).
+- 게시 Release: https://github.com/ahbiyout-all/WinAutoUpdate/releases/tag/v0.1.50 (자산 3개: EXE 2개 + MSI 1개).
+- 최종 SHA-256(GitHub 자산 digests 및 릴리스 노트 대조 완료):
+  - `UpdateAgent.Agent-Setup-0.1.50-x64.exe`: `3f246c8553236acb117a86c8c78cbb225ebe43e8158d6eff3165ef36694151e6`
+  - `UpdateAgent.LabManager-Setup-0.1.50-x64.exe`: `a0922ae2a8b7325d06833ff99a8bc14149e49e090563175d7f9eb77ed9fdc674`
+  - `UpdateAgent.Agent-0.1.50-x64.msi`: `16921406e3a1af4287f992b764558d26df4cb924c361237496f894dd9936d491`
+- 릴리스 노트 한글 정상(UTF-8 직접 디코드, 한글 378자/`?` 0개/U+FFFD 0개), 토큰 원문 없음.
+
+### 게시 검증 자아성찰 10회 요약
+
+1. **요청 반영**: INI 주소 표시와 수동 입력이라는 요청이 화면·검증·문서에 모두 반영됐습니다.
+2. **초기값 출처**: 명령줄/INI/기존 설정/기본값 순서가 화면 설명에도 그대로 드러납니다.
+3. **불완전 INI**: 주소 키가 없는 INI에서 기본값으로 조용히 넘어가지 않는 경로를 유지했습니다.
+4. **무인 경로**: `/VERYSILENT`에서 새 화면을 건너뛰어 기존 배포 자동화가 변경되지 않았습니다.
+5. **우선순위**: 대화형 수정값이 최종 URL로 적용되고 값이 비면 fail-closed가 확인됐습니다.
+6. **컴파일 검증**: Inno Setup이 새 페이지 코드를 오류 없이 컴파일했습니다.
+7. **테스트**: 573/573 통과, `git diff --check` clean, BOM 규칙과 토큰 스캔 0건을 재확인했습니다.
+8. **자산 수**: EXE 2개 + MSI 1개만 게시됐고 해시가 노트와 일치합니다.
+9. **인코딩**: 노트 UTF-8 직접 디코드 결과 한글 378자, 깨진 문자 0개입니다.
+10. **한계**: 실제 대화형 설치 화면은 사용자가 교사 PC/학생 PC에서 최종 확인해야 합니다.
 
 ---
 
