@@ -52,7 +52,13 @@
   - `UpdateAgent.Agent-Setup-0.1.49-x64.exe`: `25ce4822a208349aee061c639042d765364083e7aa1246813cf1236071781f04`
   - `UpdateAgent.LabManager-Setup-0.1.49-x64.exe`: `5286e79914800734cc3eec750036520494dbd3dc6e7a479af809a88215ec26af`
   - `UpdateAgent.Agent-0.1.49-x64.msi`: `147637e03cfb58563da286e04ba0d3cc84e4312d3f97f95d27f0f59efc5ffa29`
-- 게시 후 Release 자산 3개(EXE 2개 + MSI 1개)와 최종 SHA-256을 아래 릴리스 항목에 기록합니다.
+- CI: `46235245240` 성공(테스트·인스톨러·MSI·릴리스 생성 전체 통과).
+- 게시 Release: https://github.com/ahbiyout-all/WinAutoUpdate/releases/tag/v0.1.49 (자산 3개: EXE 2개 + MSI 1개).
+- 최종 SHA-256(GitHub 자산 digests 및 릴리스 노트 대조 완료):
+  - `UpdateAgent.Agent-Setup-0.1.49-x64.exe`: `50a6d97f6c27ac0f72d003b17fd64d5eccb0dd64d4532692c2a0e49876fa9966`
+  - `UpdateAgent.LabManager-Setup-0.1.49-x64.exe`: `7a22c2375044793e327a648a10d1b99bc28ecf99e4c30e6584693d92aeb7af6d`
+  - `UpdateAgent.Agent-0.1.49-x64.msi`: `9efba5258157cb3c771227d39a66ff34bda5f810b80a00ab481d0b4e079dc7d7`
+- 릴리스 노트 한글 정상(UTF-8 직접 디코드), 토큰 원문 없음.
 
 ---
 
