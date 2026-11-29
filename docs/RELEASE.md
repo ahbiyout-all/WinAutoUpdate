@@ -160,6 +160,9 @@ scripts\github-push.bat -Bump patch
 릴리스 노트를 갱신합니다. 수동 실행은 워크플로에서 태그를 따로 push하지 않고
 `gh release create --target <커밋>`으로 태그를 생성하므로, 같은 워크플로가 태그 이벤트로 중복 실행되지 않습니다.
 릴리스 노트의 '주요 변경 사항'은 **이전 태그를 기준으로** 그 이후 커밋 제목에서 자동 생성됩니다(고정 문구 사용 금지).
+Windows PowerShell 5.1에서 `gh`/`git` 출력을 파이프로 읽어 노트를 다시 저장하면 한글이 `?`로 깨질 수 있습니다.
+수동으로 노트를 갱신할 때는 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`를 먼저 설정하거나,
+워크플로가 생성한 `release-notes.md`를 그대로 사용하세요.
 
 ### 러너 구성
 
