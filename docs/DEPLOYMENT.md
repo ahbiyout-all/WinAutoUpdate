@@ -656,7 +656,7 @@ Invoke-RestMethod `
 일부 목록을 전체로 오인하지 않게 합니다. 없는 값은 빈 문자열이 아니라
 `없음`/`확인 불가`로 표시하고, 에이전트 보고값이 있으면 추정값보다 우선합니다.
 
-관측 로그는 `%LOCALAPPDATA%\UpdateAgent\LabManager\logs\observability.jsonl`에
+관측 로그는 `%PROGRAMDATA%\UpdateAgent\LabManager\logs\observability.jsonl`에
 JSONL 한 줄 이벤트(UTC 시각, 수준, 이벤트명, 작업/에이전트 ID, 상관관계 ID)로
 기록됩니다. 현재 파일은 256 KiB를 넘으면 회전되어 `observability.1.jsonl`부터
 최대 5개까지 보관되고 기존 콘솔/일반 파일 로깅은 그대로 유지됩니다. 디렉터리에
@@ -728,14 +728,14 @@ Invoke-RestMethod `
 
 교사가 대시보드의 **지금 회전** 버튼(또는 관리자 토큰이 필요한
 `POST /api/admin/token/rotate`)을 누르면 자동 설정과 무관하게 즉시 회전합니다.
-새 토큰은 교사 PC의 `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.json`
+새 토큰은 교사 PC의 `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.json`
 **첫 줄**에 원자적 이동과 ACL 제한을 유지하며 기록됩니다. 서버 응답에는 새 토큰이
 없으므로, 교사는 이 설정 파일에서 새 토큰을 안전하게 확인한 뒤 대시보드에 **다시 입력**해야
 합니다. 이전 토큰은 브라우저 저장소에서 지워지며 그대로 계속 사용되지 않습니다.
 수동으로 정한 토큰을 GitHub 시크릿/보관소에 다시 등록할 때도 값 자체를 로그나 이슈에
 붙여넣지 마세요.
 
-감사 기록은 두 곳에 남습니다. `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에는
+감사 기록은 두 곳에 남습니다. `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에는
 `token-rotated` 이벤트와 SHA-256 지문 앞 12자리만 기록되고, LabManager DB의 감사에는
 토큰 값 없이 `token-rotate`가 기록됩니다. 실패하면 이전 토큰을 같은 원자적 경로로 되돌리고
 `rolled-back`을 남기며, 복구까지 실패하면 인증을 중단합니다(fail-closed).

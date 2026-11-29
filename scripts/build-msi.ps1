@@ -191,17 +191,20 @@ $ProductVersion = ConvertTo-MsiProductVersion $ProductVersion
 $serviceSource       = Join-Path $PublishRoot "agent\service"
 $sessionHelperSource = Join-Path $PublishRoot "agent\sessionhelper"
 $agentDesktopSource  = Join-Path $PublishRoot "agent\desktop"
+$agentTraySource     = Join-Path $PublishRoot "agent\tray"
 $cliSource           = Join-Path $PublishRoot "cli"
 
 Assert-PublishFolder $serviceSource "UpdateAgent.Service.exe"
 Assert-PublishFolder $sessionHelperSource "UpdateAgent.SessionHelper.exe"
 Assert-PublishFolder $agentDesktopSource "UpdateAgent.Agent.Desktop.exe"
+Assert-PublishFolder $agentTraySource "UpdateAgent.Tray.exe"
+Assert-PublishFolder $agentTraySource "UpdateAgent.Agent.ico"
 Assert-PublishFolder $cliSource "UpdateAgent.Cli.exe"
 # 공통 Guard DLL도 게시 폴더에 있어야 MSI 페이로드에 포함된다.
 Assert-PublishFolder $serviceSource "UpdateAgent.Guards.dll"
 
 $runtimeMode = if ($FrameworkDependent) { "framework-dependent" } else { "self-contained" }
-foreach ($source in @($serviceSource, $sessionHelperSource, $agentDesktopSource, $cliSource)) {
+foreach ($source in @($serviceSource, $sessionHelperSource, $agentDesktopSource, $agentTraySource, $cliSource)) {
     Assert-PackageLayout -Path $source `
         -ExpectFrameworkDependent:$FrameworkDependent -Label $source | Out-Null
 }
@@ -234,6 +237,7 @@ $folders = @(
     [pscustomobject]@{ Source = $serviceSource;       Destination = (Join-Path $StagingRoot "agent\service") }
     [pscustomobject]@{ Source = $sessionHelperSource; Destination = (Join-Path $StagingRoot "agent\sessionhelper") }
     [pscustomobject]@{ Source = $agentDesktopSource;  Destination = (Join-Path $StagingRoot "agent\desktop") }
+    [pscustomobject]@{ Source = $agentTraySource;     Destination = (Join-Path $StagingRoot "agent\tray") }
     [pscustomobject]@{ Source = $cliSource;           Destination = (Join-Path $StagingRoot "cli") }
 )
 

@@ -27,7 +27,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.48"
+  #define AppVersion "0.1.49"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -97,6 +97,7 @@ Source: "{#StageRoot}\Service\*"; DestDir: "{app}\Service"; Excludes: "appsettin
 Source: "{#StageRoot}\Service\appsettings.json"; DestDir: "{app}\Service"; Flags: onlyifdoesntexist
 Source: "{#StageRoot}\SessionHelper\*"; DestDir: "{app}\SessionHelper"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageRoot}\Desktop\*"; DestDir: "{app}\Desktop"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageRoot}\Tray\*"; DestDir: "{app}\Tray"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageRoot}\Cli\*"; DestDir: "{app}\Cli"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 첫 설치에서만 읽는 내장 토큰. 설치 폴더에는 복사하지 않는다.
 Source: "{#StageRoot}\agent-token.txt"; Flags: dontcopy
@@ -106,14 +107,18 @@ Source: "{#StageRoot}\agent-token.txt"; Flags: dontcopy
 Type: filesandordirs; Name: "{app}\Service"
 Type: filesandordirs; Name: "{app}\SessionHelper"
 Type: filesandordirs; Name: "{app}\Desktop"
+Type: filesandordirs; Name: "{app}\Tray"
 Type: filesandordirs; Name: "{app}\Cli"
 
 [Icons]
 Name: "{group}\UpdateAgent 상태 확인"; Filename: "{app}\Desktop\UpdateAgent.Agent.Desktop.exe"; WorkingDir: "{app}\Desktop"; IconFilename: "{app}\Desktop\UpdateAgent.Agent.Desktop.exe"
 Name: "{autodesktop}\UpdateAgent 상태 확인"; Filename: "{app}\Desktop\UpdateAgent.Agent.Desktop.exe"; WorkingDir: "{app}\Desktop"; IconFilename: "{app}\Desktop\UpdateAgent.Agent.Desktop.exe"; Tasks: desktopicon
+; 모든 사용자 로그온 시 트레이 아이콘을 시작한다(세션별 중복 실행은 앱이 방지).
+Name: "{commonstartup}\UpdateAgent 상태"; Filename: "{app}\Tray\UpdateAgent.Tray.exe"; Parameters: "--mode=agent"; WorkingDir: "{app}\Tray"; IconFilename: "{app}\Tray\UpdateAgent.Agent.ico"
 
 [Run]
 Filename: "{app}\Desktop\UpdateAgent.Agent.Desktop.exe"; WorkingDir: "{app}\Desktop"; Description: "UpdateAgent 상태 확인"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\Tray\UpdateAgent.Tray.exe"; Parameters: "--mode=agent"; WorkingDir: "{app}\Tray"; Description: "UpdateAgent 트레이 아이콘"; Flags: postinstall nowait skipifsilent
 
 [Code]
 var
@@ -376,6 +381,7 @@ begin
 
   Result := True;
   if not KillAndWait('UpdateAgent.SessionHelper.exe') then Result := False;
+  if not KillAndWait('UpdateAgent.Tray.exe') then Result := False;
   if not KillAndWait('UpdateAgent.Agent.Desktop.exe') then Result := False;
   if not KillAndWait('UpdateAgent.Cli.exe') then Result := False;
   if not KillAndWait('UpdateAgent.Service.exe') then Result := False;

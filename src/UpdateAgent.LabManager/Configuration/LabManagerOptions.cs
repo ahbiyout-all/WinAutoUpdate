@@ -18,7 +18,14 @@ public sealed class LabManagerOptions
     /// </summary>
     public bool AllowDefaultTokens { get; set; }
 
-    /// <summary>SQLite 데이터베이스 경로. 비어 있으면 %LOCALAPPDATA% 아래에 만든다.</summary>
+    /// <summary>
+    /// 데이터/로그/런타임 토큰 루트. Windows 서비스는 사용자 프로필이 아닌
+    /// %PROGRAMDATA%를 사용하므로 설치 프로그램이 공유 경로를 지정한다.
+    /// 비어 있으면 %LOCALAPPDATA% 아래를 사용한다(개발용 기본).
+    /// </summary>
+    public string? DataDirectory { get; set; }
+
+    /// <summary>SQLite 데이터베이스 경로. 비어 있으면 <see cref="DataDirectory"/> 아래에 만든다.</summary>
     public string? DatabasePath { get; set; }
 
     /// <summary>에이전트가 이 시간(초) 안에 체크인하면 온라인으로 표시한다.</summary>
@@ -40,6 +47,19 @@ public sealed class LabManagerOptions
     /// </summary>
     public TokenRotationOptions TokenRotation { get; set; } = new();
 
+    public string ResolveDataDirectory()
+    {
+        if (!string.IsNullOrWhiteSpace(DataDirectory))
+        {
+            return Path.GetFullPath(DataDirectory);
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "UpdateAgent",
+            "LabManager");
+    }
+
     public string ResolveDatabasePath()
     {
         if (!string.IsNullOrWhiteSpace(DatabasePath))
@@ -47,11 +67,7 @@ public sealed class LabManagerOptions
             return Path.GetFullPath(DatabasePath);
         }
 
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "UpdateAgent",
-            "LabManager");
-        return Path.Combine(root, "labmanager.db");
+        return Path.Combine(ResolveDataDirectory(), "labmanager.db");
     }
 }
 

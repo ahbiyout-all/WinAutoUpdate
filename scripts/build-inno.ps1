@@ -350,12 +350,15 @@ if (-not (Test-Path -LiteralPath $noticeRtf)) { throw "License notice not found:
 $serviceSource       = Join-Path $PublishRoot "agent\service"
 $sessionHelperSource = Join-Path $PublishRoot "agent\sessionhelper"
 $agentDesktopSource  = Join-Path $PublishRoot "agent\desktop"
+$agentTraySource     = Join-Path $PublishRoot "agent\tray"
 $cliSource           = Join-Path $PublishRoot "cli"
 $labManagerSource    = Join-Path $PublishRoot "labmanager"
+$labManagerTraySource = Join-Path $PublishRoot "labmanager\tray"
 
-$requiredSources = @($serviceSource, $sessionHelperSource, $agentDesktopSource, $cliSource)
+$requiredSources = @($serviceSource, $sessionHelperSource, $agentDesktopSource, $agentTraySource, $cliSource)
 if (-not $AgentOnly) {
     $requiredSources += $labManagerSource
+    $requiredSources += $labManagerTraySource
 }
 
 if (-not $NoPublish) {
@@ -382,6 +385,8 @@ if (-not $NoPublish) {
 Assert-PublishFolder $serviceSource "UpdateAgent.Service.exe"
 Assert-PublishFolder $sessionHelperSource "UpdateAgent.SessionHelper.exe"
 Assert-PublishFolder $agentDesktopSource "UpdateAgent.Agent.Desktop.exe"
+Assert-PublishFolder $agentTraySource "UpdateAgent.Tray.exe"
+Assert-PublishFolder $agentTraySource "UpdateAgent.Agent.ico"
 Assert-PublishFolder $cliSource "UpdateAgent.Cli.exe"
 # 공통 Guard DLL은 실행 파일의 게시 폴더에 복사되어야 한다.
 Assert-PublishFolder $serviceSource "UpdateAgent.Guards.dll"
@@ -389,6 +394,8 @@ if (-not $AgentOnly) {
     Assert-PublishFolder $labManagerSource "UpdateAgent.Guards.dll"
     Assert-PublishFolder $labManagerSource "UpdateAgent.LabManager.exe"
     Assert-PublishFolder $labManagerSource "UpdateAgent.LabManager.Desktop.exe"
+    Assert-PublishFolder $labManagerTraySource "UpdateAgent.Tray.exe"
+    Assert-PublishFolder $labManagerTraySource "UpdateAgent.LabManager.ico"
 }
 
 $runtimeMode = if ($FrameworkDependent) { "framework-dependent" } else { "self-contained" }
@@ -423,10 +430,12 @@ $stageFolders = @(
     [pscustomobject]@{ Source = $serviceSource;       Destination = (Join-Path $agentStage "Service") }
     [pscustomobject]@{ Source = $sessionHelperSource; Destination = (Join-Path $agentStage "SessionHelper") }
     [pscustomobject]@{ Source = $agentDesktopSource;  Destination = (Join-Path $agentStage "Desktop") }
+    [pscustomobject]@{ Source = $agentTraySource;     Destination = (Join-Path $agentStage "Tray") }
     [pscustomobject]@{ Source = $cliSource;           Destination = (Join-Path $agentStage "Cli") }
 )
 if (-not $AgentOnly) {
     $stageFolders += [pscustomobject]@{ Source = $labManagerSource; Destination = $labManagerStage }
+    $stageFolders += [pscustomobject]@{ Source = $labManagerTraySource; Destination = (Join-Path $labManagerStage "Tray") }
 }
 
 foreach ($folder in $stageFolders) {
@@ -531,6 +540,8 @@ if (-not $SkipValidation) {
         "Service\appsettings.json",
         "SessionHelper\UpdateAgent.SessionHelper.exe",
         "Desktop\UpdateAgent.Agent.Desktop.exe",
+        "Tray\UpdateAgent.Tray.exe",
+        "Tray\UpdateAgent.Agent.ico",
         "Cli\UpdateAgent.Cli.exe",
         $bundledAgentTokenName
     )
@@ -538,6 +549,8 @@ if (-not $SkipValidation) {
         Assert-IncludedFileSet -Root $labManagerStage -Label "LabManager" -RequiredFiles @(
             "UpdateAgent.LabManager.exe",
             "UpdateAgent.LabManager.Desktop.exe",
+            "Tray\UpdateAgent.Tray.exe",
+            "Tray\UpdateAgent.LabManager.ico",
             "UpdateAgent.Guards.dll",
             "wwwroot\index.html",
             "appsettings.json",

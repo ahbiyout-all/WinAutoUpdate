@@ -11,7 +11,8 @@ namespace UpdateAgent.LabManager.Auth;
 /// <summary>
 /// 대시보드에서 변경한 관리자 토큰을 런타임에 보관한다.
 /// Program Files의 appsettings.json은 쓰기 권한이 없을 수 있으므로
-/// %LOCALAPPDATA% 아래의 별도 파일에 저장하고, 저장 즉시 미들웨어가 새 토큰을 사용한다.
+/// LabManager:DataDirectory(기본 %LOCALAPPDATA%) 아래의 별도 파일에 저장하고,
+/// 저장 즉시 미들웨어가 새 토큰을 사용한다. Windows 서비스는 %PROGRAMDATA%를 사용한다.
 /// </summary>
 public sealed class AdminTokenStore
 {
@@ -44,7 +45,7 @@ public sealed class AdminTokenStore
     public AdminTokenStore(
         IOptionsMonitor<LabManagerOptions> options,
         ILogger<AdminTokenStore> logger)
-        : this(options, ResolveOverridePath(), logger, restrictAcl: true)
+        : this(options, ResolveOverridePath(options.CurrentValue.ResolveDataDirectory()), logger, restrictAcl: true)
     {
     }
 
@@ -521,9 +522,8 @@ public sealed class AdminTokenStore
         Path.GetDirectoryName(overridePath) ?? string.Empty,
         "runtime-admin-token.audit.log");
 
-    private static string ResolveOverridePath() => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "UpdateAgent", "LabManager", "runtime-admin-token.json");
+    private static string ResolveOverridePath(string dataDirectory) => Path.Combine(
+        dataDirectory, "runtime-admin-token.json");
 
     private sealed class AdminTokenFile
     {

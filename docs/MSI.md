@@ -45,11 +45,11 @@
 
 | 항목 | 현재 상태 |
 |---|---|
-| 서버 실행 방식 | LabManager Inno 설치 + 헤드리스 서버, 런처가 앱 모드 창을 염 |
-| 데이터 위치 | `%LOCALAPPDATA%\UpdateAgent\LabManager` 사용(ProgramData 이전 계획 없음) |
+| 서버 실행 방식 | LabManager Inno 설치 + `UpdateAgentLabManager` 헤드리스 서비스, 런처가 앱 모드 창을 염 |
+| 데이터 위치 | `%PROGRAMDATA%\UpdateAgent\LabManager` 사용(서비스 계정에서도 동일 경로, 구 사용자 폴더 데이터는 최초 1회 마이그레이션) |
 | 방화벽 규칙 | LabManager Inno 설치 또는 `allow-labmanager.ps1`이 TCP 5080 규칙을 등록 |
 | 설정/토큰 | `configure-labmanager.ps1`/`setup-labmanager-lab.ps1`과 대시보드에서 관리 |
-| 자동 시작 | `setup-labmanager-lab.ps1`이 로그온 시 헤드리스 서버 예약 작업을 등록 |
+| 자동 시작 | LabManager Inno 설치 또는 `setup-labmanager-lab.ps1`이 `UpdateAgentLabManager` 서비스(자동 시작)를 등록하고 구 예약 작업은 제거 |
 
 교사 PC는 랩당 1대이므로 파일럿 단계에서는 현재 Inno 설치와 런북으로 충분합니다.
 에이전트 MSI가 검증된 뒤에도 교사 PC는 별도 MSI 없이 이 방식을 유지합니다.
@@ -453,8 +453,8 @@ installer\
 artifacts\
   staging\                    ← build-msi.ps1이 만드는 임시 게시물
   msi\
-    UpdateAgent.Agent-0.1.48-x64.msi
-    UpdateAgent.Agent-0.1.48-x64.msi.sha256
+    UpdateAgent.Agent-0.1.49-x64.msi
+    UpdateAgent.Agent-0.1.49-x64.msi.sha256
     build-info.json
 ```
 
@@ -465,7 +465,7 @@ artifacts\
   <PropertyGroup>
     <OutputType>Package</OutputType>
     <Platform>x64</Platform>
-    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.48</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.49</ProductVersion>
     <PublishRoot Condition="'$(PublishRoot)' == ''">$(MSBuildThisFileDirectory)..\..\publish</PublishRoot>
     <DefineConstants>ProductVersion=$(ProductVersion);PublishRoot=$(PublishRoot)</DefineConstants>
   </PropertyGroup>
@@ -494,7 +494,7 @@ artifacts\
 
 ```powershell
 .\scripts\publish.ps1
-.\scripts\build-msi.ps1 -ProductVersion 0.1.48
+.\scripts\build-msi.ps1 -ProductVersion 0.1.49
 ```
 
 ```powershell
@@ -503,12 +503,12 @@ dotnet build .\installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer
   -c Release `
   -t:Rebuild `
   -p:Platform=x64 `
-  -p:ProductVersion=0.1.48 `
+  -p:ProductVersion=0.1.49 `
   -p:PublishRoot="$PWD\artifacts\staging"
 
 # 검증 (저장소 루트에서)
 dotnet tool restore
-dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.48-x64.msi
+dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.49-x64.msi
 ```
 
 ### 8-4. 버전 규칙
@@ -606,9 +606,9 @@ $env:UPDATEAGENT_SIGN_THUMBPRINT = '<secret-store-value>'
 .\scripts\build-inno.ps1 -Sign -TimestampUrl "http://timestamp.digicert.com"
 
 # 수동 재검증(빌드 스크립트도 같은 명령을 모든 서명 파일에 실행합니다)
-signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.48-x64.msi
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.48-x64.exe
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.48-x64.exe
+signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.49-x64.msi
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.49-x64.exe
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.49-x64.exe
 ```
 
 - `/pa`는 Authenticode 검증 정책을 사용하고 `/all`은 타임스탬프를 포함한
@@ -659,13 +659,13 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content ".\pilot-agent-token.txt" -Raw
 
 ```powershell
 # 최소 UI (수동 설치)
-msiexec /i ".\UpdateAgent.Agent-0.1.48-x64.msi" /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.49-x64.msi" /norestart /l*v ".\install.log"
 
 # 무인 설치
-msiexec /i ".\UpdateAgent.Agent-0.1.48-x64.msi" /qn /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.49-x64.msi" /qn /norestart /l*v ".\install.log"
 
 # 무인 + CLI
-msiexec /i ".\UpdateAgent.Agent-0.1.48-x64.msi" /qn /norestart ADDLOCAL=CliFeature
+msiexec /i ".\UpdateAgent.Agent-0.1.49-x64.msi" /qn /norestart ADDLOCAL=CliFeature
 ```
 
 - 토큰/URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
@@ -684,7 +684,7 @@ msiexec /i ".\UpdateAgent.Agent-0.1.48-x64.msi" /qn /norestart ADDLOCAL=CliFeatu
 ### 10-4. 제거
 
 ```powershell
-msiexec /x ".\UpdateAgent.Agent-0.1.48-x64.msi" /qn /norestart /l*v ".\uninstall.log"
+msiexec /x ".\UpdateAgent.Agent-0.1.49-x64.msi" /qn /norestart /l*v ".\uninstall.log"
 ```
 
 또는:
@@ -810,7 +810,7 @@ msiexec /x ".\UpdateAgent.Agent-0.1.48-x64.msi" /qn /norestart /l*v ".\uninstall
 | 미서명 MSI | SmartScreen/백신 경고 | 인증서 확보, 파일럿 경고 |
 | 레거시 `configure-agent.ps1` | 잘못된 파일 수정 | MSI 모드로 전환, 레거시 모드 명시 |
 | Server Core 오버레이 | WPF 미동작 | 세션 없음 감지, 오버레이 생략 |
-| LabManager는 Windows 서비스가 아님 | 재부팅 후 자동 시작은 로그온 예약 작업/런처에 의존 | 서비스 등록은 2단계 과제, 헤드리스 서버 자체는 로그온 시 자동 시작 |
+| LabManager 서비스 중복 자동 시작 | 구 예약 작업이 남으면 서비스와 함께 두 프로세스가 기동 | 설치/런북이 구 작업을 제거하고 서비스만 자동 시작 |
 
 ## 15. 확정된 결정
 

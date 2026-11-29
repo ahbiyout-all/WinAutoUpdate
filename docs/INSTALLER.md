@@ -52,6 +52,7 @@ C:\Program Files\UpdateAgent\
   Service\            UpdateAgent.Service.exe + 런타임 DLL
   SessionHelper\      UpdateAgent.SessionHelper.exe + 런타임 DLL
   Desktop\            UpdateAgent.Agent.Desktop.exe + 런타임 DLL (상태 확인 창)
+  Tray\               UpdateAgent.Tray.exe + UpdateAgent.Agent.ico (시스템 트레이)
   Cli\                UpdateAgent.Cli.exe + 런타임 DLL (고급 점검용)
   unins000.exe        제거 프로그램
 
@@ -63,20 +64,27 @@ C:\ProgramData\UpdateAgent\
 
 - `agent.json`과 `C:\ProgramData\UpdateAgent`는 업그레이드/제거 후에도 **보존**됩니다.
 - 서비스 이름: `UpdateAgentService` (자동 시작, LocalSystem, 실패 시 자동 재시작).
+- 모든 사용자 시작 프로그램(`{commonstartup}`)에 `UpdateAgent.Tray.exe --mode=agent`가 등록됩니다.
+  트레이는 상태를 표시하고 상태 창을 열며, 세션이 없는 Server Core에서는 조용히 종료됩니다.
 
 ### 교사 PC (LabManager)
 
 ```text
 C:\Program Files\UpdateAgent\LabManager\
   UpdateAgent.LabManager.Desktop.exe  브라우저 앱 모드 런처 (바로가기 대상)
-  UpdateAgent.LabManager.exe          HTTP API 서버 + 런타임 DLL
+  UpdateAgent.LabManager.exe          HTTP API 서버 + 런타임 DLL (Windows 서비스)
+  Tray\                               UpdateAgent.Tray.exe + UpdateAgent.LabManager.ico
   wwwroot\                            대시보드/모니터(index.html, app.js, monitor.html, monitor.js, styles.css)
   appsettings.json                    관리자/에이전트 토큰, 수신 URL
   unins000.exe
 ```
 
 - 교사용 화면은 시스템의 Edge/Chrome을 `--app=` 단독 창 모드로 실행합니다. WebView2는 사용하지 않습니다.
-- 런처는 창 없이 동작하며, 서버가 없으면 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
+- 서버는 `UpdateAgentLabManager` Windows 서비스(자동 시작, LocalSystem, `--headless`)로 등록됩니다.
+  구버전이 만든 로그온 예약 작업은 설치/런북에서 제거해 중복 실행을 막습니다.
+- 모든 사용자 시작 프로그램에 `UpdateAgent.Tray.exe --mode=labmanager`가 등록되며,
+  트레이 메뉴에서 대시보드를 Edge/Chrome 앱 모드로 엽니다.
+- 런처는 창 없이 동작하며, 서비스가 없으면 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
   이미 실행 중인 서버는 재사용합니다. 앱 모드 창을 닫아도 서버는 계속 실행됩니다.
 - 관리자 토큰은 전용 브라우저 프로필(`%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`)의
   localStorage에 저장됩니다. 런처 설정은 같은 폴더의 `desktop-settings.json`에 저장됩니다.
@@ -90,9 +98,9 @@ C:\Program Files\UpdateAgent\LabManager\
 요구된 순서를 그대로 따릅니다.
 
 1. **기존 앱 강제 종료**
-   - `taskkill /F`로 SessionHelper/CLI/Service 프로세스를 종료합니다.
-   - LabManager는 `UpdateAgent.LabManager.Desktop.exe`와 `UpdateAgent.LabManager.exe`를 모두 종료합니다.
-   - Agent는 `sc stop UpdateAgentService`를 먼저 실행합니다.
+   - `taskkill /F`로 SessionHelper/Tray/CLI/Service 프로세스를 종료합니다.
+   - LabManager는 `UpdateAgent.Tray.exe`, `UpdateAgent.LabManager.Desktop.exe`, `UpdateAgent.LabManager.exe`를 모두 종료합니다.
+   - `sc stop`으로 `UpdateAgentService`와 `UpdateAgentLabManager`를 먼저 내립니다.
 2. **라이선스 고지**
    - `installer\UpdateAgent.Agent.Installer\payload\notice.ko.rtf`를 표시합니다.
 3. **기존 설치 자동 제거 (설치 직전)**
@@ -107,16 +115,18 @@ C:\Program Files\UpdateAgent\LabManager\
      종료 대상 앱을 끝내지 못하면 방화벽 규칙이나 서비스 복구 설정을 바꾸지 않고 중단합니다.
 4. **설치**
    - 개별 파일을 `Program Files`에 복사합니다.
-   - Agent는 `[InstallDelete]`로 이전 버전의 Desktop/Service/SessionHelper/Cli 폴더를 정리한 뒤 복사합니다.
+   - Agent는 `[InstallDelete]`로 이전 버전의 Desktop/Tray/Service/SessionHelper/Cli 폴더를 정리한 뒤 복사합니다.
       따라서 이전 버전의 `UpdateAgent.Agent.Desktop.exe/DLL`이 남아 새 버튼이 보이지 않는 일이 없습니다.
 5. **바탕화면 바로가기 선택**
    - `바로가기:` 작업에서 체크/해제할 수 있습니다(기본 체크).
-6. **서비스·방화벽·설정 적용** (Agent)
-   - 서비스 등록/갱신, 이전 버전 방화벽 규칙 정리, 선택적 `agent.json` 작성.
+6. **서비스·방화벽·설정 적용**
+   - Agent: 서비스 등록/갱신, 이전 버전 방화벽 규칙 정리, 선택적 `agent.json` 작성.
+   - LabManager: `UpdateAgentLabManager` 서비스 등록/갱신, TCP 5080 방화벽 규칙 적용, 실제 토큰이 있으면 서비스 시작까지 확인합니다.
 7. **앱 실행**
    - Agent: 서비스를 시작한 뒤 `sc.exe query` 결과로 실제 `RUNNING` 상태를 확인합니다(v0.1.44).
      확인하지 못하면 설치를 중단합니다. 마지막 화면에서 `UpdateAgent 상태 확인` 데스크톱 앱을 실행할 수 있습니다.
      시작 메뉴/바탕화면 바로가기도 같은 앱(`{app}\Desktop\UpdateAgent.Agent.Desktop.exe`)을 엽니다.
+       모든 사용자 시작 프로그램의 `UpdateAgent.Tray.exe --mode=agent`는 로그온 시 트레이 아이콘을 띄우고 같은 상태 창을 엽니다.
       이 앱은 상태 조회와 함께 메인 화면의 **수동 업데이트 옵션** 버튼을 제공하며, 기존 **업데이트 시작** 버튼도 같은 옵션 창을 엽니다.
        로컬 제어 파이프(`UpdateAgent.LocalControl.v1`)로
       실행 중인 서비스에 작업을 요청합니다. 시작 전 **수동 업데이트 옵션** 창에서 프리셋과 세부 항목을 고를 수 있고,
@@ -128,6 +138,8 @@ C:\Program Files\UpdateAgent\LabManager\
      업데이트의 재사용/무인 설치는 내장 토큰을 읽지 않고 기존 `appsettings.json`을 그대로 유지합니다.
      교체를 선택하면 릴리스 내장 두 줄(또는 명시한 외부 토큰 파일)로 교체합니다.
      바로가기는 **런처**(`UpdateAgent.LabManager.Desktop.exe`)를 가리키며, 런처가 Edge/Chrome 앱 모드 창으로 대시보드를 엽니다.
+      기본/샘플 토큰이 남아 있으면 서비스 등록만 하고 시작은 건너뛰며, 트레이에는 중지됨/확인 불가가 표시됩니다.
+      모든 사용자 시작 프로그램의 `UpdateAgent.Tray.exe --mode=labmanager`는 서비스 상태를 표시하고 대시보드를 엽니다.
 
 ## 5. 기존 설치 처리
 
@@ -145,10 +157,11 @@ C:\Program Files\UpdateAgent\LabManager\
     안내 단계는 `기존 앱 종료 → 기존 설치 제거 → 새 버전 설치`이며, 사용자가 버튼을 누를 필요가 없습니다.
     대기 시간은 `.iss` 상단의 `NoticeDelaySeconds` 값으로 조정할 수 있습니다.
   - `/VERYSILENT /SUPPRESSMSGBOXES` 무인 설치에서는 안내 화면과 대기 시간을 완전히 생략합니다.
-  - 종료 대상: Agent `UpdateAgent.SessionHelper.exe`, `UpdateAgent.Agent.Desktop.exe`,
+  - 종료 대상: Agent `UpdateAgent.SessionHelper.exe`, `UpdateAgent.Tray.exe`,
+     `UpdateAgent.Agent.Desktop.exe`,
     `UpdateAgent.Cli.exe`, `UpdateAgent.Service.exe` / LabManager
-    `UpdateAgent.LabManager.Desktop.exe`, `UpdateAgent.LabManager.exe`.
-  - `sc stop`으로 서비스를 먼저 내린 뒤 남은 프로세스를 강제 종료하고,
+    `UpdateAgent.Tray.exe`, `UpdateAgent.LabManager.Desktop.exe`, `UpdateAgent.LabManager.exe`.
+  - `sc stop UpdateAgentService`/`sc stop UpdateAgentLabManager`로 서비스를 먼저 내린 뒤 남은 프로세스를 강제 종료하고,
     `tasklist`로 실제 종료를 확인할 때까지 기다립니다.
   - 언인스톨 직전과 파일 교체 직전에 한 번씩 다시 확인하며, 종료 실패 시 설치를 중단합니다.
   - 서비스 자동 재시작은 설치 중 비활성화하고 등록 단계에서 복원합니다.
@@ -327,7 +340,7 @@ PC를 변경하지 않고 설치가 중단됩니다(`/VERYSILENT`에서는 오�
 localStorage에 저장됩니다.
 
 같은 창의 **서버 토큰 변경**에서 새 관리자 토큰을 입력하면 서버에 즉시 반영됩니다.
-변경된 값은 `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.json`에 저장되어
+변경된 값은 `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.json`에 저장되어
 Program Files의 `appsettings.json`보다 우선하며 재시작 후에도 유지됩니다. 재시작이 필요 없고
 브라우저에 저장된 토큰도 새 값으로 갱신되지만, 이전 토큰은 변경 직후부터 거부됩니다.
 에이전트 토큰(`AgentToken`)은 이 화면에서 변경되지 않으므로
@@ -335,7 +348,7 @@ Program Files의 `appsettings.json`보다 우선하며 재시작 후에도 유�
 `appsettings.json`과 `runtime-admin-token.json`은 관리자/SYSTEM 및 현재 사용자만 접근할 수 있도록
 ACL이 제한되며, 교체 선택 업데이트에서 런타임 재정의 파일을 삭제하지 못하면 설치를 중단합니다(fail-closed).
 
-토큰 변경 이력은 `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 기록됩니다.
+토큰 변경 이력은 `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 기록됩니다.
 UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 지문(SHA-256 앞 12자리)만 남고
 **토큰 원문은 기록되지 않습니다.** 저장에 실패하면 이전 토큰을 복구하고 `rolled-back`을 남기며,
 복구도 실패하면 인증을 fail-closed로 유지합니다. `GET /api/admin/token` 응답의 `LastChangedAt`,
@@ -507,6 +520,9 @@ build\agent\<버전>\
 - Agent 제거 시 서비스와 `UpdateAgent` 그룹에 남아 있는 이전 방화벽 규칙을 제거합니다.
 - `C:\ProgramData\UpdateAgent`는 제거 후에도 남습니다. 완전 삭제는 수동으로 폴더를 지웁니다.
 - LabManager의 `appsettings.json`은 업그레이드 시 백업/복원으로 유지됩니다.
+- LabManager 데이터베이스·로그·런타임 관리자 토큰은 `C:\ProgramData\UpdateAgent\LabManager`에 저장되어
+  서비스 계정(LocalSystem)에서도 접근할 수 있습니다. 구버전의 `%LOCALAPPDATA%` 데이터는 업그레이드 시
+  한 번만 복사되며, 대상 데이터가 이미 있으면 덮어쓰지 않습니다.
 - 앱 모드 브라우저 프로필(`browser-profile`)과 `desktop-settings.json`은
   `%LOCALAPPDATA%`에 있어 설치/제거 영향을 받지 않습니다.
 - `wwwroot` 대시보드/모니터 파일(`index.html`, `app.js`, `monitor.html`, `monitor.js`, `styles.css`)은 설치 시 항상 최신 파일로 덮어써집니다.

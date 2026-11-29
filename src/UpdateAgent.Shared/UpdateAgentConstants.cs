@@ -9,6 +9,10 @@ public static class UpdateAgentConstants
     public const string ServiceName = "UpdateAgentService";
     public const string ServiceDisplayName = "UpdateAgent Service";
 
+    /// <summary>교사 PC LabManager Windows 서비스.</summary>
+    public const string LabManagerServiceName = "UpdateAgentLabManager";
+    public const string LabManagerServiceDisplayName = "UpdateAgent LabManager Service";
+
     /// <summary>에이전트 버전. Directory.Build.props의 Version에서 생성된다.</summary>
     public static string AgentVersion { get; } = ResolveAgentVersion();
 

@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Serilog;
 using UpdateAgent.LabManager.Auth;
@@ -24,12 +26,25 @@ var hostArgs = args
 
 var builder = WebApplication.CreateBuilder(hostArgs);
 
+// SCM에서 실행될 때만 Windows 서비스 수명 주기/콘텐츠 루트를 사용한다.
+// 로그온 작업이나 런처가 --headless로 띄우는 일반 프로세스 경로는 그대로 유지한다.
+if (WindowsServiceHelpers.IsWindowsService())
+{
+    builder.Host.UseWindowsService();
+}
+
+// 서비스는 SYSTEM 프로필을 사용하므로 데이터 경로를 설정에서 먼저 읽는다.
+// 설치된 제품은 %PROGRAMDATA%\UpdateAgent\LabManager를 지정하고, 개발 실행은 기본값을 사용한다.
+var startupOptions = builder.Configuration
+    .GetSection(LabManagerOptions.SectionName)
+    .Get<LabManagerOptions>() ?? new LabManagerOptions();
+var dataDirectory = startupOptions.ResolveDataDirectory();
+var logDirectory = Path.Combine(dataDirectory, "logs");
+Directory.CreateDirectory(logDirectory);
+
 // 구조화 관측 로그는 기존 콘솔/파일 로깅에 추가한다. 쓰기 실패는 기록기 내부에서 흡수한다.
 var observability = new JsonLineLogWriter(Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-    "UpdateAgent",
-    "LabManager",
-    "logs",
+    logDirectory,
     "observability.jsonl"));
 
 builder.Host.UseSerilog((context, logger) => logger
@@ -38,12 +53,7 @@ builder.Host.UseSerilog((context, logger) => logger
     .WriteTo.Console()
     .WriteTo.Sink(new JsonLineLogSink(observability))
     .WriteTo.File(
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "UpdateAgent",
-            "LabManager",
-            "logs",
-            "labmanager-.log"),
+        Path.Combine(logDirectory, "labmanager-.log"),
         rollingInterval: RollingInterval.Day,
         retainedFileCountLimit: 30,
         shared: true));
@@ -53,9 +63,6 @@ builder.Services.Configure<LabManagerOptions>(
 
 // 파일럿 배포에서 기본 토큰이 그대로 사용되면 포트 5080에 접근할 수 있는 누구나
 // 재부팅/작업 시작 API를 호출할 수 있다. 개발용 예외 옵션이 없으면 시작을 중단한다.
-var startupOptions = builder.Configuration
-    .GetSection(LabManagerOptions.SectionName)
-    .Get<LabManagerOptions>() ?? new LabManagerOptions();
 var configuredAdminToken = UpdateAgent.Guards.TokenGuard.Normalize(startupOptions.AdminToken);
 var configuredAgentToken = UpdateAgent.Guards.TokenGuard.Normalize(startupOptions.AgentToken);
 if (!startupOptions.AllowDefaultTokens)

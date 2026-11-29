@@ -77,19 +77,19 @@ public sealed class Release0147TokenAndIpTests
     }
 
     [Fact]
-    public void Version_IsRaisedTo0148Everywhere()
+    public void Version_IsRaisedTo0149Everywhere()
     {
-        Assert.Contains("<Version>0.1.48</Version>", Read("Directory.Build.props"));
+        Assert.Contains("<Version>0.1.49</Version>", Read("Directory.Build.props"));
         foreach (var relative in new[]
         {
             "installer/InnoSetup/UpdateAgent.Agent.iss",
             "installer/InnoSetup/UpdateAgent.LabManager.iss",
         })
         {
-            Assert.Contains("#define AppVersion \"0.1.48\"", Read(relative));
+            Assert.Contains("#define AppVersion \"0.1.49\"", Read(relative));
         }
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.48</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.49</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

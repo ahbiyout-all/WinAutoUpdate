@@ -5,6 +5,57 @@
 
 ---
 
+## 2026-11-29 v0.1.49 — 에이전트/서버 서비스 등록과 트레이 아이콘
+
+### 자아성찰 10회 요약
+
+1. **경계 확인**: Windows 서비스는 Session 0에서 실행되므로 트레이 아이콘을 서비스 프로세스에 넣을 수 없음을 확인했습니다.
+2. **기존 상태 확인**: 학생 에이전트는 이미 `UpdateAgentService`로 등록되어 있고, 교사 LabManager는 로그온 예약 작업만 있었다는 점을 확인했습니다.
+3. **중복 방지**: LabManager를 `UpdateAgentLabManager` 서비스로 전환하면서 구 예약 작업을 설치/런북에서 제거해 두 서버가 동시에 뜨지 않게 했습니다.
+4. **사용자 세션 UI**: `UpdateAgent.Tray`(WinForms)를 별도 프로세스로 추가해 서비스 상태를 표시하고 상태 창/대시보드만 엽니다(서비스 제어는 범위 외).
+5. **자동 시작 범위**: 사용자가 고른 '모든 사용자 로그온'에 맞춰 Inno는 `{commonstartup}`, MSI는 HKLM Run을 사용합니다.
+6. **중복 실행 방지**: 세션별 로컬 뮤텍스로 같은 로그온 세션에서 트레이가 한 개만 실행되도록 했습니다.
+7. **헤드리스 감지**: `Environment.UserInteractive`, 세션 0, Server Core, explorer 부재를 확인해 헤드리스에서는 조용히 종료합니다.
+8. **기존 UI 유지**: 대시보드는 여전히 시스템 Edge/Chrome `--app=` 창으로만 열며 WebView2를 추가하지 않았습니다.
+9. **보안 제약 유지**: 토큰은 파일 첫 줄만 사용하고 저장소·로그·명령줄·리포트에 원문을 남기지 않으며 IP 배포 규칙도 바꾸지 않았습니다.
+10. **검증 계획**: 인자 파싱, 서비스 등록 문구, 인스톨러/런북 정합성, 전체 테스트와 릴리스 자산 해시를 확인합니다.
+
+### 수정 사항
+
+- `src/UpdateAgent.Tray`: 공용 트레이 앱 추가. `--mode=agent|labmanager`만 허용하고, 아이콘은 역할별 `.ico`를 사용하며 없으면 시스템 아이콘으로 대체합니다.
+- `src/UpdateAgent.LabManager`: SCM에서 실행될 때만 `UseWindowsService()`를 적용하고, 일반 런처/예약 작업 경로는 유지합니다.
+- 인스톨러: Agent는 기존 서비스를 유지하고 Tray 폴더·공용 시작 프로그램을 추가했습니다. LabManager는 `UpdateAgentLabManager` 서비스 등록/시작/삭제를 추가했습니다.
+- `scripts/setup-labmanager-lab.ps1`: 구 로그온 예약 작업을 제거하고 `UpdateAgentLabManager` 서비스를 등록합니다.
+- `scripts/publish.ps1`, `scripts/build-inno.ps1`, `scripts/build-msi.ps1`, WiX `Package.wxs`: 트레이 실행 파일과 아이콘을 게시·스테이징·패키징합니다.
+- 서비스 계정(LocalSystem)이 사용자 프로필을 쓰지 않으므로 LabManager 데이터/로그/런타임 토큰 경로를
+  `%PROGRAMDATA%\UpdateAgent\LabManager`로 명시하고 구 `%LOCALAPPDATA%` 데이터를 최초 1회 마이그레이션합니다.
+- 버전: `0.1.48` → `0.1.49`로 단일 소스와 폴백을 모두 올렸습니다.
+
+### 감사 자아성찰 10회 요약
+
+1. **세션 격리**: 서비스는 Session 0, 트레이는 로그온 세션으로 분리되어 있고 트레이에는 서비스 제어 메뉴가 없습니다.
+2. **자동 시작**: Inno `{commonstartup}`와 MSI HKLM Run이 모두 모든 사용자 로그온을 대상으로 합니다.
+3. **중복 기동**: LabManager 인스톨러와 런북이 모두 구 예약 작업을 삭제하고 서비스만 자동 시작합니다.
+4. **헤드리스**: 현재 세션의 explorer만 확인하도록 보강해 다른 세션의 explorer가 있어도 트레이가 뜨지 않습니다.
+5. **뮤텍스 복구**: 비정상 종료로 남은 abandoned mutex를 새 트레이가 이어받도록 처리했습니다.
+6. **데이터 경로**: 서비스가 SYSTEM 프로필을 쓰는 문제를 발견해 공유 ProgramData 경로와 1회 마이그레이션을 추가했습니다.
+7. **서비스 복구**: LabManager 서비스에도 실패 시 재시작(`sc failure`, `failureflag`)을 설정했습니다.
+8. **인코딩**: 두 `.iss`는 UTF-8 BOM, 샘플 INI는 무-BOM을 유지했습니다.
+9. **토큰 위생**: 토큰 값은 로그·리포트·테스트에 남기지 않고 첫 줄만 읽는 기존 규칙을 유지했습니다.
+10. **패키지**: Release 자산은 EXE 2개 + MSI 1개이며 CI가 이름/해시/한글 노트를 검증합니다.
+
+### 검증
+
+- 전체 테스트: 572/572 통과(실패 0, 건너뜀 0), `git diff --check` 오류 0.
+- 로컬 패키징: Inno EXE 2개와 WiX MSI 1개 빌드 성공, WiX 경고 0개.
+- 로컬 임시 해시(게시 CI에서 다시 생성되므로 최종 해시는 아래 릴리스 항목에 기록):
+  - `UpdateAgent.Agent-Setup-0.1.49-x64.exe`: `25ce4822a208349aee061c639042d765364083e7aa1246813cf1236071781f04`
+  - `UpdateAgent.LabManager-Setup-0.1.49-x64.exe`: `5286e79914800734cc3eec750036520494dbd3dc6e7a479af809a88215ec26af`
+  - `UpdateAgent.Agent-0.1.49-x64.msi`: `147637e03cfb58563da286e04ba0d3cc84e4312d3f97f95d27f0f59efc5ffa29`
+- 게시 후 Release 자산 3개(EXE 2개 + MSI 1개)와 최종 SHA-256을 아래 릴리스 항목에 기록합니다.
+
+---
+
 ## 2026-11-29 v0.1.48 릴리스 노트 한글 깨짐 복구
 
 ### 자아성찰 10회 요약

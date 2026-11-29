@@ -4,7 +4,8 @@
 
 - 교사 PC에서 랩 전체(약 50대)의 업데이트 작업을 한 번에 시작합니다.
 - 교사용 관리 콘솔은 시스템에 설치된 **Edge 또는 Chrome의 `--app=` 단독 창 모드**로 실행됩니다. 주소창/툴바가 없는 별도 창이며, WebView2는 사용하지 않습니다.
-- 학생 PC는 서비스로 동작하며, 업데이트 설치·재부팅·재개를 스스로 이어서 수행합니다.
+- 학생 PC(`UpdateAgentService`)와 교사 PC(`UpdateAgentLabManager`)는 모두 Windows 서비스로 동작합니다.
+- 로그온한 각 사용자 세션에는 시스템 트레이 아이콘이 표시되어 서비스 상태를 확인하고 상태 창/대시보드를 열 수 있습니다(Server Core 제외).
 - 작업 중에는 선택적으로 전체화면 입력 잠금 오버레이와 진행률을 표시합니다.
 - Maestro Network 7은 **수동 모드**로만 연동합니다. 앱이 Maestro 설정을 변경하지 않습니다.
 - 기능 업데이트(OS 업그레이드)는 MVP에서 제외되어 있으며 2단계에서 다룹니다.
@@ -16,13 +17,16 @@
 UpdateAgent.LabManager.Desktop (런처)               UpdateAgent.Service (SYSTEM)
   - Edge/Chrome 감지 후 --app= 단독 창 실행            - WUA 스캔/다운로드/설치
   - 창 없이 종료, 서버는 계속 실행                    - 재부팅/재개 상태 머신
-        │ 로컬 HTTP API                             - Maestro 마커 검증
-        ▼                                           - 원격 명령 실행
-UpdateAgent.LabManager (ASP.NET Core) <─ HTTP 체크인 ─ └─ UpdateAgent.SessionHelper (WPF)
-  - wwwroot 대시보드 + Minimal API                     전체화면 오버레이 + 진행률
-  - SQLite (작업 원본)
-  - Wake-on-LAN
-  - 토큰 인증
+UpdateAgent.LabManager (Windows 서비스)            - Maestro 마커 검증
+  - wwwroot 대시보드 + Minimal API                   - 원격 명령 실행
+  - SQLite (작업 원본)                               UpdateAgent.SessionHelper (WPF)
+  - Wake-on-LAN                                       전체화면 오버레이 + 진행률
+  - 토큰 인증                                        UpdateAgent.Tray (사용자 세션)
+        │ 로컬 HTTP API                                  - 서비스 상태 아이콘
+        ▼                                               - 대시보드/상태 창 열기
+UpdateAgent.Tray (사용자 세션) <─ HTTP 체크인 ───────── 학생 PC 체크인
+  - UpdateAgentLabManager 상태 표시
+  - Edge/Chrome 앱 모드 대시보드 열기
 
 런처(`UpdateAgent.LabManager.Desktop.exe`)는 창을 띄우지 않고 로컬 API 서버를 준비한 뒤
 Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을 엽니다.
@@ -38,7 +42,8 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `src/UpdateAgent.Core` | WUA 연동, 정책 평가, 사전 점검, SQLite 저장소, 재부팅/재개, Maestro 수동 검증, 오버레이 파이프 |
 | `src/UpdateAgent.Service` | 학생 PC Windows 서비스 (SYSTEM). 체크인/텔레메트리/원격 명령 |
 | `src/UpdateAgent.SessionHelper` | 사용자 세션에 표시되는 전체화면 진행 오버레이 (WPF) |
-| `src/UpdateAgent.LabManager` | 교사 PC 웹 대시보드(wwwroot) + HTTP API + SQLite + WoL |
+| `src/UpdateAgent.Tray` | 학생/교사 PC 공용 트레이 아이콘(WinForms, 세션 0 외부에서 실행) |
+| `src/UpdateAgent.LabManager` | 교사 PC 웹 대시보드(wwwroot) + HTTP API + SQLite + WoL + Windows 서비스 |
 | `src/UpdateAgent.LabManager.Desktop` | 교사 PC 런처. Edge/Chrome 감지 후 `--app=` 창으로 대시보드 실행 |
 | `src/UpdateAgent.Cli` | 로컬 CLI (scan/preflight/run/status/maestro/pause/cancel) |
 | `tests/UpdateAgent.Tests` | xUnit 단위 테스트 |
@@ -81,6 +86,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 - .NET 10 ASP.NET Core Runtime + .NET 10 Desktop Runtime(WPF 런처) (프레임워크 종속 배포 시)
 - Microsoft Edge 또는 Google Chrome (앱 모드 창)
 - TCP 5080 인바운드 허용 (학생 PC → 교사 PC)
+- `UpdateAgentLabManager` 서비스는 `LocalSystem`, 자동 시작으로 등록됩니다.
 - 관리자 토큰은 전용 브라우저 프로필의 localStorage에 저장됩니다.
 - 학생 PC의 MAC 주소 사전 등록 (Wake-on-LAN 사용 시)
 

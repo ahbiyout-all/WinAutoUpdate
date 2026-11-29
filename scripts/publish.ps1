@@ -3,16 +3,18 @@
 Publishes the UpdateAgent LabManager, Service, SessionHelper and CLI for a pilot deployment.
 
 .DESCRIPTION
-Produces five self-contained (or framework-dependent) folders from six projects:
+Produces seven self-contained (or framework-dependent) folders from eight projects:
 
   publish\labmanager          Teacher PC headless API + native WPF desktop client
+  publish\labmanager\tray     Teacher PC system tray icon (WinForms)
   publish\agent\service       Student PC Windows service
   publish\agent\sessionhelper Student PC overlay helper (WPF)
   publish\agent\desktop       Student PC status desktop app (WPF)
+  publish\agent\tray          Student PC system tray icon (WinForms)
   publish\cli                 Optional local CLI for scan/preflight/status/maestro
 
-With -AgentOnly only the four student-PC folders are produced
-(agent\service, agent\sessionhelper, agent\desktop, cli). Use it for a student-only build.
+With -AgentOnly only the five student-PC folders are produced
+(agent\service, agent\sessionhelper, agent\desktop, agent\tray, cli). Use it for a student-only build.
 
 Run from a PowerShell prompt. No administrator rights are required for publishing.
 
@@ -89,6 +91,19 @@ $projects = @(
         Project = Join-Path $repoRoot "src\UpdateAgent.Cli\UpdateAgent.Cli.csproj"
         Output  = Join-Path $OutputRoot "cli"
         Clean   = $true
+    },
+    [pscustomobject]@{
+        # 동일한 트레이 실행 파일을 역할별 폴더에 게시하고 아이콘만 다르게 복사한다.
+        Name    = "AgentTray"
+        Project = Join-Path $repoRoot "src\UpdateAgent.Tray\UpdateAgent.Tray.csproj"
+        Output  = Join-Path $OutputRoot "agent\tray"
+        Clean   = $true
+    },
+    [pscustomobject]@{
+        Name    = "LabManagerTray"
+        Project = Join-Path $repoRoot "src\UpdateAgent.Tray\UpdateAgent.Tray.csproj"
+        Output  = Join-Path $OutputRoot "labmanager\tray"
+        Clean   = $true
     }
 )
 
@@ -96,9 +111,9 @@ $selfContained = if ($FrameworkDependent) { "false" } else { "true" }
 
 if ($AgentOnly) {
     $projects = @($projects | Where-Object {
-        $_.Name -ne "LabManager" -and $_.Name -ne "LabManagerDesktop"
+        $_.Name -ne "LabManager" -and $_.Name -ne "LabManagerDesktop" -and $_.Name -ne "LabManagerTray"
     })
-    Write-Host "Agent-only publish: LabManager and its desktop client will not be published." -ForegroundColor Yellow
+    Write-Host "Agent-only publish: LabManager, its desktop client and tray will not be published." -ForegroundColor Yellow
 }
 
 # The LabManager server and desktop launcher are installed into one folder.
@@ -131,6 +146,14 @@ foreach ($project in $projects) {
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed for $($project.Name) (exit code $LASTEXITCODE)."
     }
+}
+
+# 트레이 앱은 실행 파일은 공유하고 역할별 아이콘만 사용한다.
+Copy-Item -LiteralPath (Join-Path $repoRoot "assets\icons\UpdateAgent.Agent.ico") `
+    -Destination (Join-Path $OutputRoot "agent\tray\UpdateAgent.Agent.ico") -Force
+if (-not $AgentOnly) {
+    Copy-Item -LiteralPath (Join-Path $repoRoot "assets\icons\UpdateAgent.LabManager.ico") `
+        -Destination (Join-Path $OutputRoot "labmanager\tray\UpdateAgent.LabManager.ico") -Force
 }
 
 $expectedMode = if ($FrameworkDependent) { "framework-dependent" } else { "self-contained" }

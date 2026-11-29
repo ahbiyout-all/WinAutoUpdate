@@ -32,6 +32,7 @@
         <Directory Id="ServiceDir" Name="Service" />
         <Directory Id="SessionHelperDir" Name="SessionHelper" />
         <Directory Id="DesktopDir" Name="Desktop" />
+        <Directory Id="TrayDir" Name="Tray" />
         <Directory Id="CliDir" Name="Cli" />
       </Directory>
     </StandardDirectory>
@@ -40,6 +41,7 @@
       <ComponentGroupRef Id="ServiceFiles" />
       <ComponentGroupRef Id="SessionHelperFiles" />
       <ComponentGroupRef Id="DesktopFiles" />
+      <ComponentGroupRef Id="TrayFiles" />
     </Feature>
 
     <Feature Id="CliFeature" Title="Command-line tool" Level="2">
@@ -110,6 +112,25 @@
         <Exclude Files="$(var.PublishRoot)\agent\desktop\**\*.txt" />
         <Exclude Files="$(var.PublishRoot)\agent\desktop\**\*.pdf" />
       </Files>
+    </ComponentGroup>
+
+    <ComponentGroup Id="TrayFiles" Directory="TrayDir">
+      <Files Include="$(var.PublishRoot)\agent\tray\**">
+        <Exclude Files="$(var.PublishRoot)\agent\tray\**\*.pdb" />
+        <Exclude Files="$(var.PublishRoot)\agent\tray\**\*.xml" />
+        <Exclude Files="$(var.PublishRoot)\agent\tray\**\*.md" />
+        <Exclude Files="$(var.PublishRoot)\agent\tray\**\*.txt" />
+        <Exclude Files="$(var.PublishRoot)\agent\tray\**\*.pdf" />
+      </Files>
+      <!-- HKLM Run executes for every logon; the tray app exits in headless sessions. -->
+      <Component Id="TrayAutostartComponent" Guid="*">
+        <RegistryValue Root="HKLM"
+                       Key="SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                       Name="UpdateAgentTray"
+                       Type="string"
+                       Value="&quot;[TrayDir]UpdateAgent.Tray.exe&quot; --mode=agent"
+                       KeyPath="yes" />
+      </Component>
     </ComponentGroup>
 
     <ComponentGroup Id="CliFiles" Directory="CliDir">

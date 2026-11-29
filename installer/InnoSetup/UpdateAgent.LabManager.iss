@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.48"
+  #define AppVersion "0.1.49"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -103,9 +103,12 @@ Type: filesandordirs; Name: "{app}\*"
 Name: "{group}\UpdateAgent LabManager"; Filename: "{app}\UpdateAgent.LabManager.Desktop.exe"; WorkingDir: "{app}"; IconFilename: "{app}\UpdateAgent.LabManager.Desktop.exe"
 Name: "{group}\UpdateAgent LabManager 제거"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\UpdateAgent LabManager"; Filename: "{app}\UpdateAgent.LabManager.Desktop.exe"; WorkingDir: "{app}"; IconFilename: "{app}\UpdateAgent.LabManager.Desktop.exe"; Tasks: desktopicon
+; 모든 사용자 로그온 시 트레이 아이콘을 시작한다(세션별 중복 실행은 앱이 방지).
+Name: "{commonstartup}\UpdateAgent LabManager"; Filename: "{app}\Tray\UpdateAgent.Tray.exe"; Parameters: "--mode=labmanager"; WorkingDir: "{app}\Tray"; IconFilename: "{app}\Tray\UpdateAgent.LabManager.ico"
 
 [Run]
 Filename: "{app}\UpdateAgent.LabManager.Desktop.exe"; WorkingDir: "{app}"; Description: "UpdateAgent LabManager 실행"; Flags: postinstall nowait skipifsilent; Check: ShouldLaunchDashboard
+Filename: "{app}\Tray\UpdateAgent.Tray.exe"; Parameters: "--mode=labmanager"; WorkingDir: "{app}\Tray"; Description: "UpdateAgent LabManager 트레이 아이콘"; Flags: postinstall nowait skipifsilent
 
 [Code]
 var
@@ -135,6 +138,8 @@ const
   FirewallGroup = 'UpdateAgent LabManager';
   SampleAdminToken = 'sample-admin-token-replace-before-pilot';
   SampleAgentToken = 'sample-agent-token-replace-before-pilot';
+  LabManagerServiceName = 'UpdateAgentLabManager';
+  LabManagerServiceDisplayName = 'UpdateAgent LabManager Service';
   BundledTokenFileName = 'labmanager-token.txt';
   ExternalTokenSwitch = '/LabManagerTokenFile=';
   NoticeSeconds = {#NoticeDelaySeconds};
@@ -142,6 +147,8 @@ const
 function ReplaceAllText(const S, OldPat, NewPat: String): String; forward;
 function FindTextNoCase(const Text, Pattern: String): Integer; forward;
 function NormalizeTokenLine(const Value: String): String; forward;
+function SetJsonStringValueAnywhere(var Text: String; const Key, Value: String): Boolean; forward;
+function EnsureWritableConfigFile(const Path: String): Boolean; forward;
 
 procedure InitializeWizard;
 begin
@@ -344,9 +351,207 @@ begin
     Log('Failed to terminate running app: ' + ImageName);
 end;
 
-function TerminateLabManagerApps: Boolean;
+function WaitForLabManagerServiceStopped: Boolean;
+var
+  I, J: Integer;
+  Sc, Cmd, StatusFile: String;
+  Lines: TArrayOfString;
 begin
+  Result := False;
+  Sc := ExpandConstant('{sys}\sc.exe');
+  StatusFile := AddBackslash(GetTempDir) + 'UpdateAgent.LabManager.status.txt';
+  for I := 0 to 20 do
+  begin
+    DeleteFile(StatusFile);
+    Cmd := '/c ""' + Sc + '" query ' + LabManagerServiceName + ' > "' + StatusFile + '" 2>&1"';
+    RunHidden(ExpandConstant('{sys}\cmd.exe'), Cmd);
+    if LoadStringsFromFile(StatusFile, Lines) then
+    begin
+      for J := 0 to GetArrayLength(Lines) - 1 do
+      begin
+        { 1060 means the service is not registered, which is also a stopped state. }
+        if (Pos('1060', Lines[J]) > 0) or (Pos(': 1 ', Lines[J]) > 0) or
+           (Pos('STOPPED', Uppercase(Lines[J])) > 0) then
+        begin
+          Result := True;
+          DeleteFile(StatusFile);
+          Exit;
+        end;
+      end;
+    end;
+    Sleep(500);
+  end;
+  Log('UpdateAgentLabManager did not report STOPPED before file replacement.');
+  DeleteFile(StatusFile);
+end;
+
+{ 서비스는 SYSTEM 프로필을 사용하므로 데이터/로그/런타임 토큰을 공유 경로로 옮긴다. }
+function LabManagerDataDirectory: String;
+begin
+  Result := ExpandConstant('{commonappdata}\UpdateAgent\LabManager');
+end;
+
+function EnsureLabManagerDataDirectoryConfig: Boolean;
+var
+  Path, Text, DataDir: String;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := False;
+  Path := ExpandConstant('{app}\appsettings.json');
+  if not LoadStringsFromFile(Path, Lines) then Exit;
+
+  Text := '';
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    Text := Text + Lines[I] + #13#10;
+
+  DataDir := LabManagerDataDirectory;
+  if not SetJsonStringValueAnywhere(Text, 'DataDirectory', DataDir) then Exit;
+
+  SetArrayLength(Lines, 1);
+  Lines[0] := Text;
+  if not EnsureWritableConfigFile(Path) then Exit;
+  Result := SaveStringsToUTF8File(Path, Lines, False);
+end;
+
+{ 구버전이 교사 사용자 %LOCALAPPDATA%에 둔 DB/토큰을 한 번만 복사한다.
+  대상에 이미 DB가 있으면 덮어쓰지 않고 마커만 만들어 재설치 시 중복 복사를 막는다. }
+function MigrateLabManagerDataDirectory: Boolean;
+var
+  OldDir, NewDir, Marker, Cmd, Params, Sid: String;
+  Lines: TArrayOfString;
+begin
+  Result := False;
+  NewDir := LabManagerDataDirectory;
+  if not ForceDirectories(NewDir) then Exit;
+
+  Marker := NewDir + '\migrated-from-localappdata';
+  if FileExists(Marker) then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  OldDir := ExpandConstant('{localappdata}\UpdateAgent\LabManager');
+  if DirExists(OldDir) and (not FileExists(NewDir + '\labmanager.db')) then
+  begin
+    Cmd := '/c ""' + ExpandConstant('{sys}\xcopy.exe') + '" "' + OldDir +
+      '\*" "' + NewDir + '" /E /I /H /Y /C > nul"';
+    if RunHidden(ExpandConstant('{sys}\cmd.exe'), Cmd) <> 0 then
+    begin
+      Log('Failed to migrate LabManager data from ' + OldDir);
+      Exit;
+    end;
+  end;
+
+  SetArrayLength(Lines, 1);
+  Lines[0] := 'migrated';
+  if not SaveStringsToUTF8File(Marker, Lines, False) then Exit;
+
+  { 공유 경로로 옮긴 런타임 토큰은 사용자 폴더에 남기지 않는다. }
+  if FileExists(OldDir + '\runtime-admin-token.json') and
+     (not DeleteFile(OldDir + '\runtime-admin-token.json')) then
+  begin
+    Log('Could not remove the legacy runtime admin token override: ' + OldDir);
+    Exit;
+  end;
+
+  Sid := GetCurrentUserSid;
+  if Sid = '' then Exit;
+  Params := '"' + NewDir + '" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)(F)" ' +
+    '"*S-1-5-18:(OI)(CI)(F)" "*' + Sid + ':(OI)(CI)(F)"';
+  Result := RunHidden(ExpandConstant('{sys}\icacls.exe'), Params) = 0;
+end;
+
+function EnsureLabManagerService: Boolean;
+var
+  ServiceExe, Sc: String;
+  Code: Integer;
+begin
+  Result := False;
+  ServiceExe := ExpandConstant('{app}\UpdateAgent.LabManager.exe');
+  Sc := ExpandConstant('{sys}\sc.exe');
+
+  if RunHidden(Sc, 'query ' + LabManagerServiceName) <> 0 then
+    Code := RunHidden(Sc, 'create ' + LabManagerServiceName + ' binPath= "' + ServiceExe +
+      ' --headless" start= auto DisplayName= "' + LabManagerServiceDisplayName + '"')
+  else
+    Code := RunHidden(Sc, 'config ' + LabManagerServiceName + ' binPath= "' + ServiceExe +
+      ' --headless" start= auto DisplayName= "' + LabManagerServiceDisplayName + '"');
+
+  if Code <> 0 then
+  begin
+    Log('Failed to create/configure UpdateAgentLabManager (code ' + IntToStr(Code) + ')');
+    Exit;
+  end;
+
+  RunHidden(Sc, 'description ' + LabManagerServiceName +
+    ' "LabManager API server for computer labs"');
+  RunHidden(Sc, 'failure ' + LabManagerServiceName +
+    ' reset= 86400 actions= restart/60000/restart/60000/restart/60000');
+  RunHidden(Sc, 'failureflag ' + LabManagerServiceName + ' 1');
   Result := True;
+end;
+
+{ 구버전 로그온 예약 작업이 남아 있으면 서비스와 두 서버가 동시에 뜬다. }
+function RemoveLegacyLabManagerScheduledTask: Boolean;
+var
+  Code: Integer;
+  TaskName: String;
+begin
+  Result := False;
+  TaskName := 'UpdateAgent LabManager (headless)';
+  Code := RunHidden(ExpandConstant('{sys}\schtasks.exe'),
+    '/Delete /TN "' + TaskName + '" /F');
+  { 1은 작업이 없다는 뜻이므로 중복 자동 시작이 없는 상태로 간주한다. }
+  if (Code = 0) or (Code = 1) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Log('Failed to remove legacy LabManager scheduled task (code ' + IntToStr(Code) + ')');
+end;
+
+function WaitForLabManagerServiceRunning: Boolean;
+var
+  I, J: Integer;
+  OutputFile, Output: String;
+  Strings: TArrayOfString;
+begin
+  Result := False;
+  OutputFile := ExpandConstant('{tmp}\updateagent-labmanager-sc-query.txt');
+  for I := 0 to 30 do
+  begin
+    DeleteFile(OutputFile);
+    RunHidden(ExpandConstant('{sys}\cmd.exe'),
+      '/c ""' + ExpandConstant('{sys}\sc.exe') + '" query "' + LabManagerServiceName +
+      '" > "' + OutputFile + '" 2>&1"');
+    if FileExists(OutputFile) and LoadStringsFromFile(OutputFile, Strings) then
+    begin
+      Output := '';
+      for J := 0 to GetArrayLength(Strings) - 1 do
+        Output := Output + Strings[J];
+      if Pos('RUNNING', Uppercase(Output)) > 0 then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
+    Sleep(1000);
+  end;
+end;
+
+function TerminateLabManagerApps: Boolean;
+var
+  Sc: String;
+begin
+  Sc := ExpandConstant('{sys}\sc.exe');
+  { SCM이 파일 교체 중 서비스를 다시 시작하지 않도록 먼저 중지한다. }
+  RunHidden(Sc, 'stop ' + LabManagerServiceName);
+  WaitForLabManagerServiceStopped;
+
+  Result := True;
+  if not KillAndWait('UpdateAgent.Tray.exe') then Result := False;
   if not KillAndWait('UpdateAgent.LabManager.Desktop.exe') then Result := False;
   if not KillAndWait('UpdateAgent.LabManager.exe') then Result := False;
 end;
@@ -871,7 +1076,7 @@ begin
 
   { 이전 설치 흔적이 남은 런타임 관리자 토큰이 있으면 내장 토큰이 우선되도록 제거한다.
     삭제에 실패하면 새 내장 토큰이 런타임 재정의에 가려지므로 설치를 중단한다. }
-  RuntimeTokenPath := ExpandConstant('{localappdata}\UpdateAgent\LabManager\runtime-admin-token.json');
+  RuntimeTokenPath := LabManagerDataDirectory + '\runtime-admin-token.json';
   if FileExists(RuntimeTokenPath) and (not DeleteFile(RuntimeTokenPath)) then
   begin
     LastTokenApplyError := '이전 관리자 토큰 재정의 파일을 삭제하지 못했습니다.';
@@ -932,7 +1137,7 @@ begin
   end;
 
   { 이전 관리자 토큰의 런타임 재정의가 남아 있으면 새 토큰이 무시된다. }
-  RuntimeTokenPath := ExpandConstant('{localappdata}\UpdateAgent\LabManager\runtime-admin-token.json');
+  RuntimeTokenPath := LabManagerDataDirectory + '\runtime-admin-token.json';
   if FileExists(RuntimeTokenPath) and (not DeleteFile(RuntimeTokenPath)) then
   begin
     LastTokenApplyError := '이전 관리자 토큰 재정의 파일을 삭제하지 못했습니다.';
@@ -1036,7 +1241,7 @@ begin
   Result := False;
   if LabManagerConfigRestoreNeeded and (not SanitizeTokenBackup) then Exit;
 
-  RuntimeTokenPath := ExpandConstant('{localappdata}\UpdateAgent\LabManager\runtime-admin-token.json');
+  RuntimeTokenPath := LabManagerDataDirectory + '\runtime-admin-token.json';
   if FileExists(RuntimeTokenPath) and (not DeleteFile(RuntimeTokenPath)) then
   begin
     Log('Could not remove the runtime override containing old LabManager tokens.');
@@ -1302,6 +1507,8 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
 begin
   if CurStep = ssInstall then
   begin
@@ -1329,6 +1536,12 @@ begin
         Log('appsettings.json still contains placeholder tokens; LabManager will refuse to start until real tokens are configured.');
     end;
 
+    { 서비스 계정(SYSTEM)에서도 같은 데이터를 쓰도록 공유 경로를 설정하고 구 데이터를 한 번 복사한다. }
+    if not EnsureLabManagerDataDirectoryConfig then
+      RaiseException('LabManager 데이터 경로를 appsettings.json에 설정하지 못해 설치를 중단합니다.');
+    if not MigrateLabManagerDataDirectory then
+      RaiseException('기존 LabManager 데이터를 공유 폴더로 옮기지 못해 설치를 중단합니다.');
+
     { 첫 설치에서 외부 토큰 파일을 명시하지 않은 경우에만 내장 토큰을 반영한다.
       외부 파일을 명시했거나 기존 설치를 업데이트하는 경우 이 함수는 아무 것도 바꾸지 않는다. }
     if not ApplyBundledLabManagerTokens then
@@ -1355,6 +1568,26 @@ begin
     if not ApplyFirewallRules then
       RaiseException('LabManager 방화벽 규칙을 등록하지 못해 설치를 중단합니다. ' +
         'Setup 로그와 Windows Defender 방화벽 상태를 확인하세요.');
+
+    { 서비스 등록 전에 구 로그온 예약 작업을 제거해 중복 기동을 막는다. }
+    if not RemoveLegacyLabManagerScheduledTask then
+      RaiseException('기존 LabManager 로그온 예약 작업을 제거하지 못해 설치를 중단합니다.');
+
+    { 설정과 방화벽이 준비된 뒤 서버를 Windows 서비스로 등록한다. }
+    if not EnsureLabManagerService then
+      RaiseException('UpdateAgentLabManager 서비스 등록/설정에 실패해 설치를 중단합니다.');
+
+    if HasDefaultLabManagerToken then
+      Log('UpdateAgentLabManager was registered but not started: appsettings.json still contains a default token.')
+    else
+    begin
+      Code := RunHidden(ExpandConstant('{sys}\sc.exe'), 'start ' + LabManagerServiceName);
+      if (Code <> 0) and (Code <> 1056) then
+        RaiseException('UpdateAgentLabManager 서비스 시작에 실패했습니다(sc ' + IntToStr(Code) + ').');
+      if not WaitForLabManagerServiceRunning then
+        RaiseException('UpdateAgentLabManager 서비스가 RUNNING 상태가 되지 못했습니다. ' +
+          'Setup 로그와 이벤트 로그를 확인하세요.');
+    end;
   end
   else if CurStep = ssDone then
   begin
@@ -1369,6 +1602,7 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Terminated: Boolean;
+  Code: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
@@ -1376,5 +1610,11 @@ begin
     if not Terminated then
       RaiseException('기존 UpdateAgent LabManager 앱을 종료하지 못해 제거를 중단합니다.');
     RemoveFirewallRules;
+  end
+  else if CurUninstallStep = usPostUninstall then
+  begin
+    Code := RunHidden(ExpandConstant('{sys}\sc.exe'), 'delete ' + LabManagerServiceName);
+    if (Code <> 0) and (Code <> 1060) then
+      RaiseException('UpdateAgentLabManager 서비스 삭제에 실패했습니다(sc ' + IntToStr(Code) + ').');
   end;
 end;

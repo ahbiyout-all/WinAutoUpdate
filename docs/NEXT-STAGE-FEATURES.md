@@ -1,7 +1,7 @@
 # 다음 단계 기능 개선 설계
 
 이 문서는 자아성찰 50회 감사(68건 수정) 이후의 기능 개선 설계와 적용 범위를 정의한다.
-아래 '현재 상태'와 '설계'는 v0.1.48 기준 적용 결과를 반영하며, 아직 구현되지 않은 항목만 '후속 단계'에 남긴다.
+아래 '현재 상태'와 '설계'는 v0.1.49 기준 적용 결과를 반영하며, 아직 구현되지 않은 항목만 '후속 단계'에 남긴다.
 원칙은 다음과 같다.
 
 - **실데이터만 표시**: 값이 없으면 `0`이나 추정값으로 채우지 않고 `없음`/`확인 불가`로 표시한다.
@@ -15,16 +15,16 @@
 
 ### 현재 상태
 
-- `AdminTokenStore`가 `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.json`에 런타임 관리자 토큰을 저장한다.
+- `AdminTokenStore`가 `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.json`에 런타임 관리자 토큰을 저장한다. 서비스는 LocalSystem이므로 사용자 프로필을 쓰지 않는다.
 - 저장은 임시 파일 + 원자적 이동 + ACL 제한으로 보호되고, 교체 즉시 인증에 반영된다.
 - `/api/admin/token`이 상태를 반환하며 **변경 시각·회전 필요 여부·감사 기록**을 함께 제공한다.
-  감사 기록은 `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 저장된다.
+  감사 기록은 `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 저장된다.
 
 ### 설계
 
 | 항목 | 내용 |
 |---|---|
-| 감사 로그 | `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`) , 토큰 지문(SHA-256 앞 12자리)만 기록. 원문/개인정보는 기록하지 않는다. |
+| 감사 로그 | `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`) , 토큰 지문(SHA-256 앞 12자리)만 기록. 원문/개인정보는 기록하지 않는다. |
 | 파일 보호 | 감사 로그도 토큰 파일과 동일하게 관리자/SYSTEM/현재 사용자 ACL로 제한하고, 크기 상한(256 KiB)을 넘으면 오래된 줄을 잘라낸다. |
 | 회전 상태 | `AdminTokenStatus`에 `LastChangedAt`(UTC), `RotationDue`(기본 90일 경과), `AuditPathExists`를 추가한다. 기존 API 응답에 자동 포함된다. |
 | 롤백 | 새 토큰 저장 실패 시 메모리에 보관한 이전 토큰으로 같은 원자적 경로를 다시 써서 복구하고 `rolled-back` 이벤트를 남긴다. 이전 토큰의 디스크 백업은 만들지 않는다. |
@@ -47,6 +47,8 @@
 - 중복 이름·경로 이탈·placeholder 토큰·ACL은 이미 검증한다.
 - 패키지 생성 전 LabManager `/api/health`를 확인하고, 생성 결과를 `deployment-report.json`에 기록하며
   `-Verify`로 재생성 없이 검증한다(`-SkipPreflight`는 네트워크 확인만 우회).
+- 학생 PC는 `UpdateAgentService`, 교사 PC는 `UpdateAgentLabManager`가 Windows 서비스로 자동 시작된다.
+- 두 PC 모두 모든 사용자 로그온 시 트레이 아이콘이 실행되어 서비스 상태를 표시하고 상태 창/대시보드를 연다(Server Core 제외).
 
 ### 설계
 

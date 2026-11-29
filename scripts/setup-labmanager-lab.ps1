@@ -7,8 +7,9 @@ One-shot setup for the hub-and-spoke (~50 PCs) topology:
   1. Writes real admin/agent tokens and the listen URL into the installed or
      published appsettings.json. Default and sample tokens are rejected.
   2. Opens inbound TCP <Port> on Domain/Private network profiles only.
-  3. Registers an at-logon scheduled task that starts the headless API server.
-  4. Starts the server when needed and verifies GET /api/health.
+  3. Registers the headless API server as the UpdateAgentLabManager Windows service.
+     Any legacy at-logon scheduled task is removed to avoid duplicate servers.
+  4. Starts the service when needed and verifies GET /api/health.
 
 Run on the teacher PC from an elevated PowerShell.
 
@@ -25,7 +26,9 @@ param(
     [string]$AgentTokenFile,
     [int]$Port = 5080,
     [string]$HealthUrl,
+    # Legacy task name is kept only so older at-logon autostart can be removed.
     [string]$TaskName = 'UpdateAgent LabManager (headless)',
+    [string]$ServiceName = 'UpdateAgentLabManager',
     [switch]$SkipConfigure,
     [switch]$SkipFirewall,
     [switch]$SkipAutoStart,
@@ -111,6 +114,62 @@ function Test-Health {
     }
 }
 
+function Set-LabManagerSharedDataDirectory {
+    param([string]$ConfigPath, [string]$DataDirectory)
+
+    New-Item -ItemType Directory -Force -Path $DataDirectory | Out-Null
+
+    $marker = Join-Path $DataDirectory 'migrated-from-localappdata'
+    $legacyDirectory = Join-Path $env:LOCALAPPDATA 'UpdateAgent\LabManager'
+    if (-not (Test-Path -LiteralPath $marker) -and
+        (Test-Path -LiteralPath $legacyDirectory -PathType Container) -and
+        -not (Test-Path -LiteralPath (Join-Path $DataDirectory 'labmanager.db'))) {
+        Get-ChildItem -LiteralPath $legacyDirectory -Force |
+            Copy-Item -Destination $DataDirectory -Recurse -Force
+    }
+    if (-not (Test-Path -LiteralPath $marker)) {
+        [IO.File]::WriteAllText($marker, 'migrated', (New-Object System.Text.UTF8Encoding($false)))
+    }
+
+    $legacyOverride = Join-Path $legacyDirectory 'runtime-admin-token.json'
+    if (Test-Path -LiteralPath $legacyOverride) {
+        Remove-Item -LiteralPath $legacyOverride -Force
+    }
+
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & icacls $DataDirectory /inheritance:r /grant:r `
+        '*S-1-5-32-544:(OI)(CI)(F)' `
+        '*S-1-5-18:(OI)(CI)(F)' `
+        "*${currentSid}:(OI)(CI)(F)" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not restrict the LabManager data directory ACL: $DataDirectory"
+    }
+
+    $config = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $lab = $config.LabManager
+    if ($null -eq $lab) {
+        $lab = [pscustomobject]@{}
+        $config | Add-Member -MemberType NoteProperty -Name 'LabManager' -Value $lab
+    }
+    if ($lab.PSObject.Properties.Name -contains 'DataDirectory') {
+        $lab.DataDirectory = $DataDirectory
+    }
+    else {
+        $lab | Add-Member -MemberType NoteProperty -Name 'DataDirectory' -Value $DataDirectory
+    }
+
+    $temp = "$ConfigPath.tmp"
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
+    [IO.File]::WriteAllText($temp, ($config | ConvertTo-Json -Depth 12),
+        (New-Object System.Text.UTF8Encoding($false)))
+    & icacls $temp /inheritance:r /grant:r "*S-1-5-32-544:(F)" "*S-1-5-18:(R)" "*${currentSid}:(R)" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        throw "Could not tighten the appsettings.json ACL. Configuration was not changed."
+    }
+    Move-Item -LiteralPath $temp -Destination $ConfigPath -Force
+}
+
 Assert-Administrator
 
 if ($Port -lt 1 -or $Port -gt 65535) {
@@ -129,6 +188,16 @@ if ($installDir -like "*\publish\labmanager") {
 }
 if (-not (Test-Path -LiteralPath $serverExe -PathType Leaf)) {
     Write-Warning "Server executable not found beside the config: $serverExe"
+}
+
+# The service runs as LocalSystem, so all LabManager data must live outside a user profile.
+$dataDirectory = Join-Path $env:ProgramData 'UpdateAgent\LabManager'
+if ($DryRun) {
+    Write-Host "[DRY RUN] Would use shared LabManager data directory: $dataDirectory"
+}
+else {
+    Set-LabManagerSharedDataDirectory -ConfigPath $configPath -DataDirectory $dataDirectory
+    Write-Host "Shared LabManager data directory: $dataDirectory"
 }
 
 if (-not $SkipConfigure) {
@@ -173,34 +242,38 @@ if (-not $SkipAutoStart) {
         throw "Cannot register auto-start: $serverExe not found. Use -SkipAutoStart or point -ConfigPath at the installed product."
     }
     if ($DryRun) {
-        Write-Host "[DRY RUN] Would register scheduled task '$TaskName' (at logon, highest run level)."
+        Write-Host "[DRY RUN] Would register Windows service '$ServiceName' (automatic, LocalSystem)."
+        Write-Host "[DRY RUN] Would remove legacy scheduled task '$TaskName' if present."
     }
     else {
-        $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-        if ($null -ne $existingTask) {
+        $legacyTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if ($null -ne $legacyTask) {
             Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+            Write-Host "Removed legacy scheduled task: $TaskName" -ForegroundColor Yellow
         }
 
-        $logonUser = "$env:USERDOMAIN\$env:USERNAME"
-        $action = New-ScheduledTaskAction -Execute $serverExe -Argument '--headless' -WorkingDirectory $installDir
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $logonUser
-        $principal = New-ScheduledTaskPrincipal -UserId $logonUser -LogonType Interactive -RunLevel Highest
-        $settings = New-ScheduledTaskSettingsSet `
-            -AllowStartIfOnBatteries `
-            -DontStopIfGoingOnBatteries `
-            -StartWhenAvailable `
-            -ExecutionTimeLimit (TimeSpan.Zero) `
-            -MultipleInstances IgnoreNew
-
-        Register-ScheduledTask `
-            -TaskName $TaskName `
-            -Action $action `
-            -Trigger $trigger `
-            -Principal $principal `
-            -Settings $settings `
-            -Description 'Starts the UpdateAgent LabManager API server in headless mode at teacher logon.' `
-            -Force | Out-Null
-        Write-Host "Scheduled task registered: $TaskName" -ForegroundColor Green
+        $binaryPath = '"' + $serverExe + '" --headless'
+        $existingService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        if ($null -eq $existingService) {
+            New-Service -Name $ServiceName `
+                -BinaryPathName $binaryPath `
+                -DisplayName 'UpdateAgent LabManager Service' `
+                -Description 'LabManager API server for the UpdateAgent computer lab' `
+                -StartupType Automatic | Out-Null
+        }
+        else {
+            # binPath includes --headless so the service never creates a console window.
+            & sc.exe config $ServiceName "binPath= $binaryPath" 'start= auto' `
+                'DisplayName= UpdateAgent LabManager Service' | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to configure Windows service '$ServiceName' (sc exit $LASTEXITCODE)."
+            }
+            Set-Service -Name $ServiceName -StartupType Automatic
+        }
+        & sc.exe description $ServiceName 'LabManager API server for the UpdateAgent computer lab' | Out-Null
+        & sc.exe failure $ServiceName reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
+        & sc.exe failureflag $ServiceName 1 | Out-Null
+        Write-Host "Windows service registered: $ServiceName" -ForegroundColor Green
     }
 }
 else {
@@ -214,11 +287,18 @@ if ($DryRun) {
 
 $healthy = Test-Health -Url $HealthUrl
 if (-not $healthy -and -not $SkipStart) {
-    if (-not (Test-Path -LiteralPath $serverExe -PathType Leaf)) {
+    $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($null -ne $service) {
+        Write-Host "Starting Windows service '$ServiceName'..."
+        if ($service.Status -ne 'Running') { Start-Service -Name $ServiceName }
+    }
+    elseif (Test-Path -LiteralPath $serverExe -PathType Leaf) {
+        Write-Host 'Starting the headless LabManager server...'
+        Start-Process -FilePath $serverExe -ArgumentList '--headless' -WorkingDirectory $installDir -WindowStyle Hidden
+    }
+    else {
         throw "Cannot start the server: $serverExe not found."
     }
-    Write-Host 'Starting the headless LabManager server...'
-    Start-Process -FilePath $serverExe -ArgumentList '--headless' -WorkingDirectory $installDir -WindowStyle Hidden
 
     $deadline = (Get-Date).AddSeconds(25)
     while (-not (Test-Health -Url $HealthUrl) -and (Get-Date) -lt $deadline) {
@@ -231,7 +311,7 @@ if ($healthy) {
     Write-Host "Health check OK: $HealthUrl" -ForegroundColor Green
 }
 else {
-    Write-Warning "Health check failed: $HealthUrl. Check %LOCALAPPDATA%\UpdateAgent\LabManager\logs and the configured tokens."
+    Write-Warning "Health check failed: $HealthUrl. Check $dataDirectory\logs and the configured tokens."
 }
 
 Write-Host ''
@@ -239,5 +319,6 @@ Write-Host 'Teacher PC setup complete.' -ForegroundColor Green
 Write-Host "  Config      : $configPath"
 Write-Host "  Listen      : http://0.0.0.0:$Port"
 Write-Host "  Health      : $HealthUrl"
+Write-Host "  Service     : $ServiceName"
 Write-Host '  DNS alias   : labmanager -> this PC (or use this PC IP in -LabManagerUrl)'
 Write-Host '  Next step   : run scripts\deploy-agents.ps1 on the developer PC'

@@ -221,8 +221,8 @@ Set-Location .\publish\labmanager
   서버를 종료하려면 `UpdateAgent.LabManager.exe` 프로세스를 별도로 종료하세요.
 - 대시보드: `http://localhost:5080`
 - 원격 접속: `http://<교사-PC-IP>:5080`
-- 데이터: `%LOCALAPPDATA%\UpdateAgent\LabManager\labmanager.db`
-- 로그: `%LOCALAPPDATA%\UpdateAgent\LabManager\logs\`
+- 데이터: `%PROGRAMDATA%\UpdateAgent\LabManager\labmanager.db`
+- 로그: `%PROGRAMDATA%\UpdateAgent\LabManager\logs\`
 
 대시보드 우측 상단의 **토큰** 버튼을 누르면 3-1에서 준비한 실제 관리자 토큰을 입력하세요.
 샘플 값은 화면에 표시되지 않습니다. 같은 창의 **서버 토큰 변경**에서 토큰을 교체하면
@@ -636,8 +636,8 @@ Stop-Process -Name UpdateAgent.SessionHelper -Force -ErrorAction SilentlyContinu
 |---|---|
 | 서비스 로그 | `C:\ProgramData\UpdateAgent\logs\service-*.log` |
 | 에이전트 DB/마커 | `C:\ProgramData\UpdateAgent\agent.db`, `resume-marker.json` |
-| LabManager DB | `%LOCALAPPDATA%\UpdateAgent\LabManager\labmanager.db` |
-| LabManager 로그 | `%LOCALAPPDATA%\UpdateAgent\LabManager\logs\` |
+| LabManager DB | `%PROGRAMDATA%\UpdateAgent\LabManager\labmanager.db` |
+| LabManager 로그 | `%PROGRAMDATA%\UpdateAgent\LabManager\logs\` |
 | 작업 상세 JSON | `GET /api/admin/jobs/{jobId}` (관리자 토큰) |
 | 감사 로그 | `GET /api/admin/audit` |
 | 화면 | 대시보드 작업 상세, 오버레이, Maestro 설정, Windows Update 기록 |
