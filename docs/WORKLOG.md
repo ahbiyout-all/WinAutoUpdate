@@ -5,6 +5,50 @@
 
 ---
 
+## 2026-11-29 — PowerController 2.9.2 C# 완전 재작성 이식 (WinAutoUpdate 브랜드)
+
+### 배경
+
+- `C:\Users\user\Downloads\powercontroller-python`의 Python/Tkinter 에이전트와 함대 스케줄러를
+  원본 그대로 보존한 채, 현재 WinAutoUpdate 저장소에 C#로 완전히 다시 구현해야 했다.
+- 단순 표시명 변경이 아니라 10·11회 자아성찰 감사에서 확정한 프로토콜/보안 규칙까지
+  C# 계층으로 옮기는 것이 목표였다.
+
+### 변경
+
+| 항목 | 내용 |
+|---|---|
+| `src/WinAutoUpdate.PowerController.Core` (신규) | canonical JSON/HMAC·봉투 암호, 스케줄 판정, 문맥 바인딩 `request_id` 원장, 회신 상관, 호스트 판정, WOL, CSV 명단·교실 프리셋, 규칙/설정 저장소 |
+| `src/WinAutoUpdate.PowerController.Agent` (신규) | Windows 서비스. TCP 9988(동시 128, 64KiB 상한, 증분 JSON), UDP 9985 우회 채널, UDP 9986 비콘/허브, 전원 실행기(네이티브 우선·managed fallback), 스케줄 워커 |
+| `src/WinAutoUpdate.PowerController.Commander` (신규) | 교사 PC CLI. 병렬 전송, 실패 원장/동일 ID 재시도, 상태·예약·전원·토큰·WOL·프리셋 명령 |
+| `UpdateAgent.sln`, `tests/UpdateAgent.Tests.csproj` | 3개 프로젝트 솔루션 연결 및 23개 테스트 참조 추가 |
+| `tests/UpdateAgent.Tests/PowerController` (신규) | Python HMAC 정합, 봉투 변조, 원장 동시성·문맥, 회신 상관, 스케줄, 저장 롤백, TCP ACK 확인/미확인, WOL·CSV 테스트 |
+| `scripts/publish.ps1` | `publish\agent\powercontroller`, `publish\labmanager\powercontroller` 게시 및 `-AgentOnly` 필터/안내 갱신 |
+| `README.md`, `docs/POWERCONTROLLER-CSHARP-PORT.md` (신규) | 아키텍처·프로젝트 표·설정 경로·서비스 등록·CLI 예제·호환 규칙·검증 결과 문서화 |
+
+- 제품명·서비스명·JSON 파일명은 `WinAutoUpdate`로 통일했고, 와이어 호환을 위해
+  프로토콜 버전 `2.9.2`, 포트 `9988/9985/9986`, HMAC 기본 키는 유지했다.
+- ACK 파싱 실패 시 UDP 재전송을 하지 않도록 수정하고, UDP 대기를 단일 예산의
+  소켓 1.65초 + 허브 0.35초로 분리해 무한 대기를 방지했다.
+- Python 원본 디렉터리는 수정하지 않았다. 이식 대상은 현재 WinAutoUpdate 저장소뿐이다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests\UpdateAgent.Tests\UpdateAgent.Tests.csproj -c Release`: 612개 통과, 실패 0, 건너뜀 0.
+- Python `json.dumps(sort_keys=True, ensure_ascii=False)`로 계산한 HMAC 벡터와 C# canonical HMAC이 일치.
+- `git diff --check`: 공백 오류 0.
+- 50대 동시 배포·재부팅 E2E와 `NetBeaconEngine.dll`/`ScheduleCrypto.dll` 바이너리 로드는
+  이 환경에서 수행하지 못해 문서에 남은 과제로 기록했다.
+
+### 다음 작업
+
+- Inno/MSI 인스톨러에 PowerController 산출물 포함.
+- 실 PC 50대에서 TCP 차단/UDP 우회·재부팅·idempotency E2E 검증.
+- Tkinter 전용 위젯 설정은 기존 WinAutoUpdate 데스크톱/트레이 UX로 단계적 흡수.
+
+---
+
 ## 2026-11-29 v0.1.52 — IP 기반 UpdateAgent↔LabManager 연결성 강화
 
 ### 자아성찰 10회 요약

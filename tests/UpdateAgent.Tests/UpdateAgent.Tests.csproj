@@ -30,6 +30,10 @@
     <!-- Reflection-only tests load these WinExe assemblies from their own output. Build them without referencing. -->
     <ProjectReference Include="..\..\src\UpdateAgent.Agent.Desktop\UpdateAgent.Agent.Desktop.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\UpdateAgent.Cli\UpdateAgent.Cli.csproj" ReferenceOutputAssembly="false" />
+    <!-- PowerController v2.9.2 C# port -->
+    <ProjectReference Include="..\..\src\WinAutoUpdate.PowerController.Core\WinAutoUpdate.PowerController.Core.csproj" />
+    <ProjectReference Include="..\..\src\WinAutoUpdate.PowerController.Agent\WinAutoUpdate.PowerController.Agent.csproj" />
+    <ProjectReference Include="..\..\src\WinAutoUpdate.PowerController.Commander\WinAutoUpdate.PowerController.Commander.csproj" />
   </ItemGroup>
 
 </Project>

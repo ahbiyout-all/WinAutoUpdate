@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>WinAutoUpdate 전원 제어 원격 지휘 CLI (TCP 9988 / UDP 9985·9986)</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WinAutoUpdate.PowerController.Core\WinAutoUpdate.PowerController.Core.csproj" />
+  </ItemGroup>
+
+</Project>

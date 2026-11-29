@@ -3,18 +3,21 @@
 Publishes the UpdateAgent LabManager, Service, SessionHelper and CLI for a pilot deployment.
 
 .DESCRIPTION
-Produces seven self-contained (or framework-dependent) folders from eight projects:
+Produces nine self-contained (or framework-dependent) folders from ten projects:
 
-  publish\labmanager          Teacher PC headless API + native WPF desktop client
-  publish\labmanager\tray     Teacher PC system tray icon (WinForms)
-  publish\agent\service       Student PC Windows service
-  publish\agent\sessionhelper Student PC overlay helper (WPF)
-  publish\agent\desktop       Student PC status desktop app (WPF)
-  publish\agent\tray          Student PC system tray icon (WinForms)
-  publish\cli                 Optional local CLI for scan/preflight/status/maestro
+  publish\labmanager                  Teacher PC headless API + native WPF desktop client
+  publish\labmanager\tray             Teacher PC system tray icon (WinForms)
+  publish\labmanager\powercontroller  Teacher PC WinAutoUpdate PowerController commander CLI
+  publish\agent\service               Student PC Windows service
+  publish\agent\sessionhelper         Student PC overlay helper (WPF)
+  publish\agent\desktop               Student PC status desktop app (WPF)
+  publish\agent\tray                  Student PC system tray icon (WinForms)
+  publish\agent\powercontroller       Student PC PowerController receiver service (TCP 9988 / UDP 9985·9986)
+  publish\cli                         Optional local CLI for scan/preflight/status/maestro
 
-With -AgentOnly only the five student-PC folders are produced
-(agent\service, agent\sessionhelper, agent\desktop, agent\tray, cli). Use it for a student-only build.
+With -AgentOnly only the six student-PC folders are produced
+(agent\service, agent\sessionhelper, agent\desktop, agent\tray, agent\powercontroller, cli).
+Use it for a student-only build.
 
 Run from a PowerShell prompt. No administrator rights are required for publishing.
 
@@ -75,6 +78,18 @@ $projects = @(
         Clean   = $true
     },
     [pscustomobject]@{
+        Name    = "PowerControllerAgent"
+        Project = Join-Path $repoRoot "src\WinAutoUpdate.PowerController.Agent\WinAutoUpdate.PowerController.Agent.csproj"
+        Output  = Join-Path $OutputRoot "agent\powercontroller"
+        Clean   = $true
+    },
+    [pscustomobject]@{
+        Name    = "PowerControllerCommander"
+        Project = Join-Path $repoRoot "src\WinAutoUpdate.PowerController.Commander\WinAutoUpdate.PowerController.Commander.csproj"
+        Output  = Join-Path $OutputRoot "labmanager\powercontroller"
+        Clean   = $true
+    },
+    [pscustomobject]@{
         Name    = "SessionHelper"
         Project = Join-Path $repoRoot "src\UpdateAgent.SessionHelper\UpdateAgent.SessionHelper.csproj"
         Output  = Join-Path $OutputRoot "agent\sessionhelper"
@@ -111,9 +126,10 @@ $selfContained = if ($FrameworkDependent) { "false" } else { "true" }
 
 if ($AgentOnly) {
     $projects = @($projects | Where-Object {
-        $_.Name -ne "LabManager" -and $_.Name -ne "LabManagerDesktop" -and $_.Name -ne "LabManagerTray"
+        $_.Name -ne "LabManager" -and $_.Name -ne "LabManagerDesktop" -and $_.Name -ne "LabManagerTray" -and
+        $_.Name -ne "PowerControllerCommander"
     })
-    Write-Host "Agent-only publish: LabManager, its desktop client and tray will not be published." -ForegroundColor Yellow
+    Write-Host "Agent-only publish: LabManager, its desktop client/tray and PowerController commander will not be published." -ForegroundColor Yellow
 }
 
 # The LabManager server and desktop launcher are installed into one folder.
@@ -181,8 +197,9 @@ if ($AgentOnly) {
     Write-Host "  1) Build the versioned agent output: build.bat"
     Write-Host "  2) Installer (agent only): scripts\build-inno.ps1$installerSwitch -AgentOnly -NoPublish"
     Write-Host "  3) Student PC: put agent-install.ini + token file next to UpdateAgent.Agent-Setup-<version>-x64.exe, then run it with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART (or use scripts\deploy-agents.ps1)"
-    Write-Host "  4) Optional on a student PC: publish\cli\UpdateAgent.Cli.exe preflight --confirm-maestro"
-    Write-Host "  5) Full runbook: docs\PILOT.md (installers: docs\INSTALLER.md, release: docs\RELEASE.md)"
+    Write-Host "  4) PowerController receiver: publish\agent\powercontroller\WinAutoUpdate.PowerController.Agent.exe (service install: docs\POWERCONTROLLER-CSHARP-PORT.md)"
+    Write-Host "  5) Optional on a student PC: publish\cli\UpdateAgent.Cli.exe preflight --confirm-maestro"
+    Write-Host "  6) Full runbook: docs\PILOT.md (installers: docs\INSTALLER.md, release: docs\RELEASE.md)"
 } else {
     Write-Host "Next steps:"
     Write-Host "  1) Teacher PC: scripts\configure-labmanager.ps1, then start publish\labmanager\UpdateAgent.LabManager.Desktop.exe"
@@ -191,14 +208,16 @@ if ($AgentOnly) {
     Write-Host "  3) Student PC (Inno): put agent-install.ini + token file next to UpdateAgent.Agent-Setup-<version>-x64.exe, then run it with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART (or use scripts\deploy-agents.ps1)"
     Write-Host "     Student PC (MSI): scripts\install-agent-msi.ps1 -LabManagerUrl http://<teacher-ip>:5080 -ConfirmMaestro"
     Write-Host "     Student PC (legacy): scripts\install-service.ps1 -LabManagerUrl http://<teacher-ip>:5080"
-    Write-Host "  4) Optional on a student PC: publish\cli\UpdateAgent.Cli.exe preflight --confirm-maestro"
-    Write-Host "  5) Full runbook: docs\PILOT.md (installers: docs\INSTALLER.md, release: docs\RELEASE.md, MSI: docs\MSI.md)"
+    Write-Host "  4) Teacher PC power control: publish\labmanager\powercontroller\WinAutoUpdate.PowerController.Commander.exe --help"
+    Write-Host "  5) Optional on a student PC: publish\cli\UpdateAgent.Cli.exe preflight --confirm-maestro"
+    Write-Host "  6) Full runbook: docs\PILOT.md (installers: docs\INSTALLER.md, release: docs\RELEASE.md, MSI: docs\MSI.md)"
 }
 if ($FrameworkDependent) {
-    Write-Host "  6) Deployment: pass -FrameworkDependent to scripts\deploy-agents.ps1 after confirming the runtime prerequisite."
+    Write-Host "  7) Deployment: pass -FrameworkDependent to scripts\deploy-agents.ps1 after confirming the runtime prerequisite."
 }
 Write-Host ""
-Write-Host "Note: re-publishing resets publish\agent\service\appsettings.json to its defaults."
+Write-Host "Note: re-publishing resets publish\agent\service\appsettings.json and"
+Write-Host "      publish\agent\powercontroller\appsettings.json to their defaults."
 if (-not $AgentOnly) {
     Write-Host "      publish\labmanager\appsettings.json is also reset."
 }

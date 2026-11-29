@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>WinAutoUpdate 전원 제어 기능의 프로토콜·스케줄·idempotency 핵심 계층</Description>
+  </PropertyGroup>
+
+</Project>

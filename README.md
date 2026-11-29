@@ -28,6 +28,10 @@ UpdateAgent.Tray (사용자 세션) <─ HTTP 체크인 ────────
   - UpdateAgentLabManager 상태 표시
   - Edge/Chrome 앱 모드 대시보드 열기
 
+WinAutoUpdate.PowerController.Commander (교사 PC CLI) ── TCP 9988 / UDP 9985·9986 ── WinAutoUpdate.PowerController.Agent (학생 PC 서비스)
+  - 예약 규칙·즉시 전원·토큰·상태·WOL                       - 수신 idempotency/서명/저장 후 ACK
+  - 실패 원장·동일 request_id 재시도                         - 로컬 스케줄 실행/전원 동작
+
 런처(`UpdateAgent.LabManager.Desktop.exe`)는 창을 띄우지 않고 로컬 API 서버를 준비한 뒤
 Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을 엽니다.
 서버가 없으면 같은 폴더의 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
@@ -46,6 +50,9 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `src/UpdateAgent.LabManager` | 교사 PC 웹 대시보드(wwwroot) + HTTP API + SQLite + WoL + Windows 서비스 |
 | `src/UpdateAgent.LabManager.Desktop` | 교사 PC 런처. Edge/Chrome 감지 후 `--app=` 창으로 대시보드 실행 |
 | `src/UpdateAgent.Cli` | 로컬 CLI (scan/preflight/run/status/maestro/pause/cancel) |
+| `src/WinAutoUpdate.PowerController.Core` | PowerController C# 포트 핵심 계층(프로토콜·서명·원장·스케줄·저장소) |
+| `src/WinAutoUpdate.PowerController.Agent` | 학생 PC 전원 제어 수신 서비스(TCP 9988 / UDP 9985·9986) |
+| `src/WinAutoUpdate.PowerController.Commander` | 교사 PC 원격 지휘 CLI(상태·예약·전원·토큰·WOL·재시도) |
 | `tests/UpdateAgent.Tests` | xUnit 단위 테스트 |
 | `installer/InnoSetup` | Inno Setup 6 설치 스크립트 (권장, 학생/교사 PC) |
 | `installer/UpdateAgent.Agent.Installer` | WiX MSI 패키지 (대안, 학생 PC 에이전트) |
@@ -53,6 +60,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `docs/INSTALLER.md` | Inno Setup 설치 프로그램 설계·무인 설치·체크리스트 |
 | `docs/RELEASE.md` | 버전 관리·GitHub 릴리스·자동 업데이트 운영 |
 | `docs/WORKLOG.md` | 날짜별 작업 로그와 검증 결과 |
+| `docs/POWERCONTROLLER-CSHARP-PORT.md` | Python PowerController 2.9.2의 C# 완전 재작성 이식·프로토콜 호환·배포 방법 |
 | `docs/PILOT.md` | Phase 0 실 PC 파일럿 런북 |
 | `docs/DEPLOYMENT.md` | 50대 랩 연결·일괄 배포·운영 런북 |
 | `docs/MSI.md` | MSI 패키징 설계·구현 상태·검증 매트릭스 |
