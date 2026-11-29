@@ -93,9 +93,10 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 ```text
 학생 PC 01..50  ──(아웃바운드 GET/POST, 30초 간격)──>  교사 PC :5080
      │                                                   │
-     └─ UpdateAgentService (LocalSystem)                  ├─ LabManager API (headless, 자동 시작)
-        └─ SessionHelper → 소프트 입력 잠금 오버레이       ├─ 대시보드 + 전용 모니터
-                                                          └─ labmanager.db / logs
+     └─ UpdateAgentService (LocalSystem)                  ├─ UpdateAgentLabManager (LocalSystem, 자동 시작)
+        ├─ SessionHelper → 소프트 입력 잠금 오버레이       ├─ 대시보드 + 전용 모니터
+     └─ UpdateAgent.Tray (사용자 세션)             │
+                                                          └─ %PROGRAMDATA%\UpdateAgent\LabManager (DB/로그/런타임 토큰)
 
 학생 → 학생 통신 없음. 학생 PC 인바운드 규칙 없음.
 방화벽: 교사 PC Domain/Private 프로필에서만 TCP 5080 허용.
@@ -382,14 +383,20 @@ Invoke-Command -ComputerName STUDENT-01 -Credential (Get-Credential) `
 # 교사 PC
 Get-NetFirewallRule -Group "UpdateAgent LabManager" |
   Select-Object DisplayName, Profile, Enabled
+Get-Service UpdateAgentLabManager | Select-Object Name, Status, StartType
+Get-ScheduledTask -TaskName 'UpdateAgent LabManager (headless)' -ErrorAction SilentlyContinue
+Get-ChildItem "$env:ProgramData\UpdateAgent\LabManager" | Select-Object Name, Length
 Invoke-WebRequest "http://127.0.0.1:5080/api/health" -UseBasicParsing
 
 # 학생 PC
 Get-Service UpdateAgentService | Select-Object Name, Status, StartType
+Get-Process UpdateAgent.Tray -ErrorAction SilentlyContinue | Select-Object Id, SessionId
 Get-Content "C:\ProgramData\UpdateAgent\agent.json"
 Test-NetConnection -ComputerName <교사-PC-IP> -Port 5080
 ```
 
+교사 PC 서비스는 `Running/Automatic`, 구 예약 작업은 출력 없음, 공유 데이터 폴더에 `labmanager.db`와
+`logs`가 있어야 합니다. 학생 PC 트레이는 로그온 세션에서 한 개만 실행됩니다.
 `Test-NetConnection`이 실패하면 `agent-install.ini`의 교사 PC IP(또는 사용한 DNS 별칭),
 교사 PC 방화벽 프로필, 스위치/VLAN을 확인하세요.
 TCP는 성공하는데 대시보드에 안 보이면 에이전트 토큰 불일치 또는 서비스 로그를 확인하세요.

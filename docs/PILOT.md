@@ -36,6 +36,23 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
   # 상속 사용(@S-1-5-...:(I))이나 Users/Everyone 항목이 있으면 실패
   ```
 
+- [ ] **Windows 서비스**: `UpdateAgentLabManager`가 자동 시작이고 `RUNNING`이며, 구 로그온 예약 작업이 없다.
+
+  ```powershell
+  Get-Service UpdateAgentLabManager | Select-Object Name, Status, StartType
+  Get-ScheduledTask -TaskName 'UpdateAgent LabManager (headless)' -ErrorAction SilentlyContinue
+  # 기대 결과: Running/Automatic, 예약 작업 출력 없음
+  ```
+
+- [ ] **공유 데이터 경로**: DB·로그·런타임 토큰이 `%PROGRAMDATA%\UpdateAgent\LabManager`에 있고 Administrators/SYSTEM/설치 계정만 접근할 수 있다.
+
+  ```powershell
+  icacls "$env:ProgramData\UpdateAgent\LabManager"
+  # 기대 결과: Users/Everyone 항목 없음
+  ```
+
+- [ ] **트레이 아이콘**: 로그온 후 알림 영역에 LabManager 아이콘이 표시되고, 상태 메뉴가 실행 중을 보여 주며 더블클릭/메뉴로 대시보드가 시스템 브라우저 앱 모드로 열린다. 서비스 시작/중지 메뉴는 없다.
+
 - [ ] **방화벽 그룹/규칙**: 교사 PC에 `UpdateAgent LabManager` 그룹 규칙이 있고 Domain/Private에서만 TCP 5080을 허용한다. 학생 PC에는 인바운드 규칙을 만들지 않는다.
 
   ```powershell
@@ -294,6 +311,8 @@ v0.1.47 배포 스크립트를 쓰면 IP를 직접 입력하거나 자동 검색
 - 방화벽 규칙은 학생 PC에 새로 등록되지 않고, `UpdateAgent` 그룹의 이전 규칙만 제거됩니다.
   교사 PC의 TCP 5080 규칙은 LabManager 설치/설정에서 처리합니다.
 - 설치 후 서비스(`UpdateAgentService`)가 자동 시작됩니다.
+- 로그온한 모든 사용자에게 `Tray\UpdateAgent.Tray.exe --mode=agent`가 자동 실행되어 서비스 상태를 표시하고
+  상태 창을 엽니다. Server Core/헤드리스 세션에서는 조용히 종료됩니다.
 - INI/BOM, URL, 토큰 검증은 기존 설치 제거 전에 수행되며 실패 시 설치가 중단됩니다.
   원인은 `%TEMP%\Setup Log <날짜>.txt`에서 확인하세요.
 - 릴리스 설치 exe에는 첫 설치와 교체 선택 업데이트에 사용하는 내장 토큰이 들어 있습니다.
