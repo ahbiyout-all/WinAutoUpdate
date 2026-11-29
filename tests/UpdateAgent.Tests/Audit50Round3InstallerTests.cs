@@ -46,6 +46,26 @@ public sealed class Audit50Round3InstallerTests
     }
 
     [Fact]
+    public void AgentInstaller_ShowsEditableServerUrlFromIni()
+    {
+        var text = Read("installer/InnoSetup/UpdateAgent.Agent.iss");
+
+        Assert.Contains("ServerUrlPage: TInputQueryWizardPage;", text);
+        Assert.Contains("ServerUrlPage := CreateInputQueryPage(TokenChoicePage.ID,", text);
+        Assert.Contains("'LabManager 서버 주소'", text);
+        Assert.Contains("ServerUrlPage.Add('LabManager URL:', False);", text);
+        Assert.Contains("function WizardLabManagerUrl: String;", text);
+        Assert.Contains(
+            "if (ServerUrlPage <> nil) and (PageID = ServerUrlPage.ID) then\n" +
+            "    Result := WizardSilent;",
+            text);
+        Assert.Contains("WizardUrl := WizardLabManagerUrl;", text);
+        Assert.Contains("LabManager 서버 주소를 입력하세요. 서버 주소 화면에서 값을 확인하세요.", text);
+        Assert.Contains("SourceText := InstallConfigFileName;", text);
+        Assert.Contains("SourceText := '명령줄'", text);
+    }
+
+    [Fact]
     public void AgentInstaller_CleansTemporaryConfigWithFailClosedHelper()
     {
         var text = Read("installer/InnoSetup/UpdateAgent.Agent.iss");
@@ -150,10 +170,10 @@ public sealed class Audit50Round3InstallerTests
     [Fact]
     public void InstallerVersionFallbacksMatchPublishedTag()
     {
-        Assert.Contains("#define AppVersion \"0.1.49\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
-        Assert.Contains("#define AppVersion \"0.1.49\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
+        Assert.Contains("#define AppVersion \"0.1.50\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
+        Assert.Contains("#define AppVersion \"0.1.50\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.49</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.50</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

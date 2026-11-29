@@ -3,7 +3,7 @@
 ;
 ;  설치 흐름
 ;    0) 일반 설치: 각 단계 시작 전 안내 화면을 표시하고 몇 초 후 자동 진행
-;    1) 실행 중인 기존 앱 강제 종료(서비스 중지 포함)
+;    1) LabManager 서버 주소 확인/수정(agent-install.ini 자동 읽기, 수동 입력 가능)
 ;    2) 라이선스 고지
 ;    3) 설치 직전 기존 설치 자동 감지 후 무인 제거(Inno/MSI, 설정 파일은 백업/복원)
 ;    4) 개별 파일(Unpacked Multi-File) 설치
@@ -11,7 +11,8 @@
 ;    6) 서비스 등록 + 기존 방화벽 규칙 정리(학생 PC는 인바운드 규칙을 만들지 않음)
 ;    7) 서비스 시작 및 상태 확인 실행
 ;
-;  무인 설치(/VERYSILENT)에서는 안내 화면과 대기 시간을 생략한다.
+;  무인 설치(/VERYSILENT)에서는 안내 화면, 서버 주소 화면과 대기 시간을 생략한다.
+;  대화형 설치에서는 서버 주소 화면의 값이 명령줄/INI보다 최우선으로 적용된다.
 ;
 ;  무인 설치
 ;    UpdateAgent.Agent-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
@@ -27,7 +28,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.49"
+  #define AppVersion "0.1.50"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -139,6 +140,8 @@ var
   ServiceRecoveryDisabled: Boolean;
   StepNoticePage: TOutputProgressWizardPage;
   TokenChoicePage: TInputOptionWizardPage;
+  ServerUrlPage: TInputQueryWizardPage;
+  ServerUrlIniPath: String;
   HasExistingTokenForChoice: Boolean;
   ReplaceExistingToken: Boolean;
 
@@ -154,10 +157,26 @@ const
 
 procedure ValidateAgentConfigRequest; forward;
 function IsValidExistingAgentConfig(const Path: String): Boolean; forward;
+function CmdParamExists(const Prefix: String): Boolean; forward;
+function ResolveInstallConfigFile: String; forward;
+function InstallSetting(const IniPath, Key, CmdPrefix: String): String; forward;
+function NormalizeInstallUrl(const Value: String): String; forward;
+function ReadExistingAgentUrl(const Path: String): String; forward;
 function RemoveAgentConfigBackup(const Path: String): Boolean; forward;
 function FailWithAgentBackupCleanup(const Message: String): String; forward;
 
+{ 대화형 설치에서 확인/수정한 값은 명령줄·INI보다 최우선으로 적용한다. }
+function WizardLabManagerUrl: String;
+begin
+  Result := '';
+  if (ServerUrlPage <> nil) and (not WizardSilent) then
+    Result := Trim(ServerUrlPage.Values[0]);
+end;
+
 procedure InitializeWizard;
+var
+  ConfigPath, InitialUrl, SourceText, SubCaption: String;
+  IniExists, HasCmdSettings: Boolean;
 begin
   StepNoticePage := CreateOutputProgressPage('UpdateAgent 설치', '단계 안내');
 
@@ -173,6 +192,45 @@ begin
   TokenChoicePage.Add('기존 토큰을 백업해 재사용 (권장)');
   TokenChoicePage.Add('기존 토큰을 삭제하고 새 토큰 기록');
   TokenChoicePage.Values[0] := True;
+
+  { 설치 exe 옆 INI/명령줄/기존 설정에서 주소를 읽어 화면에 보여 주고 수정할 수 있게 한다. }
+  ServerUrlIniPath := ResolveInstallConfigFile;
+  IniExists := FileExists(ServerUrlIniPath);
+  HasCmdSettings := CmdParamExists('/LabManagerUrl=') or CmdParamExists('/AgentTokenFile=');
+  InitialUrl := InstallSetting(ServerUrlIniPath, 'LabManagerUrl', '/LabManagerUrl=');
+  SourceText := '';
+  if CmdParamExists('/LabManagerUrl=') then
+    SourceText := '명령줄'
+  else if (InitialUrl <> '') and IniExists then
+    SourceText := InstallConfigFileName;
+
+  { INI가 있는데 주소 키가 없으면 기본값으로 덮지 않는다. 사용자가 직접 입력해야 한다. }
+  if (InitialUrl = '') and (not IniExists) and (not HasCmdSettings) then
+  begin
+    ConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
+    if IsValidExistingAgentConfig(ConfigPath) then
+    begin
+      InitialUrl := NormalizeInstallUrl(ReadExistingAgentUrl(ConfigPath));
+      if InitialUrl <> '' then SourceText := '기존 agent.json';
+    end;
+    if InitialUrl = '' then
+    begin
+      InitialUrl := DefaultLabManagerUrl;
+      SourceText := '기본값';
+    end;
+  end;
+
+  if SourceText = '' then
+    SubCaption := '읽은 주소가 없습니다. LabManager URL을 직접 입력하세요. 예: http://192.168.0.10:5080'
+  else
+    SubCaption := SourceText + '에서 읽은 주소: ' + InitialUrl + '. 필요하면 수정하세요.';
+
+  ServerUrlPage := CreateInputQueryPage(TokenChoicePage.ID,
+    'LabManager 서버 주소',
+    '교사 PC 주소를 확인하고 필요하면 수정하세요.',
+    SubCaption);
+  ServerUrlPage.Add('LabManager URL:', False);
+  ServerUrlPage.Values[0] := InitialUrl;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -180,6 +238,8 @@ begin
   Result := False;
   if (TokenChoicePage <> nil) and (PageID = TokenChoicePage.ID) then
     Result := WizardSilent or (not HasExistingTokenForChoice);
+  if (ServerUrlPage <> nil) and (PageID = ServerUrlPage.ID) then
+    Result := WizardSilent;
 end;
 
 function BoolText(const Value: Boolean): String;
@@ -991,7 +1051,7 @@ end;
   내장 토큰은 첫 설치 전용이며, 업데이트에서는 명시적 외부 토큰 파일만 사용한다. }
 procedure ValidateAgentConfigRequest;
 var
-  IniPath, ExistingConfigPath, Url, TokenFile, Token, BundledTokenPath: String;
+  IniPath, ExistingConfigPath, Url, WizardUrl, TokenFile, Token, BundledTokenPath: String;
   TokenLines: TArrayOfString;
   IniLines: TArrayOfString;
   SettingsFromCmd, HasExternalToken, CanKeepExisting: Boolean;
@@ -1038,6 +1098,21 @@ begin
   Url := InstallSetting(IniPath, 'LabManagerUrl', '/LabManagerUrl=');
   TokenFile := InstallSetting(IniPath, 'AgentTokenFile', '/AgentTokenFile=');
   HasExternalToken := TokenFile <> '';
+
+  { 대화형 설치에서는 서버 주소 화면에서 확인/수정한 값이 최종 적용된다.
+    사용자가 값을 지웠으면 조용히 기본값/기존 값으로 돌아가지 않고 중단한다. }
+  if (not WizardSilent) and (ServerUrlPage <> nil) then
+  begin
+    WizardUrl := WizardLabManagerUrl;
+    if WizardUrl = '' then
+    begin
+      AgentConfigWriteFailed := True;
+      AgentConfigError := 'LabManager 서버 주소를 입력하세요. 서버 주소 화면에서 값을 확인하세요.';
+      Exit;
+    end;
+    Url := WizardUrl;
+    Log('LabManager URL was confirmed or edited in the install wizard.');
+  end;
 
   { 설정 파일도 명령줄도 없이 첫 설치하면 교사 PC DNS 별칭을 기본값으로 쓴다.
     외부 INI/명령줄은 항상 우선하며, BOM이 깨진 INI가 있으면 기본값으로 덮지 않고 오류를 유지한다. }

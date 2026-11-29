@@ -101,9 +101,16 @@ C:\Program Files\UpdateAgent\LabManager\
    - `taskkill /F`로 SessionHelper/Tray/CLI/Service 프로세스를 종료합니다.
    - LabManager는 `UpdateAgent.Tray.exe`, `UpdateAgent.LabManager.Desktop.exe`, `UpdateAgent.LabManager.exe`를 모두 종료합니다.
    - `sc stop`으로 `UpdateAgentService`와 `UpdateAgentLabManager`를 먼저 내립니다.
-2. **라이선스 고지**
+2. **LabManager 서버 주소 확인/수정** (대화형 설치만)
+   - 설치 exe와 같은 폴더의 `agent-install.ini`에서 `LabManagerUrl`을 읽어 화면에 표시합니다.
+   - 표시된 값을 그대로 사용하거나 직접 수정할 수 있습니다. 수정한 값은 명령줄/INI보다 **최우선**으로 적용됩니다.
+   - INI가 없으면 기존 `agent.json`의 주소 또는 기본값(`http://labmanager:5080`)을 표시합니다.
+     INI는 있는데 주소 키가 없으면 값을 비워 두어 직접 입력을 요구합니다.
+   - 입력란을 비우고 다음으로 진행하면 설치가 중단됩니다(fail-closed).
+   - `/VERYSILENT /SUPPRESSMSGBOXES` 무인 설치에서는 이 화면을 건너뛰고 기존 규칙을 그대로 사용합니다.
+3. **라이선스 고지**
    - `installer\UpdateAgent.Agent.Installer\payload\notice.ko.rtf`를 표시합니다.
-3. **기존 설치 자동 제거 (설치 직전)**
+4. **기존 설치 자동 제거 (설치 직전)**
    - Inno Setup 설치 키와 MSI 등록 정보를 모두 검사합니다.
    - 기존 설치가 있으면 **묻지 않고** 이전 제거 프로그램을 무인 실행해 먼저 제거합니다.
    - Agent: 레지스트리 등록 정보만 남고 제거 프로그램 파일이 없거나, MSI가 `1605`(이미 설치되지 않은 제품)를
@@ -113,16 +120,16 @@ C:\Program Files\UpdateAgent\LabManager\
      백업 삭제가 실패하면 이전 토큰이 임시 폴더에 남으므로 설치를 중단합니다.
    - 실제 제거 실행이 실패하면 새 설치를 중단하고 오류를 표시합니다.
      종료 대상 앱을 끝내지 못하면 방화벽 규칙이나 서비스 복구 설정을 바꾸지 않고 중단합니다.
-4. **설치**
+5. **설치**
    - 개별 파일을 `Program Files`에 복사합니다.
    - Agent는 `[InstallDelete]`로 이전 버전의 Desktop/Tray/Service/SessionHelper/Cli 폴더를 정리한 뒤 복사합니다.
       따라서 이전 버전의 `UpdateAgent.Agent.Desktop.exe/DLL`이 남아 새 버튼이 보이지 않는 일이 없습니다.
-5. **바탕화면 바로가기 선택**
+6. **바탕화면 바로가기 선택**
    - `바로가기:` 작업에서 체크/해제할 수 있습니다(기본 체크).
-6. **서비스·방화벽·설정 적용**
+7. **서비스·방화벽·설정 적용**
    - Agent: 서비스 등록/갱신, 이전 버전 방화벽 규칙 정리, 선택적 `agent.json` 작성.
    - LabManager: `UpdateAgentLabManager` 서비스 등록/갱신, TCP 5080 방화벽 규칙 적용, 실제 토큰이 있으면 서비스 시작까지 확인합니다.
-7. **앱 실행**
+8. **앱 실행**
    - Agent: 서비스를 시작한 뒤 `sc.exe query` 결과로 실제 `RUNNING` 상태를 확인합니다(v0.1.44).
      확인하지 못하면 설치를 중단합니다. 마지막 화면에서 `UpdateAgent 상태 확인` 데스크톱 앱을 실행할 수 있습니다.
      시작 메뉴/바탕화면 바로가기도 같은 앱(`{app}\Desktop\UpdateAgent.Agent.Desktop.exe`)을 엽니다.
@@ -204,6 +211,10 @@ C:\Program Files\UpdateAgent\LabManager\
   내장 토큰을 사용합니다(v0.1.30 이상). **업그레이드의 재사용/무인 설치**에서는 내장 토큰을 무시하고
   기존 `agent.json`을 유지합니다. **교체 선택** 시에는 릴리스 내장 토큰(또는 명시한 외부 토큰 파일)으로
   교체하며, 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
+- v0.1.50부터 **대화형 설치**에서는 위 값을 **LabManager 서버 주소** 화면에 표시하고 직접 수정할 수 있습니다.
+  수정한 값은 명령줄/INI보다 최우선입니다. INI가 있으면 그 값을, 없으면 기존 `agent.json` 또는 기본값을 표시하며,
+  INI에 주소 키가 없으면 입력란을 비워 직접 입력을 요구합니다. 값을 지우고 다음으로 가면 설치가 중단됩니다.
+  `/VERYSILENT` 무인 설치에서는 이 화면을 건너뛰므로 기존 규칙이 그대로 적용됩니다.
 - v0.1.47부터 `scripts\deploy-agents.ps1`이 만드는 기본 `agent-install.ini`는 **IP 주소**를 기록합니다.
   `-LabManagerUrl http://<교사-PC-IP>:5080`으로 명시하거나 `-DiscoverLabManager`로 같은 서브넷의
   TCP 5080 헬스체크 응답을 자동 검색합니다. DNS 별칭을 쓰려면 `-LabManagerUrl http://labmanager:5080`을

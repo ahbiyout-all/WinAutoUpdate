@@ -206,6 +206,7 @@ public sealed class ServiceAndTrayTests
 
         var worklog = Read("docs/WORKLOG.md");
         Assert.Contains("v0.1.49 — 에이전트/서버 서비스 등록과 트레이 아이콘", worklog);
+        Assert.Contains("v0.1.50 — 대화형 설치의 LabManager 서버 주소 확인/수정", worklog);
     }
 
     private static string Read(string relativePath)
