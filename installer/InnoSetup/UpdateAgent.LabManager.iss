@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.50"
+  #define AppVersion "0.1.51"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -147,6 +147,7 @@ const
 function ReplaceAllText(const S, OldPat, NewPat: String): String; forward;
 function FindTextNoCase(const Text, Pattern: String): Integer; forward;
 function NormalizeTokenLine(const Value: String): String; forward;
+procedure FindLabManagerObject(const Text: String; var StartPos, EndPos: Integer; var Found: Boolean); forward;
 function SetJsonStringValueAnywhere(var Text: String; const Key, Value: String): Boolean; forward;
 function EnsureWritableConfigFile(const Path: String): Boolean; forward;
 
@@ -767,40 +768,104 @@ begin
   end;
 end;
 
-{ JSON 문자열 속성을 찾아 값만 교체한다. 첫 설치의 자리표시자 교체와 업데이트의 실제 토큰 교체에 모두 쓴다. }
+{ "LabManager" 개체의 시작/끝 위치를 찾는다. 문자열 리터럴 안의 중괄호는 무시한다. }
+procedure FindLabManagerObject(const Text: String; var StartPos, EndPos: Integer; var Found: Boolean);
+var
+  KeyPos, I, Depth: Integer;
+  Ch: Char;
+  InString, Escaped: Boolean;
+begin
+  Found := False;
+  KeyPos := FindTextNoCase(Text, '"LabManager"');
+  if KeyPos = 0 then Exit;
+
+  I := KeyPos + Length('"LabManager"');
+  while (I <= Length(Text)) and (Text[I] <> '{') do Inc(I);
+  if I > Length(Text) then Exit;
+
+  StartPos := I;
+  Depth := 0;
+  InString := False;
+  Escaped := False;
+  for I := StartPos to Length(Text) do
+  begin
+    Ch := Text[I];
+    if InString then
+    begin
+      if Escaped then Escaped := False
+      else if Ch = '\' then Escaped := True
+      else if Ch = '"' then InString := False;
+    end
+    else if Ch = '"' then InString := True
+    else if Ch = '{' then Inc(Depth)
+    else if Ch = '}' then
+    begin
+      Dec(Depth);
+      if Depth = 0 then
+      begin
+        EndPos := I;
+        Found := True;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+{ LabManager 개체의 문자열 속성을 교체하거나, 구버전 설정에 없으면 추가한다.
+  업그레이드에서 DataDirectory 키가 없는 이전 appsettings.json도 그대로 갱신되어야 한다. }
 function SetJsonStringValueAnywhere(var Text: String; const Key, Value: String): Boolean;
 var
-  P, ColonPos, ValueEnd: Integer;
-  KeyPattern, NewValue: String;
-  Escaped: Boolean;
+  P, ColonPos, ValueEnd, StartPos, EndPos, I: Integer;
+  Obj, KeyPattern, NewValue: String;
+  Found, Escaped: Boolean;
 begin
   Result := False;
+  FindLabManagerObject(Text, StartPos, EndPos, Found);
+  if not Found then Exit;
+
+  Obj := Copy(Text, StartPos, EndPos - StartPos + 1);
   KeyPattern := '"' + Key + '"';
-  P := FindTextNoCase(Text, KeyPattern);
-  if P = 0 then Exit;
-
-  ColonPos := P + Length(KeyPattern);
-  while (ColonPos <= Length(Text)) and (Text[ColonPos] <> ':') do Inc(ColonPos);
-  if ColonPos > Length(Text) then Exit;
-  Inc(ColonPos);
-  while (ColonPos <= Length(Text)) and
-        (Text[ColonPos] in [' ', #9, #13, #10]) do Inc(ColonPos);
-  if (ColonPos > Length(Text)) or (Text[ColonPos] <> '"') then Exit;
-
-  ValueEnd := ColonPos + 1;
-  Escaped := False;
-  while ValueEnd <= Length(Text) do
-  begin
-    if Escaped then Escaped := False
-    else if Text[ValueEnd] = '\' then Escaped := True
-    else if Text[ValueEnd] = '"' then Break;
-    Inc(ValueEnd);
-  end;
-  if ValueEnd > Length(Text) then Exit;
-
   NewValue := '"' + JsonEscape(Value) + '"';
-  Text := Copy(Text, 1, ColonPos - 1) + NewValue +
-    Copy(Text, ValueEnd + 1, Length(Text) - ValueEnd);
+  P := FindTextNoCase(Obj, KeyPattern);
+
+  if P > 0 then
+  begin
+    ColonPos := P + Length(KeyPattern);
+    while (ColonPos <= Length(Obj)) and (Obj[ColonPos] <> ':') do Inc(ColonPos);
+    if ColonPos > Length(Obj) then Exit;
+    Inc(ColonPos);
+    while (ColonPos <= Length(Obj)) and
+          (Obj[ColonPos] in [' ', #9, #13, #10]) do Inc(ColonPos);
+    if (ColonPos > Length(Obj)) or (Obj[ColonPos] <> '"') then Exit;
+
+    ValueEnd := ColonPos + 1;
+    Escaped := False;
+    while ValueEnd <= Length(Obj) do
+    begin
+      if Escaped then Escaped := False
+      else if Obj[ValueEnd] = '\' then Escaped := True
+      else if Obj[ValueEnd] = '"' then Break;
+      Inc(ValueEnd);
+    end;
+    if ValueEnd > Length(Obj) then Exit;
+
+    Obj := Copy(Obj, 1, ColonPos - 1) + NewValue +
+      Copy(Obj, ValueEnd + 1, Length(Obj) - ValueEnd);
+  end
+  else
+  begin
+    I := Length(Obj);
+    while (I > 0) and (Obj[I] <> '}') do Dec(I);
+    if I = 0 then Exit;
+    if I = 2 then
+      Obj := '{' + KeyPattern + ':' + NewValue + '}'
+    else
+      Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +
+        Copy(Obj, I, Length(Obj) - I + 1);
+  end;
+
+  Text := Copy(Text, 1, StartPos - 1) + Obj +
+    Copy(Text, EndPos + 1, Length(Text) - EndPos);
   Result := True;
 end;
 

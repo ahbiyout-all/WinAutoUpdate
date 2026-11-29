@@ -168,12 +168,29 @@ public sealed class Audit50Round3InstallerTests
     }
 
     [Fact]
+    public void LabManagerInstaller_AddsMissingDataDirectoryToLegacyConfig()
+    {
+        var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
+
+        Assert.Contains(
+            "procedure FindLabManagerObject(const Text: String; var StartPos, EndPos: Integer; var Found: Boolean); forward;",
+            text);
+        Assert.Contains("FindLabManagerObject(Text, StartPos, EndPos, Found);", text);
+        Assert.Contains("if not SetJsonStringValueAnywhere(Text, 'DataDirectory', DataDir) then Exit;", text);
+        Assert.Contains(
+            "Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +",
+            text);
+        Assert.Contains("Copy(Obj, I, Length(Obj) - I + 1);", text);
+        Assert.DoesNotContain("InsertAt", text);
+    }
+
+    [Fact]
     public void InstallerVersionFallbacksMatchPublishedTag()
     {
-        Assert.Contains("#define AppVersion \"0.1.50\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
-        Assert.Contains("#define AppVersion \"0.1.50\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
+        Assert.Contains("#define AppVersion \"0.1.51\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
+        Assert.Contains("#define AppVersion \"0.1.51\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.50</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.51</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

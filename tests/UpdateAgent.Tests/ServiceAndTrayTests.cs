@@ -178,6 +178,10 @@ public sealed class ServiceAndTrayTests
 
         var installer = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
         Assert.Contains("function EnsureLabManagerDataDirectoryConfig", installer);
+        Assert.Contains("procedure FindLabManagerObject", installer);
+        Assert.Contains(
+            "Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +",
+            installer);
         Assert.Contains("function MigrateLabManagerDataDirectory", installer);
         Assert.DoesNotContain(
             "RuntimeTokenPath := ExpandConstant('{localappdata}\\UpdateAgent\\LabManager\\runtime-admin-token.json');",
@@ -207,6 +211,7 @@ public sealed class ServiceAndTrayTests
         var worklog = Read("docs/WORKLOG.md");
         Assert.Contains("v0.1.49 — 에이전트/서버 서비스 등록과 트레이 아이콘", worklog);
         Assert.Contains("v0.1.50 — 대화형 설치의 LabManager 서버 주소 확인/수정", worklog);
+        Assert.Contains("v0.1.51 — 구버전 설정 업그레이드의 DataDirectory 누락 수정", worklog);
     }
 
     private static string Read(string relativePath)

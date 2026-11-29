@@ -5,6 +5,43 @@
 
 ---
 
+## 2026-11-29 v0.1.51 — 구버전 설정 업그레이드의 DataDirectory 누락 수정
+
+### 자아성찰 10회 요약
+
+1. **장애 확인**: 업그레이드 중 `LabManager 데이터 경로를 appsettings.json에 설정하지 못해 설치를 중단합니다.` 오류가 보고됐습니다.
+2. **보존 경로**: LabManager 설치는 `appsettings.json`을 `onlyifdoesntexist`로 유지하고 백업/복원하므로 구버전 설정이 그대로 남습니다.
+3. **근거**: `v0.1.49`에서 `LabManager:DataDirectory`가 추가되기 전 설정에는 해당 키가 없었습니다.
+4. **실패 지점**: `SetJsonStringValueAnywhere`는 키가 없으면 `False`를 반환해 `EnsureLabManagerDataDirectoryConfig`가 실패했습니다.
+5. **수정 방향**: 키를 찾지 못하면 실패가 아니라 `LabManager` 개체 안에 문자열 속성을 추가하도록 변경했습니다.
+6. **범위 제한**: 토큰·경로 키는 `LabManager` 개체에서만 찾고 바꾸도록 개체 경계 검사를 추가했습니다.
+7. **JSON 안전성**: 닫는 중괄호 앞에 쉼표와 키를 삽입하고, 문자열 내부의 중괄호는 무시합니다.
+8. **fail-closed 유지**: `LabManager` 개체 자체가 없거나 깨진 설정이면 여전히 설치를 중단합니다.
+9. **토큰 위생**: 토큰 값을 읽거나 로그에 남기지 않고, 키 이름과 개체 위치만 검사합니다.
+10. **회귀 방지**: 누락된 키 추가 경로와 버전 폴백을 정적 테스트로 고정했습니다.
+
+### 수정 사항
+
+- `installer/InnoSetup/UpdateAgent.LabManager.iss`:
+  - `FindLabManagerObject`로 `LabManager` 개체의 시작/끝을 찾습니다.
+  - `SetJsonStringValueAnywhere`가 기존 키는 교체하고, 없는 키는 개체 안에 추가합니다.
+  - `DataDirectory`, `AdminToken`, `AgentToken` 모두 같은 안전한 경로를 사용합니다.
+- 테스트: 구버전 설정의 누락 키 삽입 경로와 버전 `0.1.51` 기대값을 추가했습니다.
+- 문서: 설치/파일럿 안내에 구버전 업그레이드 검증 항목을 추가했습니다.
+- 버전: `0.1.50` → `0.1.51`로 단일 소스, 두 `.iss`, WiX 폴백, 관련 문서·테스트를 갱신했습니다.
+
+### 검증
+
+- 전체 테스트: 574/574 통과(실패 0, 건너뜀 0), `git diff --check` 오류 0.
+- 로컬 패키징: Inno EXE 2개와 WiX MSI 1개 빌드 성공, WiX 경고 0개.
+- 로컬 임시 해시(게시 CI에서 다시 생성되므로 최종 해시는 아래 릴리스 항목에 기록):
+  - `UpdateAgent.Agent-Setup-0.1.51-x64.exe`: `99eaffffe18b8df1608d6d97a101151c6db326072064f347cf7e612adab60f0d`
+  - `UpdateAgent.LabManager-Setup-0.1.51-x64.exe`: `59291151e9d2fd8526962899f31f30f887b6749a3460a0c741f06a0b2071ea77`
+  - `UpdateAgent.Agent-0.1.51-x64.msi`: `10d0d9626788c7f72398348c0364380a109a11ef64658fcfb049b9995204972f`
+- 게시 후 Release 자산 3개(EXE 2개 + MSI 1개)와 최종 SHA-256을 아래 릴리스 항목에 기록합니다.
+
+---
+
 ## 2026-11-29 v0.1.50 — 대화형 설치의 LabManager 서버 주소 확인/수정
 
 ### 자아성찰 10회 요약

@@ -28,7 +28,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.50"
+  #define AppVersion "0.1.51"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"

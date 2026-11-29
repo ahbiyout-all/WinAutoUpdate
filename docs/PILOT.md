@@ -36,6 +36,14 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
   # 상속 사용(@S-1-5-...:(I))이나 Users/Everyone 항목이 있으면 실패
   ```
 
+- [ ] **구버전 업그레이드(v0.1.51)**: v0.1.48 이하의 `appsettings.json`을 유지한 채 업그레이드해도 설치가 완료된다.
+
+  ```powershell
+  Select-String -LiteralPath 'C:\Program Files\UpdateAgent\LabManager\appsettings.json' `
+    -Pattern '"DataDirectory"'
+  # 기대 결과: C:\\ProgramData\\UpdateAgent\\LabManager
+  ```
+
 - [ ] **Windows 서비스**: `UpdateAgentLabManager`가 자동 시작이고 `RUNNING`이며, 구 로그온 예약 작업이 없다.
 
   ```powershell

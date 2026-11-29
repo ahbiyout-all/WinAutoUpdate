@@ -91,6 +91,8 @@ C:\Program Files\UpdateAgent\LabManager\
 - 대시보드의 **작업 현황 모니터** 버튼 또는 런처 `--monitor` 인자로 전용 모니터 창(`/monitor.html`)을 열 수 있습니다.
   모니터는 `GET /api/admin/live` SSE 스트림으로 작업/에이전트 변경을 실시간 수신하며, 같은 브라우저 프로필의 토큰을 공유합니다.
 - `appsettings.json`은 신규 설치 시에만 생성되며, 업그레이드 시 기존 설정을 덮어쓰지 않습니다.
+  v0.1.51부터는 보존된 설정에 `LabManager:DataDirectory`가 없으면 `C:\ProgramData\UpdateAgent\LabManager`를
+  추가하므로, v0.1.48 이하에서 업그레이드할 때 설치가 중단되지 않습니다.
 - API/대시보드 기본 포트: **5080/TCP**
 
 ## 4. 설치 진행 순서
