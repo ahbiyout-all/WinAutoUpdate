@@ -113,7 +113,8 @@ public sealed class LabManagerServer
     {
         try
         {
-            using var client = new HttpClient { Timeout = HealthTimeout };
+            using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
+            using var client = new HttpClient(handler) { Timeout = HealthTimeout };
             var url = BuildHealthUrl();
             using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
             return response.IsSuccessStatusCode;
@@ -131,8 +132,8 @@ public sealed class LabManagerServer
     /// </summary>
     private Uri BuildHealthUrl()
     {
-        // 브라우저 런처와 같은 규칙을 사용해 잘못된 주소로 HTTP 요청을 보내지 않는다.
-        var url = UrlGuard.CombineBrowserUrl(_settings.ServerUrl, "api/health");
+        // LabManager 전용 규칙으로 사설 IP HTTP도 허용하되, 임의 호스트로 요청하지 않는다.
+        var url = UrlGuard.CombineLabManagerUrl(_settings.ServerUrl, "api/health");
         if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
             throw new InvalidOperationException("안전하지 않은 LabManager 주소입니다.");

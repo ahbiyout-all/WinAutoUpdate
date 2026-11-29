@@ -25,10 +25,19 @@ public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
                 $"PollIntervalSeconds는 {CheckInRetryPolicy.DefaultMaxDelaySeconds}초 이하여야 합니다.");
         }
 
-        // 로컬 전용 모드(CheckInEnabled=false)에서는 토큰이 필요하지 않다.
-        if (!options.RemoteEnabled)
+        // 로컬 전용 모드(CheckInEnabled=false)에서는 토큰과 주소가 필요하지 않다.
+        if (!options.CheckInEnabled)
         {
             return ValidateOptionsResult.Success;
+        }
+
+        // 체크인이 켜져 있는데 주소가 비면 조용히 로컬 모드로 바뀌지 않게 중단한다.
+        if (!UrlGuard.IsHttpUrl(options.LabManagerUrl, out var uri) ||
+            uri is null ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return ValidateOptionsResult.Fail(
+                "LabManagerUrl은 사용자 정보가 없는 http(s) 절대 주소여야 합니다.");
         }
 
         if (UpdateAgentConstants.IsPlaceholderToken(options.AgentToken))
@@ -43,15 +52,6 @@ public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
         {
             return ValidateOptionsResult.Fail(
                 $"AgentToken은 {TokenGuard.MinimumLength}자 이상이어야 합니다.");
-        }
-
-        // 잘못된 주소는 시작 시점에 알려주지 않으면 매 체크인이 조용히 실패한다.
-        if (!UrlGuard.IsHttpUrl(options.LabManagerUrl, out var uri) ||
-            uri is null ||
-            !string.IsNullOrEmpty(uri.UserInfo))
-        {
-            return ValidateOptionsResult.Fail(
-                "LabManagerUrl은 사용자 정보가 없는 http(s) 절대 주소여야 합니다.");
         }
 
         // 음수/0이면 Worker의 Take()가 예외를 던져 원격 명령을 영구히 처리하지 못한다.

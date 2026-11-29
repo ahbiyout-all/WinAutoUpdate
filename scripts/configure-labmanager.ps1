@@ -13,6 +13,10 @@ $env:UPDATEAGENT_AGENT_TOKEN = "<agent-token>"
 
 .EXAMPLE
 .\scripts\configure-labmanager.ps1 -ListenUrl "http://0.0.0.0:5080" -AdminTokenFile ".\pilot-admin-token.txt" -AgentTokenFile ".\pilot-agent-token.txt"
+
+.PARAMETER ListenUrl
+Absolute http/https bind URL using TCP port 5080. The teacher PC firewall only
+opens TCP 5080 on Domain and Private profiles; other ports are rejected.
 #>
 [CmdletBinding()]
 param(
@@ -134,7 +138,13 @@ if (-not $AllowDefaultTokens -and
 $uri = $null
 if (-not [Uri]::TryCreate($ListenUrl, [UriKind]::Absolute, [ref]$uri) -or
     ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
-    throw "ListenUrl must be an absolute http/https URL: $ListenUrl"
+    throw 'ListenUrl must be an absolute http/https URL without credentials.'
+}
+if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+    throw 'ListenUrl must not contain userinfo (user:password@host).'
+}
+if ($uri.Port -ne 5080) {
+    throw 'ListenUrl must use TCP port 5080; the teacher firewall only opens TCP 5080.'
 }
 
 $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom-Json

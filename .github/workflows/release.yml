@@ -290,7 +290,7 @@ jobs:
           $lines.Add('```powershell')
           $lines.Add(('.\UpdateAgent.Agent-Setup-{0}-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -f $version))
           $lines.Add('```')
-          $lines.Add('- IP 주소는 `scripts\deploy-agents.ps1`이 `-LabManagerUrl` 또는 `-DiscoverLabManager`로 자동 생성합니다. DNS 별칭을 쓰려면 `http://labmanager:5080`을 직접 지정하세요.')
+          $lines.Add('- IP 주소는 `scripts\deploy-agents.ps1`이 `-LabManagerUrl` 또는 `-DiscoverLabManager`로 자동 생성합니다. 둘 다 없으면 패키지를 만들지 않습니다. 다른 주소는 `-LabManagerUrl`로 명시하세요.')
           $lines.Add('- 릴리스 exe에 내장 토큰이 있으면 위 INI만으로 첫 설치가 가능합니다. 외부 토큰을 쓰려면 `AgentTokenFile=agent-token.txt`를 추가하고 토큰 파일 첫 줄에 값을 둡니다. 토큰 값은 INI에 쓰지 않습니다.')
           $lines.Add('- 명령줄 `/LabManagerUrl`, `/AgentTokenFile`은 대안으로 지원합니다.')
           $lines.Add('- 릴리스 빌드에 `UPDATEAGENT_*` 토큰 secret이 설정되어 있으면 설치 exe에 **첫 설치 전용 토큰**이 포함됩니다. 명시적 외부 토큰 파일이 있으면 그것이 우선하고, 외부 토큰 파일 없이 기존 설치를 교체(업그레이드)할 때는 릴리스에 내장된 토큰이 사용되며, 기존 구성을 재사용하는 업그레이드에서는 기존 토큰이 유지됩니다.')

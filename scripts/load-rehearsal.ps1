@@ -101,7 +101,11 @@ $script:finalMessage = 'Rehearsal started.'
 $script:deadlineReached = $false
 $script:userCancelled = $false
 $script:inFlightAtCancellation = 0
-$script:client = New-Object System.Net.Http.HttpClient
+# Lab LAN traffic must bypass any system proxy, including health checks and load.
+$script:httpHandler = New-Object System.Net.Http.HttpClientHandler
+$script:httpHandler.UseProxy = $false
+$script:httpHandler.AllowAutoRedirect = $false
+$script:client = New-Object System.Net.Http.HttpClient($script:httpHandler)
 
 function Get-SafeMessage {
     param([AllowNull()][object]$Message)
@@ -183,14 +187,25 @@ function Invoke-HealthPreflight {
         $response = $script:client.GetAsync($healthUrl).GetAwaiter().GetResult()
         try {
             $statusCode = [int]$response.StatusCode
+            if ($statusCode -lt 200 -or $statusCode -ge 300) {
+                throw "Preflight failed: $healthUrl returned HTTP $statusCode."
+            }
+            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
         }
         finally {
             $response.Dispose()
         }
-        if ($statusCode -lt 200 -or $statusCode -ge 300) {
-            throw "Preflight failed: $healthUrl returned HTTP $statusCode."
+        $payload = $body | ConvertFrom-Json
+        $statusProperty = $payload.PSObject.Properties['status']
+        $productProperty = $payload.PSObject.Properties['product']
+        $versionProperty = $payload.PSObject.Properties['version']
+        if ($null -eq $statusProperty -or $null -eq $productProperty -or $null -eq $versionProperty -or
+            [string]$statusProperty.Value -ne 'ok' -or
+            [string]$productProperty.Value -ne 'UpdateAgent' -or
+            [string]::IsNullOrWhiteSpace([string]$versionProperty.Value)) {
+            throw "Preflight failed: $healthUrl did not return a valid UpdateAgent response."
         }
-        return [pscustomobject]@{ Status = 'passed'; StatusCode = $statusCode; Message = 'Health check returned 2xx.' }
+        return [pscustomobject]@{ Status = 'passed'; StatusCode = $statusCode; Message = 'Health check returned a valid UpdateAgent response.' }
     }
     catch {
         throw ('Preflight failed: ' + (Get-SafeMessage -Message $_.Exception.Message) + ' Use -SkipPreflight only for an intentionally offline rehearsal.')
@@ -949,6 +964,7 @@ finally {
     $runWatch.Stop()
     $rootCts.Dispose()
     $script:client.Dispose()
+    $script:httpHandler.Dispose()
 }
 
 try {

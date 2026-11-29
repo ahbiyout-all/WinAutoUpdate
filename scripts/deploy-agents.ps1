@@ -24,8 +24,9 @@ Use -ExecuteLocal to run one package on the current PC.
 Generation writes deploy\agents\deployment-report.json. The report contains
 file hashes and metadata only; it never contains the token value. -Verify reads
 that report and checks the generated files without changing or regenerating
-anything. -SkipPreflight bypasses only the network health check; the token file
-is always validated for every generated deployment.
+anything. -SkipPreflight bypasses only the generation health check; -Verify
+re-runs the live LabManager health check and the token file is always validated
+for every generated deployment.
 
 The generated report records the installer runtime mode. Default packages expect
 a self-contained installer. Pass -FrameworkDependent only when the setup exe was
@@ -38,28 +39,39 @@ the Korean output and is never treated as verified self-contained.
 Require a framework-dependent Agent installer and record that prerequisite in
 README.txt and deployment-report.json. This is strictly opt-in.
 
+.PARAMETER Verify
+Checks the report, generated files, INI URL, DiscoveryMode, and the live
+LabManager /api/health response without modifying files. Cannot be combined
+with -ExecuteLocal.
+
 .PARAMETER DiscoverLabManager
 When -LabManagerUrl is not supplied, scan the local IPv4 subnet for a LabManager
 listening on TCP 5080 whose /api/health returns product "UpdateAgent". Exactly
 one match is written to agent-install.ini as http://<IP>:5080. Zero or multiple
 matches fail closed. An explicit -LabManagerUrl always wins and skips discovery.
 
+.PARAMETER LabManagerUrl
+Teacher PC base URL, for example http://192.168.0.10:5080. Required unless
+-DiscoverLabManager is used. Generated packages always use an IP address or an
+explicit URL; DNS aliases are not substituted.
+
 .EXAMPLE
-.\scripts\deploy-agents.ps1 -InventoryCsv .\scripts\agents.sample.csv -AgentTokenFile .\secure\agent-token.txt
+.\scripts\deploy-agents.ps1 -InventoryCsv .\scripts\agents.sample.csv -AgentTokenFile .\secure\agent-token.txt -LabManagerUrl http://192.168.0.10:5080
 
 .EXAMPLE
 .\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -AgentTokenFile .\secure\agent-token.txt -LabManagerUrl http://192.168.0.10:5080 -ExecuteLocal -ComputerName STUDENT-01
 
 # Use the embedded first-install token when the setup exe was built with secrets.
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -LabManagerUrl http://192.168.0.10:5080
 
 # Find the teacher PC by TCP 5080 health check and write its IP into agent-install.ini.
 .\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -DiscoverLabManager
 
 # Skip the remote health check for an offline staging run.
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -AgentTokenFile .\secure\agent-token.txt -SkipPreflight
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -AgentTokenFile .\secure\agent-token.txt -LabManagerUrl http://192.168.0.10:5080 -SkipPreflight
 
-# Check an existing output folder against its report (no files are modified).
+# Check an existing output folder against its report and re-run the health check.
+# No generated file is modified.
 .\scripts\deploy-agents.ps1 -Verify
 #>
 [CmdletBinding()]
@@ -84,7 +96,7 @@ param(
     [switch]$Verify,
 
     [string]$InstallerPath,
-    [string]$LabManagerUrl = 'http://labmanager:5080',
+    [string]$LabManagerUrl,
     [string]$OutputDir,
     [string]$ComputerName,
     [switch]$ExecuteLocal
@@ -210,28 +222,50 @@ function Get-SafeLabManagerUrl {
     return [regex]::Replace($Url, '^([A-Za-z][A-Za-z0-9+.\-]*://)[^/@]*@', '$1')
 }
 
+function Get-LabManagerHealthPayload {
+    param([string]$Url, [int]$TimeoutSeconds = 5)
+
+    # Lab LAN traffic must bypass any system proxy. Invoke-WebRequest/Invoke-RestMethod
+    # inherit proxy settings and can silently break an IP-based connection.
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    try {
+        $response = $client.GetAsync($Url).GetAwaiter().GetResult()
+        if (-not $response.IsSuccessStatusCode) { return $null }
+        $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $payload = $body | ConvertFrom-Json
+        if ($null -eq $payload) { return $null }
+        $statusProperty = $payload.PSObject.Properties['status']
+        $productProperty = $payload.PSObject.Properties['product']
+        $versionProperty = $payload.PSObject.Properties['version']
+        if ($null -eq $statusProperty -or $null -eq $productProperty -or $null -eq $versionProperty) {
+            return $null
+        }
+        if ([string]$statusProperty.Value -ne 'ok') { return $null }
+        if ([string]$productProperty.Value -ne 'UpdateAgent') { return $null }
+        if ([string]::IsNullOrWhiteSpace([string]$versionProperty.Value)) { return $null }
+        return $payload
+    }
+    catch {
+        return $null
+    }
+    finally {
+        $client.Dispose()
+        $handler.Dispose()
+    }
+}
+
 function Invoke-LabManagerHealthCheck {
     param([string]$BaseUrl)
 
     $healthUrl = "$BaseUrl/api/health"
-    $statusCode = 0
-    try {
-        $response = Invoke-WebRequest -Uri $healthUrl -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
-        $statusCode = [int]$response.StatusCode
-    }
-    catch {
-        $responseProperty = $_.Exception.PSObject.Properties['Response']
-        if ($null -ne $responseProperty -and $null -ne $responseProperty.Value) {
-            $statusProperty = $responseProperty.Value.PSObject.Properties['StatusCode']
-            if ($null -ne $statusProperty -and $null -ne $statusProperty.Value) {
-                try { $statusCode = [int]$statusProperty.Value } catch { $statusCode = 0 }
-            }
-        }
-    }
-    if ($statusCode -lt 200 -or $statusCode -ge 300) {
-        $detail = 'no HTTP response'
-        if ($statusCode -gt 0) { $detail = "HTTP $statusCode" }
-        throw "Preflight failed: LabManager health check at $healthUrl did not return 2xx ($detail). No packages were created."
+    $payload = Get-LabManagerHealthPayload -Url $healthUrl -TimeoutSeconds 5
+    if ($null -eq $payload) {
+        throw "Preflight failed: LabManager health check at $healthUrl did not return a valid UpdateAgent response (status=ok, product=UpdateAgent, version non-empty). No packages were created."
     }
 }
 
@@ -305,19 +339,10 @@ function Find-LabManagerAddresses {
     $openPorts = @(Test-TcpPortOpen -Addresses $addresses -Port 5080 -TimeoutMs 400)
     $matches = @()
     foreach ($address in $openPorts) {
-        try {
-            $health = Invoke-RestMethod -Uri "http://${address}:5080/api/health" -TimeoutSec 3 -ErrorAction Stop
-            $statusProperty = $health.PSObject.Properties['status']
-            $productProperty = $health.PSObject.Properties['product']
-            $versionProperty = $health.PSObject.Properties['version']
-            if ($null -ne $statusProperty -and $null -ne $productProperty -and $null -ne $versionProperty -and
-                [string]$statusProperty.Value -eq 'ok' -and
-                [string]$productProperty.Value -eq 'UpdateAgent' -and
-                -not [string]::IsNullOrWhiteSpace([string]$versionProperty.Value)) {
-                $matches += $address
-            }
+        $health = Get-LabManagerHealthPayload -Url "http://${address}:5080/api/health" -TimeoutSeconds 3
+        if ($null -ne $health) {
+            $matches += $address
         }
-        catch { }
     }
     return $matches
 }
@@ -377,13 +402,25 @@ function Invoke-DeploymentVerification {
     $reportInstallerName = [string](Get-RequiredReportValue -Object $report -Name 'InstallerName' -Context 'Deployment report')
     $reportInstallerSha = ([string](Get-RequiredReportValue -Object $report -Name 'InstallerSha256' -Context 'Deployment report')).ToLowerInvariant()
     $reportLabManagerUrl = [string](Get-RequiredReportValue -Object $report -Name 'LabManagerUrl' -Context 'Deployment report')
-    $discoveryProperty = $report.PSObject.Properties['DiscoveryMode']
-    if ($null -ne $discoveryProperty -and $null -ne $discoveryProperty.Value) {
-        $reportDiscoveryMode = [string]$discoveryProperty.Value
-        if (@('explicit', 'discovered', 'default') -notcontains $reportDiscoveryMode) {
-            throw "Deployment report has an invalid DiscoveryMode: $reportDiscoveryMode"
-        }
+    $reportUri = $null
+    if (-not [Uri]::TryCreate($reportLabManagerUrl, [UriKind]::Absolute, [ref]$reportUri) -or
+        ($reportUri.Scheme -ne 'http' -and $reportUri.Scheme -ne 'https')) {
+        throw 'Deployment report has an invalid LabManagerUrl.'
     }
+    if (-not [string]::IsNullOrEmpty($reportUri.UserInfo)) {
+        throw 'Deployment report LabManagerUrl must not contain userinfo.'
+    }
+    $discoveryProperty = $report.PSObject.Properties['DiscoveryMode']
+    if ($null -eq $discoveryProperty -or $null -eq $discoveryProperty.Value) {
+        throw 'Deployment report is missing DiscoveryMode.'
+    }
+    $reportDiscoveryMode = [string]$discoveryProperty.Value
+    if (@('explicit', 'discovered') -notcontains $reportDiscoveryMode) {
+        throw "Deployment report has an invalid DiscoveryMode: $reportDiscoveryMode"
+    }
+
+    # Re-run the live health check so a stale or unreachable report cannot pass verification.
+    Invoke-LabManagerHealthCheck -BaseUrl $reportLabManagerUrl
 
     foreach ($entry in $reportPackages) {
         $computerName = [string](Get-RequiredReportValue -Object $entry -Name 'ComputerName' -Context 'Deployment report package')
@@ -535,14 +572,14 @@ elseif ($DiscoverLabManager) {
     Write-Host 'Explicit -LabManagerUrl supplied; skipping discovery.' -ForegroundColor Yellow
 }
 elseif (-not $PSBoundParameters.ContainsKey('LabManagerUrl')) {
-    $discoveryMode = 'default'
+    throw 'LabManagerUrl is required. Pass -LabManagerUrl http://<teacher-IP>:5080 or -DiscoverLabManager. DNS aliases are not used by deployment packages.'
 }
 
 $LabManagerUrl = $LabManagerUrl.Trim().TrimEnd('/')
 $uri = $null
 if (-not [Uri]::TryCreate($LabManagerUrl, [UriKind]::Absolute, [ref]$uri) -or
     ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
-    throw "LabManagerUrl must be an absolute http/https URL: $LabManagerUrl"
+    throw 'LabManagerUrl must be an absolute http/https URL without credentials.'
 }
 if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
     throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to agent-install.ini.'

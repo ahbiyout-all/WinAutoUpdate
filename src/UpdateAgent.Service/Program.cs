@@ -1,3 +1,4 @@
+using System.Net.Http;
 using Microsoft.Extensions.Options;
 using Serilog;
 using UpdateAgent.Core.Comms;
@@ -64,6 +65,13 @@ try
     {
         client.Timeout = TimeSpan.FromSeconds(15);
         client.DefaultRequestHeaders.Add("User-Agent", $"UpdateAgent/{UpdateAgentConstants.AgentVersion}");
+    })
+    // 실습실 LAN 주소는 시스템 프록시를 거치면 안 된다. 프록시가 설정된 PC에서도
+    // 교사 PC IP:5080으로 직접 연결하도록 명명된 클라이언트 핸들러를 고정한다.
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false,
     });
 
     // Windows Update / 로컬 인프라

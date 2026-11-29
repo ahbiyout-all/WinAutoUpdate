@@ -106,8 +106,8 @@ C:\Program Files\UpdateAgent\LabManager\
 2. **LabManager 서버 주소 확인/수정** (대화형 설치만)
    - 설치 exe와 같은 폴더의 `agent-install.ini`에서 `LabManagerUrl`을 읽어 화면에 표시합니다.
    - 표시된 값을 그대로 사용하거나 직접 수정할 수 있습니다. 수정한 값은 명령줄/INI보다 **최우선**으로 적용됩니다.
-   - INI가 없으면 기존 `agent.json`의 주소 또는 기본값(`http://labmanager:5080`)을 표시합니다.
-     INI는 있는데 주소 키가 없으면 값을 비워 두어 직접 입력을 요구합니다.
+   - INI가 없으면 기존 `agent.json`의 주소 또는 기존 설정이 없으면 교사 PC IP를 직접 입력하게 합니다(기본 DNS 별칭 없음).
+     INI에 주소 키가 없거나 `user:password@`가 포함돼 있으면 값을 표시하지 않고 직접 입력을 요구합니다.
    - 입력란을 비우고 다음으로 진행하면 설치가 중단됩니다(fail-closed).
    - `/VERYSILENT /SUPPRESSMSGBOXES` 무인 설치에서는 이 화면을 건너뛰고 기존 규칙을 그대로 사용합니다.
 3. **라이선스 고지**
@@ -209,18 +209,19 @@ C:\Program Files\UpdateAgent\LabManager\
   `agent.json`에 기록하고 ACL을 제한합니다.
 - 토큰 파일은 UTF-8(BOM 허용) 또는 ASCII로 저장하세요. 첫 줄만 읽습니다.
 - `/LabManagerUrl`과 `/AgentTokenFile`은 **키별로** 명령줄 값이 우선하고, 없으면 같은 폴더의
-  `agent-install.ini`에서 읽습니다. **첫 설치**에서 둘 다 없으면 `http://labmanager:5080`과
-  내장 토큰을 사용합니다(v0.1.30 이상). **업그레이드의 재사용/무인 설치**에서는 내장 토큰을 무시하고
+  `agent-install.ini`에서 읽습니다. **첫 설치**에서 URL이 없으면 설치가 중단됩니다(기본 DNS 별칭 없음). 주소는 INI·명령줄·설치 화면에서
+  지정하고, 토큰이 없으면 내장 첫 설치 토큰을 사용합니다.
+  **업그레이드의 재사용/무인 설치**에서는 내장 토큰을 무시하고
   기존 `agent.json`을 유지합니다. **교체 선택** 시에는 릴리스 내장 토큰(또는 명시한 외부 토큰 파일)으로
   교체하며, 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
 - v0.1.50부터 **대화형 설치**에서는 위 값을 **LabManager 서버 주소** 화면에 표시하고 직접 수정할 수 있습니다.
-  수정한 값은 명령줄/INI보다 최우선입니다. INI가 있으면 그 값을, 없으면 기존 `agent.json` 또는 기본값을 표시하며,
-  INI에 주소 키가 없으면 입력란을 비워 직접 입력을 요구합니다. 값을 지우고 다음으로 가면 설치가 중단됩니다.
+  수정한 값은 명령줄/INI보다 최우선입니다. INI가 있으면 그 값을, 없으면 기존 `agent.json`의 주소를 표시하며,
+  주소를 읽을 수 없거나 자격증명이 포함돼 있으면 입력란을 비워 직접 입력을 요구합니다. 값을 지우고 다음으로 가면 설치가 중단됩니다.
   `/VERYSILENT` 무인 설치에서는 이 화면을 건너뛰므로 기존 규칙이 그대로 적용됩니다.
 - v0.1.47부터 `scripts\deploy-agents.ps1`이 만드는 기본 `agent-install.ini`는 **IP 주소**를 기록합니다.
   `-LabManagerUrl http://<교사-PC-IP>:5080`으로 명시하거나 `-DiscoverLabManager`로 같은 서브넷의
-  TCP 5080 헬스체크 응답을 자동 검색합니다. DNS 별칭을 쓰려면 `-LabManagerUrl http://labmanager:5080`을
-  명시해야 합니다. URL에 `user:password@` 형태의 자격증명은 사용할 수 없습니다(fail-closed).
+  TCP 5080 헬스체크 응답을 자동 검색합니다. 둘 다 없으면 패키지를 만들지 않습니다. DNS 별칭은 기본값이 아니며
+  `-LabManagerUrl`로 직접 지정해야 합니다. URL에 `user:password@` 형태의 자격증명은 사용할 수 없습니다(fail-closed).
 
 #### 설치 파일과 같은 폴더의 설정 파일 사용 (학생 PC 배포 권장)
 
@@ -238,9 +239,9 @@ AgentTokenFile=agent-token.txt
   `C:\...`, `\\서버\공유\...`, `//서버/공유/...` 같은 절대 경로도 그대로 사용할 수 있습니다.
 - INI는 **UTF-8 BOM 없이** 저장하세요. 원본 바이트로 BOM을 검사해 BOM이 있으면 명령줄 인자가 있어도
   설치가 중단됩니다(v0.1.44). 값 뒤의 `; 주석`은 무시됩니다.
-- 설정 파일이 없으면 명령줄 인자만 사용합니다. 설정 파일도 명령줄 인자도 없으면 **첫 설치**에서는
-  기본 URL(`http://labmanager:5080`)과 내장 토큰을 쓰고, **기존 설치의 재사용/무인 설치**에서는
-  `agent.json`을 그대로 유지합니다. 다른 DNS 이름/IP를 쓰는 실습실은 반드시 INI나 명령줄로 지정하세요.
+- 설정 파일이 없으면 명령줄 인자만 사용합니다. 설정 파일도 명령줄 인자도 없으면 **첫 설치**는 중단됩니다.
+  **기존 설치의 재사용/무인 설치**에서는 `agent.json`의 URL을 유지합니다. 다른 DNS 이름/IP를 쓰는 실습실은
+  반드시 INI, 명령줄 또는 설치 화면에서 지정하세요.
 - **키별로 명령줄 값이 우선**합니다. 예를 들어 `/LabManagerUrl`만 명령줄로 주고 토큰 파일은 INI에서
   읽을 수도 있습니다. 업그레이드의 재사용/무인 설치에서 토큰 파일을 지정하지 않으면 기존 `agent.json`의
   토큰을 유지하고 요청된 URL만 반영합니다(내장 토큰은 사용하지 않습니다). 교체를 선택하고 토큰 파일이
@@ -249,7 +250,10 @@ AgentTokenFile=agent-token.txt
   `agent.json`이 유효할 때만 설정을 유지합니다. 설치 이력이 없거나 `agent.json`이 손상되었으면
   토큰 파일 누락으로 설치가 중단됩니다.
 - 두 값 중 하나만 해석되면 설치가 중단됩니다. 토큰 파일의 첫 줄만 읽어 `agent.json`에 기록합니다.
-- `LabManagerUrl`은 `http://` 또는 `https://`여야 합니다. `change-me-*`,
+- `LabManagerUrl`은 `http://` 또는 `https://`여야 하고 사용자 정보(`user:password@`)를 포함할 수 없습니다.
+  서비스는 매 체크인마다 주소를 다시 검증하고, 실습실 LAN 요청은 시스템 프록시를 우회합니다.
+  연결 실패 로그에는 토큰과 자격증명이 남지 않습니다.
+- `change-me-*`,
   `sample-*-replace-before-pilot` 형식의 토큰은 설치가 중단됩니다.
 - 기존 `agent.json`이 있으면 `LabManagerUrl`, `AgentToken`, `SessionHelperPath`만 갱신하고
   `DryRun`, `PollIntervalSeconds` 등 나머지 설정은 유지합니다.
@@ -267,7 +271,7 @@ AgentTokenFile=agent-token.txt
 
 | 제품 | 상황 | 외부 토큰 지정 | 결과 |
 |---|---|---|---|
-| Agent | 첫 설치 | 없음 | `http://labmanager:5080` + 내장 `agent-token.txt` 첫 줄(v0.1.30 이상) |
+| Agent | 첫 설치 | 없음 | URL은 INI/명령줄/화면에서 명시해야 함 + 내장 `agent-token.txt` 첫 줄 |
 | Agent | 첫 설치 | 있음(`/AgentTokenFile` 또는 INI) | 외부 토큰 우선 |
 | Agent | 업데이트, 재사용/무인 | 없음 | 내장 토큰 무시, 기존 토큰 유지 + 요청된 URL 반영 |
 | Agent | 업데이트, 재사용/무인 | `/AgentTokenFile` 또는 INI | 명시한 외부 토큰으로 교체 |

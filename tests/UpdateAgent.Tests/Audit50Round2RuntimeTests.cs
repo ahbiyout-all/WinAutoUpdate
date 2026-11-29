@@ -215,8 +215,12 @@ public sealed class Audit50Round2RuntimeTests
 
     private static Assembly LoadBuiltAssembly(string projectFolder, string fileName)
     {
+        var loaded = AppDomain.CurrentDomain.GetAssemblies()
+            .FirstOrDefault(assembly => assembly.GetName().Name == projectFolder);
+        if (loaded is not null) return loaded;
+
         var root = FindRepositoryRoot();
-        foreach (var configuration in new[] { "Release", "Debug" })
+        foreach (var configuration in new[] { "Debug", "Release" })
         {
             var path = Path.Combine(
                 root, "src", projectFolder, "bin", configuration, "net10.0-windows", fileName);

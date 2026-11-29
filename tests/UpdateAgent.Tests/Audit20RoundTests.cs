@@ -66,7 +66,7 @@ public sealed class Audit20RoundTests
         var options = new AgentOptions
         {
             CheckInEnabled = true,
-            LabManagerUrl = "http://labmanager:5080",
+            LabManagerUrl = "http://192.168.0.10:5080",
             AgentToken = token ?? string.Empty,
         };
 
@@ -82,7 +82,7 @@ public sealed class Audit20RoundTests
         var options = new AgentOptions
         {
             CheckInEnabled = true,
-            LabManagerUrl = "http://labmanager:5080",
+            LabManagerUrl = "http://192.168.0.10:5080",
             AgentToken = "x9K2mP7vT4qR8nW1zB6d",
         };
 

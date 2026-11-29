@@ -109,8 +109,8 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 
 | 항목 | 값 |
 |---|---|
-| 이름 | DNS 별칭 `labmanager`는 선택 사항 (기본 배포는 IP 사용) |
-| 주소 | `http://<교사-PC-IP>:5080` (권장) 또는 `http://labmanager:5080` |
+| 이름 | DNS 별칭은 기본값이 아니며, 명시적으로 지정한 경우에만 사용 |
+| 주소 | `http://<교사-PC-IP>:5080` (기본 배포). 다른 주소는 `-LabManagerUrl`로 명시 |
 | 교사 PC IP | 고정 IP 또는 DHCP 예약 (예: `192.168.0.10`) |
 | 포트 | TCP 5080 |
 | 폴링 주기 | 30초 (최소 15초), 온라인 판정 90초 |
@@ -121,8 +121,10 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 > `-DiscoverLabManager`로 같은 서브넷에서 TCP 5080 헬스체크에 응답하는 교사 PC를 찾으면
 > `agent-install.ini`에 `http://<검색된-IP>:5080`이 자동으로 기록됩니다.
 > 검색 대상이 0대거나 2대 이상이면 수동 지정을 요구하고 패키지를 만들지 않습니다.
-> DNS 별칭 `labmanager`를 쓰려면 `-LabManagerUrl http://labmanager:5080`을 명시하세요.
-> 명시한 URL은 항상 자동 검색보다 우선합니다.
+> DNS 별칭을 쓰려면 `-LabManagerUrl http://<확인된-이름>:5080`을 명시해야 합니다.
+> `-LabManagerUrl`이나 `-DiscoverLabManager`가 없으면 패키지를 만들지 않습니다(fail-closed).
+> 명시한 URL은 항상 자동 검색보다 우선합니다. 학생 PC의 시스템 프록시 설정과 무관하게
+> 교사 PC IP:5080으로 직접 연결하도록 배포 헬스체크와 서비스 체크인은 프록시를 우회합니다.
 
 ## 1. 사전 확인
 
@@ -300,7 +302,7 @@ INI는 BOM 없이 저장하세요. 값 뒤의 `; 주석`은 설치 프로그램�
 설치 실패 시 오류 원인은 `%TEMP%\Setup Log <날짜>.txt`에서 확인하세요.
 
 `deployment-report.json`에는 생성 시각(UTC), 설치 파일 이름·버전·SHA-256, LabManager 주소, 주소 출처
-(`DiscoveryMode`: `explicit`/`discovered`/`default`), 사전 점검 결과, PC 수와 각 패키지의 설치 파일/INI/토큰 파일
+(`DiscoveryMode`: `explicit`/`discovered`), 사전 점검 결과, PC 수와 각 패키지의 설치 파일/INI/토큰 파일
 SHA-256이 들어갑니다. **토큰 원문은 기록하지 않습니다.**
 패키지를 복사한 뒤에는 다음 명령으로 파일이 변조되지 않았는지 검증할 수 있습니다. 이 모드는 파일을 쓰지 않습니다.
 
@@ -309,7 +311,9 @@ SHA-256이 들어갑니다. **토큰 원문은 기록하지 않습니다.**
 ```
 
 보고서가 없거나 파일이 없거나 해시가 다르면 오류 코드로 종료합니다. INI의 `LabManagerUrl`이 보고서의
-주소와 다르거나 `DiscoveryMode` 값이 `explicit`/`discovered`/`default`가 아니어도 중단합니다(v0.1.48).
+주소와 다르거나 `DiscoveryMode` 값이 `explicit`/`discovered`가 아니어도 중단합니다. 검증은 저장된
+보고서만 읽는 것이 아니라 보고서의 주소로 `/api/health`를 다시 호출해 `status=ok`,
+`product=UpdateAgent`, 비어 있지 않은 `version`을 확인합니다. 이 요청도 시스템 프록시를 우회합니다.
 
 ### 자동 검색 문제 해결 (v0.1.48)
 
@@ -320,6 +324,10 @@ SHA-256이 들어갑니다. **토큰 원문은 기록하지 않습니다.**
   `-LabManagerUrl`로 대상 IP를 지정하세요.
 - `Subnet ... is too large to scan`: /15 이하의 광범위 서브넷은 검색하지 않습니다. 명시적 IP를 사용하세요.
 - `must not contain userinfo`: URL에 `user:password@`를 넣을 수 없습니다. 자격증명은 INI에 기록되지 않습니다.
+- `did not return a valid UpdateAgent response`: 교사 PC의 LabManager 서비스가 실행 중인지,
+  방화벽 TCP 5080(Domain/Private)이 열려 있는지 확인하세요. 2xx만 응답하는 다른 서버는 배포 대상이 아닙니다.
+- 학생 PC에 시스템 프록시가 설정돼 있어도 서비스 체크인과 헬스체크는 LAN 주소를 직접 호출합니다.
+  프록시 서버가 `/api/health`를 가로채면 위 오류가 날 수 있으므로 프록시 예외 목록을 확인하세요.
 - 고정 내장 토큰은 설치 파일에서 추출 가능하므로 파일럿 검증 후 반드시 교체하세요. 교사 PC 로컬 토큰
   파일(`%LOCALAPPDATA%\UpdateAgent\secrets`)은 Administrators/SYSTEM/현재 계정만 읽을 수 있어야 합니다.
 

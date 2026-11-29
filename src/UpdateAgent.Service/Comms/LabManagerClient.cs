@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
+using UpdateAgent.Guards;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Shared;
 using UpdateAgent.Shared.Comms;
@@ -40,6 +41,32 @@ public sealed class LabManagerClient
     /// <summary>가장 최근 체크인 실패 시각. 성공 시 null로 초기화된다.</summary>
     public DateTimeOffset? LastFailureAt { get; private set; }
 
+    /// <summary>설정값을 요청에 안전하게 쓸 수 있는 기본 주소로 정규화한다. 사용자 정보는 제거하지 않고 거부한다.</summary>
+    public static bool TryCreateBaseAddress(string? value, out Uri? baseAddress)
+    {
+        baseAddress = null;
+        if (!UrlGuard.IsHttpUrl(value, out var parsed) || parsed is null) return false;
+
+        baseAddress = new UriBuilder(parsed)
+        {
+            Path = "/",
+            Query = string.Empty,
+            Fragment = string.Empty,
+        }.Uri;
+        return true;
+    }
+
+    /// <summary>로그에 남길 수 있는 host:port 문자열. 경로·쿼리·사용자 정보를 제거한다.</summary>
+    public static string SafeEndpoint(Uri baseAddress) =>
+        new UriBuilder(baseAddress)
+        {
+            Path = string.Empty,
+            Query = string.Empty,
+            Fragment = string.Empty,
+            UserName = "",
+            Password = "",
+        }.Uri.GetLeftPart(UriPartial.Authority);
+
     public async Task<AgentCheckInResponse?> CheckInAsync(
         AgentCheckInRequest request,
         CancellationToken cancellationToken = default)
@@ -47,15 +74,26 @@ public sealed class LabManagerClient
         var options = _options.CurrentValue;
         if (!options.RemoteEnabled) return null;
 
+        if (!TryCreateBaseAddress(options.LabManagerUrl, out var baseAddress) || baseAddress is null)
+        {
+            RecordFailure(
+                "LabManagerUrl은 사용자 정보가 없는 http(s) 절대 주소여야 합니다.",
+                "LabManager 주소 오류");
+            return null;
+        }
+        var endpoint = SafeEndpoint(baseAddress);
+
         try
         {
             var client = _httpClientFactory.CreateClient("LabManager");
-            client.BaseAddress ??= new Uri(options.LabManagerUrl.TrimEnd('/') + "/");
+            // 공유 HttpClient의 BaseAddress를 바꾸면 두 번째 요청부터 예외가 발생한다.
+            // 매번 절대 URI를 만들어 설정 변경도 즉시 반영한다.
+            var requestUri = new Uri(baseAddress, "api/agents/checkin");
             client.DefaultRequestHeaders.Remove(UpdateAgentConstants.AgentTokenHeader);
             client.DefaultRequestHeaders.Add(UpdateAgentConstants.AgentTokenHeader, options.AgentToken);
 
             using var response = await client.PostAsJsonAsync(
-                "api/agents/checkin",
+                requestUri,
                 request,
                 UpdateAgentJson.Options,
                 cancellationToken);
@@ -91,6 +129,16 @@ public sealed class LabManagerClient
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (TaskCanceledException)
+        {
+            RecordFailure($"{endpoint} 요청 시간 초과(15초).", "LabManager 연결 오류");
+            return null;
+        }
+        catch (HttpRequestException ex)
+        {
+            RecordFailure($"{endpoint} 연결 실패: {ex.Message}", "LabManager 연결 오류");
+            return null;
         }
         catch (Exception ex)
         {

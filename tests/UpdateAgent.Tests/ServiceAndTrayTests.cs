@@ -212,6 +212,7 @@ public sealed class ServiceAndTrayTests
         Assert.Contains("v0.1.49 — 에이전트/서버 서비스 등록과 트레이 아이콘", worklog);
         Assert.Contains("v0.1.50 — 대화형 설치의 LabManager 서버 주소 확인/수정", worklog);
         Assert.Contains("v0.1.51 — 구버전 설정 업그레이드의 DataDirectory 누락 수정", worklog);
+        Assert.Contains("v0.1.52 — IP 기반 UpdateAgent↔LabManager 연결성 강화", worklog);
     }
 
     private static string Read(string relativePath)

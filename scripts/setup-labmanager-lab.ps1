@@ -105,12 +105,35 @@ function Read-TokenFile {
 
 function Test-Health {
     param([string]$Url)
+
+    # Health probes for the lab LAN must not inherit a system proxy.
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(5)
     try {
-        $response = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
-        return ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300)
+        $response = $client.GetAsync($Url).GetAwaiter().GetResult()
+        if (-not $response.IsSuccessStatusCode) { return $false }
+        $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $payload = $body | ConvertFrom-Json
+        if ($null -eq $payload) { return $false }
+        $statusProperty = $payload.PSObject.Properties['status']
+        $productProperty = $payload.PSObject.Properties['product']
+        $versionProperty = $payload.PSObject.Properties['version']
+        return ($null -ne $statusProperty -and $null -ne $productProperty -and
+            $null -ne $versionProperty -and
+            [string]$statusProperty.Value -eq 'ok' -and
+            [string]$productProperty.Value -eq 'UpdateAgent' -and
+            -not [string]::IsNullOrWhiteSpace([string]$versionProperty.Value))
     }
     catch {
         return $false
+    }
+    finally {
+        $client.Dispose()
+        $handler.Dispose()
     }
 }
 

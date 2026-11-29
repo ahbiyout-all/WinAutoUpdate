@@ -187,10 +187,10 @@ public sealed class Audit50Round3InstallerTests
     [Fact]
     public void InstallerVersionFallbacksMatchPublishedTag()
     {
-        Assert.Contains("#define AppVersion \"0.1.51\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
-        Assert.Contains("#define AppVersion \"0.1.51\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
+        Assert.Contains("#define AppVersion \"0.1.52\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
+        Assert.Contains("#define AppVersion \"0.1.52\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.51</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.52</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

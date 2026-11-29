@@ -113,7 +113,10 @@ $LabManagerUrl = $LabManagerUrl.Trim().TrimEnd('/')
 $uri = $null
 if (-not [Uri]::TryCreate($LabManagerUrl, [UriKind]::Absolute, [ref]$uri) -or
     ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
-    throw "LabManagerUrl must be an absolute http/https URL: $LabManagerUrl"
+    throw 'LabManagerUrl must be an absolute http/https URL without credentials.'
+}
+if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+    throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to the config.'
 }
 
 $AgentToken = Resolve-Secret `

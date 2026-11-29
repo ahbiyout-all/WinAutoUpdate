@@ -135,7 +135,26 @@ public sealed class AgentStatusReader
                     url.ValueKind == JsonValueKind.String)
                 {
                     var value = url.GetString();
-                    if (!string.IsNullOrWhiteSpace(value)) return value!;
+                    if (string.IsNullOrWhiteSpace(value)) continue;
+
+                    // 설정에 사용자 정보가 남아 있어도 화면에는 노출하지 않는다.
+                    if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var parsed) || parsed is null) continue;
+                    if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (string.IsNullOrWhiteSpace(parsed.Host)) continue;
+
+                    var safe = new UriBuilder(parsed)
+                    {
+                        UserName = "",
+                        Password = "",
+                        Query = string.Empty,
+                        Fragment = string.Empty,
+                    };
+                    return safe.Uri.GetLeftPart(UriPartial.Authority) +
+                        (parsed.AbsolutePath == "/" ? string.Empty : parsed.AbsolutePath);
                 }
             }
             catch

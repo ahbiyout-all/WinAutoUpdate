@@ -19,7 +19,7 @@
 ;    선택: /LabManagerUrl=http://<teacher-ip>:5080 /AgentTokenFile=<token-file>
 ;    또는 설치 exe와 같은 폴더의 agent-install.ini([Agent] 섹션)를 자동으로 읽는다.
 ;      [Agent]
-;      LabManagerUrl=http://labmanager:5080
+;      LabManagerUrl=http://<교사-PC-IP>:5080
 ;      AgentTokenFile=agent-token.txt
 ;    설정 파일의 상대 경로는 설치 exe가 있는 폴더 기준이다. 명령줄 값이 우선한다.
 ;    토큰 값은 명령줄/설정 파일에 쓰지 않고 별도 파일로만 전달한다.
@@ -28,7 +28,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.51"
+  #define AppVersion "0.1.52"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -153,7 +153,6 @@ const
   InstallConfigFileName = 'agent-install.ini';
   InstallConfigSection = 'Agent';
   BundledTokenFileName = 'agent-token.txt';
-  DefaultLabManagerUrl = 'http://labmanager:5080';
 
 procedure ValidateAgentConfigRequest; forward;
 function IsValidExistingAgentConfig(const Path: String): Boolean; forward;
@@ -161,6 +160,7 @@ function CmdParamExists(const Prefix: String): Boolean; forward;
 function ResolveInstallConfigFile: String; forward;
 function InstallSetting(const IniPath, Key, CmdPrefix: String): String; forward;
 function NormalizeInstallUrl(const Value: String): String; forward;
+function HasUrlUserInfo(const Value: String): Boolean; forward;
 function ReadExistingAgentUrl(const Path: String): String; forward;
 function RemoveAgentConfigBackup(const Path: String): Boolean; forward;
 function FailWithAgentBackupCleanup(const Message: String): String; forward;
@@ -176,7 +176,7 @@ end;
 procedure InitializeWizard;
 var
   ConfigPath, InitialUrl, SourceText, SubCaption: String;
-  IniExists, HasCmdSettings: Boolean;
+  IniExists, HasCmdSettings, UnsafeUrl: Boolean;
 begin
   StepNoticePage := CreateOutputProgressPage('UpdateAgent 설치', '단계 안내');
 
@@ -204,7 +204,7 @@ begin
   else if (InitialUrl <> '') and IniExists then
     SourceText := InstallConfigFileName;
 
-  { INI가 있는데 주소 키가 없으면 기본값으로 덮지 않는다. 사용자가 직접 입력해야 한다. }
+  { DNS 별칭 기본값은 사용하지 않는다. INI/명령줄/기존 설정이 없으면 직접 입력해야 한다. }
   if (InitialUrl = '') and (not IniExists) and (not HasCmdSettings) then
   begin
     ConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
@@ -213,11 +213,14 @@ begin
       InitialUrl := NormalizeInstallUrl(ReadExistingAgentUrl(ConfigPath));
       if InitialUrl <> '' then SourceText := '기존 agent.json';
     end;
-    if InitialUrl = '' then
-    begin
-      InitialUrl := DefaultLabManagerUrl;
-      SourceText := '기본값';
-    end;
+  end;
+
+  { 자격증명이 들어 있는 주소는 화면에도 표시하지 않는다. }
+  UnsafeUrl := HasUrlUserInfo(InitialUrl);
+  if UnsafeUrl then
+  begin
+    InitialUrl := '';
+    SourceText := '';
   end;
 
   if SourceText = '' then
@@ -654,10 +657,40 @@ begin
     Delete(Result, Length(Result), 1);
 end;
 
+function HasUrlUserInfo(const Value: String): Boolean;
+var
+  UpperValue, Rest, Authority: String;
+  I: Integer;
+begin
+  Result := False;
+  UpperValue := Uppercase(Trim(Value));
+  if Copy(UpperValue, 1, 7) = 'HTTP://' then
+    Rest := Copy(Value, 8, Length(Value) - 7)
+  else if Copy(UpperValue, 1, 8) = 'HTTPS://' then
+    Rest := Copy(Value, 9, Length(Value) - 8)
+  else
+    Exit;
+
+  Authority := '';
+  for I := 1 to Length(Rest) do
+  begin
+    if (Rest[I] = '/') or (Rest[I] = '?') or (Rest[I] = '#') then Break;
+    Authority := Authority + Rest[I];
+  end;
+  Result := Pos('@', Authority) > 0;
+end;
+
 function IsValidInstallUrl(const Value: String): Boolean;
 var
   UpperValue, Rest: String;
 begin
+  { 자격증명은 설정 파일이나 로그에 남기지 않는다. }
+  if HasUrlUserInfo(Value) then
+  begin
+    Result := False;
+    Exit;
+  end;
+
   UpperValue := Uppercase(Value);
   if Copy(UpperValue, 1, 7) = 'HTTP://' then
     Rest := Copy(Value, 8, Length(Value) - 7)
@@ -1114,15 +1147,6 @@ begin
     Log('LabManager URL was confirmed or edited in the install wizard.');
   end;
 
-  { 설정 파일도 명령줄도 없이 첫 설치하면 교사 PC DNS 별칭을 기본값으로 쓴다.
-    외부 INI/명령줄은 항상 우선하며, BOM이 깨진 INI가 있으면 기본값으로 덮지 않고 오류를 유지한다. }
-  if (Url = '') and (not HasExternalToken) and (not SettingsFromCmd) and
-     (not FileExists(IniPath)) and FirstInstall then
-  begin
-    Url := DefaultLabManagerUrl;
-    Log('Using default first-install LabManagerUrl (labmanager DNS alias).');
-  end;
-
   ExistingConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
   CanKeepExisting := (not FirstInstall) and IsValidExistingAgentConfig(ExistingConfigPath);
 
@@ -1169,7 +1193,7 @@ begin
       AgentConfigWriteFailed := True;
       if FirstInstall then
         AgentConfigError := 'LabManagerUrl이 없습니다. ' + InstallConfigFileName + ' 또는 ' +
-          '/LabManagerUrl=http://labmanager:5080 을 지정하세요.'
+          '/LabManagerUrl=http://<교사-PC-IP>:5080 을 지정하세요.'
       else
         AgentConfigError := '기존 설치가 감지되었지만 유효한 agent.json과 설치 설정이 없습니다. ' +
           InstallConfigFileName + ' 또는 명령줄 인자를 확인하세요.';
@@ -1181,15 +1205,22 @@ begin
   begin
     AgentConfigWriteFailed := True;
     AgentConfigError := 'LabManagerUrl이 없습니다. ' + InstallConfigFileName + ' 또는 ' +
-      '/LabManagerUrl=http://labmanager:5080 을 지정하세요.';
+      '/LabManagerUrl=http://<교사-PC-IP>:5080 을 지정하세요.';
     Exit;
   end;
 
   Url := NormalizeInstallUrl(Url);
+  if HasUrlUserInfo(Url) then
+  begin
+    AgentConfigWriteFailed := True;
+    AgentConfigError := 'LabManagerUrl에 사용자 정보(user:password@)가 있으면 안 됩니다. ' +
+      '자격증명은 agent.json에 기록하지 않습니다.';
+    Exit;
+  end;
   if not IsValidInstallUrl(Url) then
   begin
     AgentConfigWriteFailed := True;
-    AgentConfigError := 'LabManagerUrl은 http:// 또는 https:// 로 시작해야 합니다: ' + Url;
+    AgentConfigError := 'LabManagerUrl은 http:// 또는 https:// 로 시작하는 주소여야 합니다.';
     Exit;
   end;
 

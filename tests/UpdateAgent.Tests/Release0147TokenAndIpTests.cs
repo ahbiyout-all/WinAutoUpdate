@@ -31,9 +31,10 @@ public sealed class Release0147TokenAndIpTests
 
         Assert.Contains("Test-TcpPortOpen -Addresses $addresses -Port 5080 -TimeoutMs 400", text);
         Assert.Contains("/api/health", text);
-        Assert.Contains("[string]$statusProperty.Value -eq 'ok'", text);
-        Assert.Contains("[string]$productProperty.Value -eq 'UpdateAgent'", text);
-        Assert.Contains("versionProperty", text);
+        Assert.Contains("function Get-LabManagerHealthPayload", text);
+        Assert.Contains("$statusProperty.Value -ne 'ok'", text);
+        Assert.Contains("$productProperty.Value -ne 'UpdateAgent'", text);
+        Assert.Contains("IsNullOrWhiteSpace([string]$versionProperty.Value)", text);
         Assert.Contains("$LabManagerUrl = \"http://$($found[0]):5080\"", text);
         Assert.Contains("LabManagerUrl=__URL__", text);
         Assert.Contains("agent-install.ini uses an IP-based LabManager URL", text);
@@ -58,7 +59,10 @@ public sealed class Release0147TokenAndIpTests
 
         Assert.Contains("config LabManagerUrl mismatch", text);
         Assert.Contains("config has no LabManagerUrl", text);
-        Assert.Contains("@('explicit', 'discovered', 'default') -notcontains", text);
+        Assert.Contains("@('explicit', 'discovered') -notcontains", text);
+        Assert.Contains("Deployment report is missing DiscoveryMode.", text);
+        Assert.Contains("Deployment report LabManagerUrl must not contain userinfo.", text);
+        Assert.Contains("Invoke-LabManagerHealthCheck -BaseUrl $reportLabManagerUrl", text);
         Assert.DoesNotContain("explicit (discovery skipped)", text);
     }
 
@@ -79,17 +83,17 @@ public sealed class Release0147TokenAndIpTests
     [Fact]
     public void Version_IsRaisedTo0151Everywhere()
     {
-        Assert.Contains("<Version>0.1.51</Version>", Read("Directory.Build.props"));
+        Assert.Contains("<Version>0.1.52</Version>", Read("Directory.Build.props"));
         foreach (var relative in new[]
         {
             "installer/InnoSetup/UpdateAgent.Agent.iss",
             "installer/InnoSetup/UpdateAgent.LabManager.iss",
         })
         {
-            Assert.Contains("#define AppVersion \"0.1.51\"", Read(relative));
+            Assert.Contains("#define AppVersion \"0.1.52\"", Read(relative));
         }
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.51</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.52</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

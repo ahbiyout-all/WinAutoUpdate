@@ -27,6 +27,9 @@
     <ProjectReference Include="..\..\src\UpdateAgent.LabManager\UpdateAgent.LabManager.csproj" />
     <ProjectReference Include="..\..\src\UpdateAgent.LabManager.Desktop\UpdateAgent.LabManager.Desktop.csproj" />
     <ProjectReference Include="..\..\src\UpdateAgent.Tray\UpdateAgent.Tray.csproj" />
+    <!-- Reflection-only tests load these WinExe assemblies from their own output. Build them without referencing. -->
+    <ProjectReference Include="..\..\src\UpdateAgent.Agent.Desktop\UpdateAgent.Agent.Desktop.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\UpdateAgent.Cli\UpdateAgent.Cli.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

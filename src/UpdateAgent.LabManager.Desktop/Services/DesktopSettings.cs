@@ -35,7 +35,7 @@ public sealed class DesktopSettings
     public string MonitorUrl => BuildUrl("/monitor.html");
 
     private string BuildUrl(string path) =>
-        UrlGuard.CombineBrowserUrl(ServerUrl, path) ?? DefaultServerUrl;
+        UrlGuard.CombineLabManagerUrl(ServerUrl, path) ?? DefaultServerUrl;
 
     /// <summary>앱 모드 창 크기.</summary>
     public WindowPlacement Window { get; set; } = new();
@@ -77,7 +77,7 @@ public sealed class DesktopSettings
             }
 
             // 잘못된 주소는 앱 모드 창에서 임의 사이트를 여는 경로가 되므로 무시한다.
-            if (UrlGuard.IsSafeBrowserUrl(dto.ServerUrl))
+            if (UrlGuard.IsSafeLabManagerUrl(dto.ServerUrl))
             {
                 ServerUrl = dto.ServerUrl;
             }

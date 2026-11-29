@@ -168,7 +168,10 @@ if ($PSBoundParameters.ContainsKey('LabManagerUrl')) {
     $uri = $null
     if (-not [Uri]::TryCreate($normalized, [UriKind]::Absolute, [ref]$uri) -or
         ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
-        throw "LabManagerUrl must be an absolute http/https URL: $normalized"
+        throw 'LabManagerUrl must be an absolute http/https URL without credentials.'
+    }
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+        throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to the config.'
     }
     Set-JsonProperty $agent "LabManagerUrl" $normalized
     $changes.Add("LabManagerUrl=$normalized")
