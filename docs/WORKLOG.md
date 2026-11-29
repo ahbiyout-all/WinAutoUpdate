@@ -38,7 +38,26 @@
   - `UpdateAgent.Agent-Setup-0.1.51-x64.exe`: `99eaffffe18b8df1608d6d97a101151c6db326072064f347cf7e612adab60f0d`
   - `UpdateAgent.LabManager-Setup-0.1.51-x64.exe`: `59291151e9d2fd8526962899f31f30f887b6749a3460a0c741f06a0b2071ea77`
   - `UpdateAgent.Agent-0.1.51-x64.msi`: `10d0d9626788c7f72398348c0364380a109a11ef64658fcfb049b9995204972f`
-- 게시 후 Release 자산 3개(EXE 2개 + MSI 1개)와 최종 SHA-256을 아래 릴리스 항목에 기록합니다.
+- CI: `46240826651` 성공(테스트·인스톨러·MSI·릴리스 생성 전체 통과).
+- 게시 Release: https://github.com/ahbiyout-all/WinAutoUpdate/releases/tag/v0.1.51 (자산 3개: EXE 2개 + MSI 1개).
+- 최종 SHA-256(GitHub 자산 digests 및 릴리스 노트 대조 완료):
+  - `UpdateAgent.Agent-Setup-0.1.51-x64.exe`: `7a71cf5d0aeb7bc0f964da03173fd6e2fdb6d98651a2fd7b2e09a15bd438e992`
+  - `UpdateAgent.LabManager-Setup-0.1.51-x64.exe`: `5cb140b1e5deb1f491b098cd899939118792adca4d669a0d50404544874b4561`
+  - `UpdateAgent.Agent-0.1.51-x64.msi`: `b5f7a0a7d27d23ed2e4539d771c0db226eab0b5ffbe36899b24322165f1e97c2`
+- 릴리스 노트 한글 정상(UTF-8 직접 디코드, 한글 378자/`?` 0개/U+FFFD 0개), 토큰 원문 없음.
+
+### 게시 검증 자아성찰 10회 요약
+
+1. **장애 재현 경로**: 구버전 `appsettings.json`이 보존될 때 키가 없어 실패하는 경로를 확인했습니다.
+2. **수정 범위**: `LabManager` 개체에만 키를 추가/교체해 다른 설정 영역을 건드리지 않았습니다.
+3. **JSON 유효성**: 닫는 중괄호 앞 삽입 결과를 파싱해 유효한 JSON임을 확인했습니다.
+4. **기존 키**: 이미 `DataDirectory`가 있는 최신 설정은 값만 교체됩니다.
+5. **토큰 키**: 같은 helper를 쓰는 관리자/에이전트 토큰도 누락 시 안전하게 추가됩니다.
+6. **fail-closed**: 개체가 없거나 깨진 설정은 계속 중단되어 잘못된 구성을 넘기지 않습니다.
+7. **컴파일 검증**: Inno Setup이 수정된 helper를 오류 없이 컴파일했습니다.
+8. **테스트**: 574/574 통과, `git diff --check` clean, BOM 규칙과 토큰 스캔 0건을 재확인했습니다.
+9. **자산 수**: EXE 2개 + MSI 1개만 게시됐고 해시가 노트와 일치합니다.
+10. **한계**: 실제 구버전 교사 PC에서의 업그레이드는 사용자가 새 설치 파일로 최종 확인해야 합니다.
 
 ---
 
