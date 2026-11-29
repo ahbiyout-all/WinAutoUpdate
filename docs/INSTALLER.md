@@ -173,7 +173,7 @@ C:\Program Files\UpdateAgent\LabManager\
 ### 학생 PC
 
 ```powershell
-# 가장 단순한 무인 설치(v0.1.30 이상: labmanager DNS 별칭 + 내장 토큰 자동 사용)
+# 권장 무인 설치(v0.1.47 이상: 같은 폴더의 IP 주소 INI + 내장 토큰 자동 사용)
 .\UpdateAgent.Agent-Setup-<버전>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
 # 설치와 동시에 LabManager URL/토큰 적용(토큰은 파일로 전달)

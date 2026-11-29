@@ -387,10 +387,11 @@ Invoke-WebRequest "http://127.0.0.1:5080/api/health" -UseBasicParsing
 # 학생 PC
 Get-Service UpdateAgentService | Select-Object Name, Status, StartType
 Get-Content "C:\ProgramData\UpdateAgent\agent.json"
-Test-NetConnection -ComputerName labmanager -Port 5080
+Test-NetConnection -ComputerName <교사-PC-IP> -Port 5080
 ```
 
-`Test-NetConnection`이 실패하면 DNS 별칭/IP, 교사 PC 방화벽 프로필, 스위치/VLAN을 확인하세요.
+`Test-NetConnection`이 실패하면 `agent-install.ini`의 교사 PC IP(또는 사용한 DNS 별칭),
+교사 PC 방화벽 프로필, 스위치/VLAN을 확인하세요.
 TCP는 성공하는데 대시보드에 안 보이면 에이전트 토큰 불일치 또는 서비스 로그를 확인하세요.
 
 ## 8. 운영
