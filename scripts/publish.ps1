@@ -222,4 +222,6 @@ if (-not $AgentOnly) {
     Write-Host "      publish\labmanager\appsettings.json is also reset."
 }
 Write-Host "      Re-run the configure scripts after every publish."
+Write-Host "Note: the two powercontroller folders are wire-compatibility reference tools."
+Write-Host "      The installed product uses the built-in check-in power schedule (see docs\POWERCONTROLLER-CSHARP-PORT.md)."
 

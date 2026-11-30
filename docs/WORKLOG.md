@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-11-30 — PowerController 기능 선별 후 WinAutoUpdate 제품 경로에 통합
+
+### 배경
+
+- 전날 이식한 독립 PowerController 에이전트/Commander에 대해 정적 감사를 수행한 결과,
+  공개 키·기본 마스터 키·서명 미검증·빈 토큰 와일드카드·인스톨러 미연동 등
+  WinAutoUpdate의 보안/운영 모델과 충돌하는 항목이 확인되었습니다.
+- 따라서 기능을 선별해 **새 포트/새 서비스 없이 기존 체크인 명령 채널에 통합**했습니다.
+
+### 변경
+
+| 항목 | 내용 |
+|---|---|
+| `UpdateAgent.Shared` | `CommandType`에 `ApplyPowerSchedule=12`, `ClearPowerSchedule=13` 추가(기존 숫자 값 유지). 예약 규칙 DTO와 `shutdown`/`reboot` 허용 검증 추가 |
+| `UpdateAgent.Service` | 예약 규칙 저장소(원자적 저장·실패 롤백), 15초 주기 워커, 두 신규 명령 처리 추가. 실행 전 업데이트 진행/재부팅 대기/로그온 사용자를 확인 |
+| `UpdateAgent.LabManager` | 예약 규칙 배포·삭제, 프리셋 목록/적용, 명단 MAC 기반 WOL API 5개 추가. 모두 `/api/admin` 아래 기존 관리자 토큰·감사 로그 사용 |
+| `WinAutoUpdate.PowerController.Core` | 스케줄 판정·명단 CSV·교실 프리셋을 공유 계층으로 재사용 |
+| `docs/POWERCONTROLLER-CSHARP-PORT.md`, `README.md` | 통합 경로/제외 기능/API/검증 결과 갱신. 독립 에이전트·Commander는 와이어 호환 레퍼런스로 명시 |
+
+- 제외: `lock`, `logout`, `screenOff`, `alarm`, `pre_command`, 자체 서명 채널, UDP 9986 비콘,
+  빈 토큰 허용, 마스터 키 우회. 세션 0 서비스에서 안전하지 않거나 기존 정책과 충돌하기 때문입니다.
+- `grace_period_sec`는 기존 `IRebootManager`로 전달되어 최소 10초 지연·사유 기록·취소 규칙을 따릅니다.
+- 프리셋의 `alarm`/`lock` 규칙은 적용 시 자동으로 걸러지고 건수가 응답됩니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test ... -c Release`: 621개 통과(신규 통합 테스트 9개), 실패 0, 건너뜀 0.
+- 신규 테스트: 허용 동작 선별, 와이어 필드 정규화, 규칙 저장/롤백,
+  업데이트·재부팅 대기 중 실행 차단, 요일/interval 판정, 프리셋 필터링.
+- 실 PC 50대 예약 전원 E2E는 이 환경에서 수행하지 못했습니다.
+
+---
+
 ## 2026-11-29 — PowerController 2.9.2 C# 완전 재작성 이식 (WinAutoUpdate 브랜드)
 
 ### 배경

@@ -28,9 +28,12 @@ UpdateAgent.Tray (사용자 세션) <─ HTTP 체크인 ────────
   - UpdateAgentLabManager 상태 표시
   - Edge/Chrome 앱 모드 대시보드 열기
 
-WinAutoUpdate.PowerController.Commander (교사 PC CLI) ── TCP 9988 / UDP 9985·9986 ── WinAutoUpdate.PowerController.Agent (학생 PC 서비스)
-  - 예약 규칙·즉시 전원·토큰·상태·WOL                       - 수신 idempotency/서명/저장 후 ACK
-  - 실패 원장·동일 request_id 재시도                         - 로컬 스케줄 실행/전원 동작
+UpdateAgent.LabManager 예약 전원 API ── 기존 체크인 명령 ── UpdateAgent.Service 예약 전원 워커
+  - 규칙/프리셋 배포, 명단 MAC 기반 WOL                       - 업데이트/재부팅 대기 중에는 실행 차단
+  - 관리자 토큰·감사 로그·결과 ACK 재사용                     - shutdown/reboot만 허용, 기존 IRebootManager 사용
+
+WinAutoUpdate.PowerController.Agent/Commander는 와이어 호환 검증용 독립 레퍼런스 도구입니다.
+제품 설치 경로에서는 사용하지 않으며, 포트 9988/9985/9986을 열 필요가 없습니다.
 
 런처(`UpdateAgent.LabManager.Desktop.exe`)는 창을 띄우지 않고 로컬 API 서버를 준비한 뒤
 Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을 엽니다.
@@ -44,15 +47,15 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `src/UpdateAgent.Guards` | 순수 창작 공통 DLL: 토큰·URL·UTC 안전 규칙(외부 패키지 없음) |
 | `src/UpdateAgent.Shared` | DTO, 정책, 작업 상태, Maestro/오버레이 모델 |
 | `src/UpdateAgent.Core` | WUA 연동, 정책 평가, 사전 점검, SQLite 저장소, 재부팅/재개, Maestro 수동 검증, 오버레이 파이프 |
-| `src/UpdateAgent.Service` | 학생 PC Windows 서비스 (SYSTEM). 체크인/텔레메트리/원격 명령 |
+| `src/UpdateAgent.Service` | 학생 PC Windows 서비스 (SYSTEM). 체크인/텔레메트리/원격 명령 + 예약 전원 워커 |
 | `src/UpdateAgent.SessionHelper` | 사용자 세션에 표시되는 전체화면 진행 오버레이 (WPF) |
 | `src/UpdateAgent.Tray` | 학생/교사 PC 공용 트레이 아이콘(WinForms, 세션 0 외부에서 실행) |
 | `src/UpdateAgent.LabManager` | 교사 PC 웹 대시보드(wwwroot) + HTTP API + SQLite + WoL + Windows 서비스 |
 | `src/UpdateAgent.LabManager.Desktop` | 교사 PC 런처. Edge/Chrome 감지 후 `--app=` 창으로 대시보드 실행 |
 | `src/UpdateAgent.Cli` | 로컬 CLI (scan/preflight/run/status/maestro/pause/cancel) |
-| `src/WinAutoUpdate.PowerController.Core` | PowerController C# 포트 핵심 계층(프로토콜·서명·원장·스케줄·저장소) |
-| `src/WinAutoUpdate.PowerController.Agent` | 학생 PC 전원 제어 수신 서비스(TCP 9988 / UDP 9985·9986) |
-| `src/WinAutoUpdate.PowerController.Commander` | 교사 PC 원격 지휘 CLI(상태·예약·전원·토큰·WOL·재시도) |
+| `src/WinAutoUpdate.PowerController.Core` | 재사용 핵심 계층(스케줄 판정·명단 CSV·교실 프리셋·WOL 패킷) |
+| `src/WinAutoUpdate.PowerController.Agent` | 와이어 호환 검증용 독립 에이전트(제품 경로 아님, TCP 9988 / UDP 9985·9986) |
+| `src/WinAutoUpdate.PowerController.Commander` | 와이어 호환 검증용 독립 CLI(제품 경로 아님) |
 | `tests/UpdateAgent.Tests` | xUnit 단위 테스트 |
 | `installer/InnoSetup` | Inno Setup 6 설치 스크립트 (권장, 학생/교사 PC) |
 | `installer/UpdateAgent.Agent.Installer` | WiX MSI 패키지 (대안, 학생 PC 에이전트) |

@@ -125,3 +125,24 @@ public sealed record WakeResponse
 {
     public required IReadOnlyList<Services.WakeResult> Results { get; init; }
 }
+
+/// <summary>선택된 학생 PC에 예약 전원 규칙을 배포한다.</summary>
+public sealed record PowerScheduleRequest
+{
+    public IReadOnlyList<PowerScheduleRule> Rules { get; init; } = [];
+    public bool Overwrite { get; init; }
+}
+
+/// <summary>교실 프리셋을 적용한다. AgentIds가 비면 등록된 모든 에이전트에 적용한다.</summary>
+public sealed record PowerProfileRequest
+{
+    public string Profile { get; init; } = "";
+    public IReadOnlyList<string> AgentIds { get; init; } = [];
+    public bool Overwrite { get; init; } = true;
+}
+
+/// <summary>명단 CSV의 각 행에 있는 MAC으로 깨우기 패킷을 전송한다.</summary>
+public sealed record RosterWakeRequest
+{
+    public string Csv { get; init; } = "";
+}

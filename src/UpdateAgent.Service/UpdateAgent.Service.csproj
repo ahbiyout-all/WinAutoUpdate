@@ -19,5 +19,10 @@
   <ItemGroup>
     <ProjectReference Include="..\UpdateAgent.Shared\UpdateAgent.Shared.csproj" />
     <ProjectReference Include="..\UpdateAgent.Core\UpdateAgent.Core.csproj" />
+    <ProjectReference Include="..\WinAutoUpdate.PowerController.Core\WinAutoUpdate.PowerController.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="UpdateAgent.Tests" />
   </ItemGroup>
 </Project>

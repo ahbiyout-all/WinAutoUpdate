@@ -14,6 +14,7 @@ using UpdateAgent.Service.Commands;
 using UpdateAgent.Service.Comms;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Service.Overlay;
+using UpdateAgent.Service.Scheduling;
 using UpdateAgent.Service.Sessions;
 using UpdateAgent.Shared;
 
@@ -110,6 +111,8 @@ try
     builder.Services.AddSingleton<ServerPolicyProvider>();
     builder.Services.AddSingleton<LabManagerClient>();
     builder.Services.AddSingleton<CommandExecutor>();
+    builder.Services.AddSingleton<PowerScheduleStore>();
+    builder.Services.AddHostedService<PowerScheduleWorker>();
     builder.Services.AddSingleton<SessionWatcherService>();
     builder.Services.AddSingleton(sp =>
     {

@@ -15,6 +15,8 @@ using UpdateAgent.LabManager.Storage;
 using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
+using WinAutoUpdate.PowerController.Core.Data;
+using WinAutoUpdate.PowerController.Core.Models;
 
 // --headless/--no-window는 런처가 서버를 조용히 띄울 때 전달하는 플래그다.
 // 서버는 웹 대시보드와 API를 함께 제공하고, 교사용 창은 브라우저 앱 모드로 연다.
@@ -442,6 +444,129 @@ app.MapPost("/api/admin/agents/{agentId}/wake", async (
     return Results.Ok(new WakeResponse { Results = results });
 });
 
+// 예약 전원은 기존 체크인 명령 채널로 배포한다. 새 수신 포트나 별도 서비스는 사용하지 않는다.
+app.MapPost("/api/admin/agents/{agentId}/power-schedule", async (
+    string agentId,
+    PowerScheduleRequest request,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
+
+    var rules = PowerScheduleRules.Validate(request.Rules, out var error);
+    if (rules.Count == 0) return Results.BadRequest(new { error });
+
+    var payload = UpdateAgentJson.Serialize(new PowerSchedulePayload
+    {
+        PolicyId = "manual",
+        Overwrite = request.Overwrite,
+        Rules = rules,
+    });
+    var command = NewCommand(agentId, CommandType.ApplyPowerSchedule, payload);
+    await labStore.AddCommandAsync(command, cancellationToken);
+    await labStore.AddAuditAsync(
+        "teacher", "power-schedule", agent.Agent.MachineName,
+        $"예약 전원 규칙 {rules.Count}건 배포", cancellationToken);
+    return Results.Ok(command);
+});
+
+app.MapPost("/api/admin/agents/{agentId}/power-schedule/clear", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
+
+    var command = NewCommand(agentId, CommandType.ClearPowerSchedule, "{}");
+    await labStore.AddCommandAsync(command, cancellationToken);
+    await labStore.AddAuditAsync(
+        "teacher", "power-schedule", agent.Agent.MachineName, "예약 전원 규칙 삭제", cancellationToken);
+    return Results.Ok(command);
+});
+
+app.MapGet("/api/admin/power/profiles", (CancellationToken cancellationToken) =>
+{
+    _ = cancellationToken;
+    return Results.Ok(LabProfiles.Profiles.Keys.OrderBy(name => name, StringComparer.Ordinal)
+        .Select(name => new
+        {
+            Name = name,
+            RuleCount = LabProfiles.Profiles[name].Count,
+            SupportedRuleCount = LabProfiles.Profiles[name].Count(rule => PowerScheduleRules.IsAllowedMode(rule.Mode)),
+        }));
+});
+
+app.MapPost("/api/admin/power/profiles/apply", async (
+    PowerProfileRequest request,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var profile = LabProfiles.Get((request.Profile ?? "").Trim());
+    if (profile is null) return Results.BadRequest(new { error = "알 수 없는 교실 프리셋입니다." });
+
+    // 사용자 세션이 필요한 alarm/lock 규칙은 제외하고 서비스에서 안전한 동작만 배포한다.
+    var supported = profile.Where(rule => PowerScheduleRules.IsAllowedMode(rule.Mode)).ToList();
+    var rules = PowerScheduleRules.Validate(supported.Select(ToSharedPowerRule), out var error);
+    if (rules.Count == 0) return Results.BadRequest(new { error });
+
+    var agents = await labStore.GetAgentsAsync(cancellationToken);
+    var targets = request.AgentIds.Count > 0
+        ? agents.Where(agent => request.AgentIds.Contains(agent.Agent.AgentId, StringComparer.OrdinalIgnoreCase)).ToList()
+        : agents.ToList();
+    if (targets.Count == 0) return Results.NotFound(new { error = "대상 에이전트를 찾을 수 없습니다." });
+
+    var payload = UpdateAgentJson.Serialize(new PowerSchedulePayload
+    {
+        PolicyId = request.Profile ?? "",
+        Overwrite = request.Overwrite,
+        Rules = rules,
+    });
+
+    var issued = 0;
+    foreach (var target in targets)
+    {
+        var command = NewCommand(target.Agent.AgentId, CommandType.ApplyPowerSchedule, payload);
+        await labStore.AddCommandAsync(command, cancellationToken);
+        await labStore.AddAuditAsync(
+            "teacher", "power-profile", target.Agent.MachineName,
+            $"{request.Profile} 프리셋 적용 (규칙 {rules.Count}건)", cancellationToken);
+        issued++;
+    }
+
+    return Results.Ok(new
+    {
+        Issued = issued,
+        Rules = rules.Count,
+        Skipped = profile.Count - supported.Count,
+    });
+});
+
+app.MapPost("/api/admin/power/wake-roster", async (
+    RosterWakeRequest request,
+    LabStore labStore,
+    WakeOnLanService wol,
+    CancellationToken cancellationToken) =>
+{
+    var devices = LabRosterParser.Parse(request.Csv ?? "");
+    if (devices.Count == 0) return Results.BadRequest(new { error = "명단에서 유효한 행을 찾을 수 없습니다." });
+
+    var results = new List<WakeResult>();
+    foreach (var device in devices.Where(device =>
+                 !string.IsNullOrWhiteSpace(device.Mac) && !string.IsNullOrWhiteSpace(device.Ip)))
+    {
+        var sent = await wol.WakeAsync([device.Mac], device.Ip, cancellationToken);
+        results.AddRange(sent);
+    }
+
+    await labStore.AddAuditAsync(
+        "teacher", "wake-roster", $"{devices.Count}대",
+        $"명단 WOL 전송 {results.Count(result => result.Sent)}건 / 실패 {results.Count(result => !result.Sent)}건",
+        cancellationToken);
+    return Results.Ok(new WakeResponse { Results = results });
+});
+
 app.MapPost("/api/admin/agents/{agentId}/reboot", async (
     string agentId,
     RebootRequest request,
@@ -835,6 +960,29 @@ static AgentCommand NewCommand(string agentId, CommandType type, string payloadJ
     IssuedBy = "teacher",
     CreatedAt = DateTimeOffset.UtcNow,
     ExpiresAt = DateTimeOffset.UtcNow.AddHours(12),
+};
+
+static PowerScheduleRule ToSharedPowerRule(ScheduleRule rule) => new()
+{
+    Id = rule.Id,
+    Label = rule.Label,
+    Type = rule.Type,
+    Mode = rule.Mode,
+    Time = rule.Time,
+    Days = [.. rule.Days],
+    IntervalMin = rule.IntervalMin,
+    IntervalMinutes = rule.IntervalMinutes,
+    ForceClose = rule.ForceClose,
+    WarningBeep = rule.WarningBeep,
+    GracePeriodSec = rule.GracePeriodSec,
+    WarningMessage = rule.WarningMessage,
+    AllowDelay = rule.AllowDelay,
+    IdleOnly = rule.IdleOnly,
+    IdleMinutes = rule.IdleMinutes,
+    CleanTemp = rule.CleanTemp,
+    IsActive = rule.IsActive,
+    CreatedAt = rule.CreatedAt,
+    LastExecuted = rule.LastExecuted,
 };
 
 static async Task<IResult> SendJobCommandAsync(

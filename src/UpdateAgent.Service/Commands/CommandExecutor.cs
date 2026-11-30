@@ -5,6 +5,7 @@ using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Service.Overlay;
+using UpdateAgent.Service.Scheduling;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 
@@ -23,6 +24,7 @@ public sealed class CommandExecutor
     private readonly OverlayJobProgressSink _overlay;
     private readonly IJobStore _store;
     private readonly ServerPolicyProvider _policies;
+    private readonly PowerScheduleStore? _schedules;
     private readonly ILogger<CommandExecutor> _logger;
     private readonly List<CommandResult> _pendingResults = new();
     private readonly LinkedList<string> _processed = new();
@@ -35,7 +37,8 @@ public sealed class CommandExecutor
         OverlayJobProgressSink overlay,
         IJobStore store,
         ServerPolicyProvider policies,
-        ILogger<CommandExecutor> logger)
+        ILogger<CommandExecutor> logger,
+        PowerScheduleStore? schedules = null)
     {
         _runner = runner;
         _reboot = reboot;
@@ -43,6 +46,7 @@ public sealed class CommandExecutor
         _store = store;
         _policies = policies;
         _logger = logger;
+        _schedules = schedules;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -298,6 +302,29 @@ public sealed class CommandExecutor
                     Success = false,
                     Message = "Wake 명령은 LabManager에서 직접 전송합니다.",
                 };
+
+            case CommandType.ApplyPowerSchedule:
+            {
+                if (_schedules is null)
+                    return Fail(command, "예약 전원 저장소를 사용할 수 없습니다.");
+                var payload = Deserialize<PowerSchedulePayload>(command.PayloadJson)
+                              ?? new PowerSchedulePayload();
+                var rules = PowerScheduleRules.Validate(payload.Rules, out var error);
+                if (rules.Count == 0)
+                    return Fail(command, string.IsNullOrWhiteSpace(error) ? "유효한 예약 규칙이 없습니다." : error);
+                if (!_schedules.Apply(rules, payload.Overwrite))
+                    return Fail(command, "예약 규칙 디스크 저장에 실패했습니다.");
+                return Ok(command, $"예약 규칙 {rules.Count}건을 적용했습니다.");
+            }
+
+            case CommandType.ClearPowerSchedule:
+            {
+                if (_schedules is null)
+                    return Fail(command, "예약 전원 저장소를 사용할 수 없습니다.");
+                if (!_schedules.Clear())
+                    return Fail(command, "예약 규칙 디스크 저장에 실패했습니다.");
+                return Ok(command, "예약 규칙을 모두 삭제했습니다.");
+            }
 
             default:
                 return Fail(command, $"지원하지 않는 명령입니다: {command.Type}");
