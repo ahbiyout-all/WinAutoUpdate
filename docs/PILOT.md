@@ -14,6 +14,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 이 체크리스트를 대신하지 않습니다(합성 트래픽이므로 실 PC 증적이 아님).
 
 - [ ] **설치 관리자 실행**: `UpdateAgent.LabManager-Setup-<버전>-x64.exe`를 관리자 권한으로 설치했다.
+- [ ] **참조 도구 미설치**: 설치 폴더에 `powercontroller` 폴더가 없고, 9988/9985/9986 방화벽 규칙도 없다.
 - [ ] **토큰 교체**: 기본값/샘플 토큰이 남아 있지 않다. 실제 토큰은 파일의 첫 줄에만 두고 경로로 전달했다.
 
   ```powershell
@@ -446,6 +447,16 @@ Set-Location "<복사한 폴더>"
 - WSUS/그룹 정책으로 WU가 차단되지 않았는지
 - Maestro 설치/보호 상태
 - 다른 Windows Update 작업이 진행 중이지 않은지 (`WU 사용 중`)
+- 예약 전원 규칙이 없고 `%ProgramData%\UpdateAgent\power-schedule.json`에 이전 발화 슬롯이 남지 않았는지
+
+### 예약 전원 파일럿 (참조 Commander/수신 서비스 설치 없이 수행)
+
+- [ ] 단일 PC에 `shutdown` 규칙을 적용하고 `power-schedule.json`이 갱신되는지 확인
+- [ ] 같은 규칙을 재전송해도 중복 규칙/중복 종료 예약이 생기지 않는지 확인
+- [ ] 업데이트 작업 실행 중에는 예약 종료가 건너뛰어지는지 확인
+- [ ] 프리셋 적용 시 `alarm`/`lock` 규칙이 제외되고 건수가 응답되는지 확인
+- [ ] 명단 CSV의 행별 MAC으로 WOL이 전송되는지 확인(교사 PC의 기존 `WakeOnLanService` 사용)
+- [ ] `/api/admin/agents/{id}/power-schedule/clear`로 규칙이 삭제되는지 확인
 
 ## 6. Maestro 보호 중지 (수동)
 

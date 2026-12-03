@@ -13,6 +13,7 @@ using UpdateAgent.LabManager.Observability;
 using UpdateAgent.LabManager.Services;
 using UpdateAgent.LabManager.Storage;
 using UpdateAgent.Shared;
+using UpdateAgent.Shared.Compatibility;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 using WinAutoUpdate.PowerController.Core.Data;
@@ -27,6 +28,13 @@ var hostArgs = args
     .ToArray();
 
 var builder = WebApplication.CreateBuilder(hostArgs);
+
+// 체크인 본문은 정상적으로 수백 KB를 넘지 않는다. 인증된 클라이언트가 큰 본문을
+// 반복 전송해 메모리/DB를 팽창시키지 않도록 상한을 둔다.
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 4 * 1024 * 1024;
+});
 
 // SCM에서 실행될 때만 Windows 서비스 수명 주기/콘텐츠 루트를 사용한다.
 // 로그온 작업이나 런처가 --headless로 띄우는 일반 프로세스 경로는 그대로 유지한다.
@@ -136,6 +144,19 @@ builder.Services.AddHostedService<AdminTokenRotationService>();
 
 var app = builder.Build();
 
+// 기본 배포는 평문 HTTP다. 토큰/명령이 LAN에 노출된다는 사실을 운영 로그에 남긴다.
+// 실제 차단은 TLS 역방향 프록시 또는 Kestrel HTTPS 설정으로 수행한다.
+var configuredUrls = builder.Configuration["Urls"] ?? "";
+if (configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    .Any(url => url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !url.Contains("localhost", StringComparison.OrdinalIgnoreCase) &&
+                !url.Contains("127.0.0.1", StringComparison.Ordinal)))
+{
+    app.Logger.LogWarning(
+        "LabManager가 평문 HTTP로 수신합니다. 에이전트 토큰과 원격 명령이 LAN에 노출될 수 있으므로 " +
+        "운영에서는 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용하세요.");
+}
+
 app.UseSerilogRequestLogging(options =>
 {
     options.MessageTemplate = "{RequestMethod} {RequestPath} → {StatusCode} ({Elapsed:0.0} ms)";
@@ -171,7 +192,7 @@ app.MapGet("/api/admin/update", async (
 // ---------------- 에이전트 체크인 ----------------
 
 app.MapPost("/api/agents/checkin", async (
-    AgentCheckInRequest request,
+    AgentCheckInRequest? request,
     LabStore labStore,
     AgentPolicyService agentPolicies,
     LiveEventBus liveEvents,
@@ -179,6 +200,11 @@ app.MapPost("/api/agents/checkin", async (
     AgentIntegrityService integrity,
     CancellationToken cancellationToken) =>
 {
+    if (request is null)
+    {
+        return Results.BadRequest(new { error = "체크인 본문이 올바르지 않습니다." });
+    }
+
     var result = await AgentCheckInHandler.ProcessAsync(
         request, labStore, agentPolicies, liveEvents, gates, cancellationToken, integrity);
 
@@ -402,9 +428,28 @@ app.MapPost("/api/admin/agents/{agentId}/commands", async (
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
 
+    // 새 명령 타입을 모르는 구버전 에이전트에 보내면 체크인 응답 전체 역직렬화가
+    // 실패해 원격 관리가 멈춘다. 에이전트가 보고한 지원 목록으로 먼저 거른다.
+    if (!CommandCapabilities.Supports(agent.Agent, request.Type))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 해당 명령을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
     var payloadJson = request.Payload is { } payload
         ? payload.GetRawText()
         : "{}";
+
+    // 일반 명령 API로 예약 전원을 보내도 전용 API와 같은 desired-state 규칙을 적용한다.
+    if (request.Type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule)
+    {
+        await labStore.SupersedePendingCommandsAsync(
+            agentId,
+            [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
+            cancellationToken);
+    }
 
     var command = NewCommand(agentId, request.Type, payloadJson);
     await labStore.AddCommandAsync(command, cancellationToken);
@@ -453,16 +498,27 @@ app.MapPost("/api/admin/agents/{agentId}/power-schedule", async (
 {
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.ApplyPowerSchedule))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 예약 전원을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
 
     var rules = PowerScheduleRules.Validate(request.Rules, out var error);
     if (rules.Count == 0) return Results.BadRequest(new { error });
 
     var payload = UpdateAgentJson.Serialize(new PowerSchedulePayload
     {
-        PolicyId = "manual",
         Overwrite = request.Overwrite,
         Rules = rules,
     });
+    // 같은 PC의 이전 Apply/Clear가 아직 전달되지 않았다면 새 명령으로 대체한다.
+    await labStore.SupersedePendingCommandsAsync(
+        agentId,
+        [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
+        cancellationToken);
     var command = NewCommand(agentId, CommandType.ApplyPowerSchedule, payload);
     await labStore.AddCommandAsync(command, cancellationToken);
     await labStore.AddAuditAsync(
@@ -478,7 +534,18 @@ app.MapPost("/api/admin/agents/{agentId}/power-schedule/clear", async (
 {
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.ClearPowerSchedule))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 예약 전원을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
 
+    await labStore.SupersedePendingCommandsAsync(
+        agentId,
+        [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
+        cancellationToken);
     var command = NewCommand(agentId, CommandType.ClearPowerSchedule, "{}");
     await labStore.AddCommandAsync(command, cancellationToken);
     await labStore.AddAuditAsync(
@@ -512,14 +579,30 @@ app.MapPost("/api/admin/power/profiles/apply", async (
     if (rules.Count == 0) return Results.BadRequest(new { error });
 
     var agents = await labStore.GetAgentsAsync(cancellationToken);
-    var targets = request.AgentIds.Count > 0
-        ? agents.Where(agent => request.AgentIds.Contains(agent.Agent.AgentId, StringComparer.OrdinalIgnoreCase)).ToList()
+    var requestedIds = request.AgentIds ?? [];
+    var targets = requestedIds.Count > 0
+        ? agents.Where(agent => requestedIds.Contains(agent.Agent.AgentId, StringComparer.OrdinalIgnoreCase)).ToList()
         : agents.ToList();
     if (targets.Count == 0) return Results.NotFound(new { error = "대상 에이전트를 찾을 수 없습니다." });
 
+    // 새 명령 타입을 모르는 구버전 에이전트는 건너뛰고 응답에 명시한다.
+    var unsupported = targets
+        .Where(agent => !CommandCapabilities.Supports(agent.Agent, CommandType.ApplyPowerSchedule))
+        .ToList();
+    targets = targets
+        .Where(agent => CommandCapabilities.Supports(agent.Agent, CommandType.ApplyPowerSchedule))
+        .ToList();
+    if (targets.Count == 0)
+    {
+        return Results.Conflict(new
+        {
+            error = "선택한 에이전트가 예약 전원을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+            unsupported = unsupported.Count,
+        });
+    }
+
     var payload = UpdateAgentJson.Serialize(new PowerSchedulePayload
     {
-        PolicyId = request.Profile ?? "",
         Overwrite = request.Overwrite,
         Rules = rules,
     });
@@ -527,6 +610,10 @@ app.MapPost("/api/admin/power/profiles/apply", async (
     var issued = 0;
     foreach (var target in targets)
     {
+        await labStore.SupersedePendingCommandsAsync(
+            target.Agent.AgentId,
+            [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
+            cancellationToken);
         var command = NewCommand(target.Agent.AgentId, CommandType.ApplyPowerSchedule, payload);
         await labStore.AddCommandAsync(command, cancellationToken);
         await labStore.AddAuditAsync(
@@ -540,6 +627,8 @@ app.MapPost("/api/admin/power/profiles/apply", async (
         Issued = issued,
         Rules = rules.Count,
         Skipped = profile.Count - supported.Count,
+        Unsupported = unsupported.Count,
+        UnsupportedAgents = unsupported.Select(agent => agent.Agent.AgentId).ToList(),
     });
 });
 
@@ -549,8 +638,13 @@ app.MapPost("/api/admin/power/wake-roster", async (
     WakeOnLanService wol,
     CancellationToken cancellationToken) =>
 {
-    var devices = LabRosterParser.Parse(request.Csv ?? "");
+    var csv = request.Csv ?? "";
+    if (csv.Length > LabRosterParser.MaxCsvLength)
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    var devices = LabRosterParser.Parse(csv);
     if (devices.Count == 0) return Results.BadRequest(new { error = "명단에서 유효한 행을 찾을 수 없습니다." });
+    if (devices.Count > LabRosterParser.MaxRows)
+        return Results.BadRequest(new { error = $"명단은 최대 {LabRosterParser.MaxRows}대까지 처리할 수 있습니다." });
 
     var results = new List<WakeResult>();
     foreach (var device in devices.Where(device =>
@@ -950,17 +1044,21 @@ static async Task<IReadOnlyList<AgentRecord>> WithIntegrityAsync(
     return result;
 }
 
-static AgentCommand NewCommand(string agentId, CommandType type, string payloadJson) => new()
+static AgentCommand NewCommand(string agentId, CommandType type, string payloadJson)
 {
-    CommandId = Guid.NewGuid().ToString("N"),
-    AgentId = agentId,
-    Type = type,
-    PayloadJson = payloadJson,
-    Status = CommandStatus.Pending,
-    IssuedBy = "teacher",
-    CreatedAt = DateTimeOffset.UtcNow,
-    ExpiresAt = DateTimeOffset.UtcNow.AddHours(12),
-};
+    var issuedAt = DateTimeOffset.UtcNow;
+    return new AgentCommand
+    {
+        CommandId = Guid.NewGuid().ToString("N"),
+        AgentId = agentId,
+        Type = type,
+        PayloadJson = payloadJson,
+        Status = CommandStatus.Pending,
+        IssuedBy = "teacher",
+        CreatedAt = issuedAt,
+        ExpiresAt = CommandPolicy.ExpiresAt(type, issuedAt),
+    };
+}
 
 static PowerScheduleRule ToSharedPowerRule(ScheduleRule rule) => new()
 {
@@ -1003,16 +1101,46 @@ static async Task<IResult> SendJobCommandAsync(
         return Results.BadRequest(new { error = "이미 종료된 작업입니다." });
     }
 
+    var previousState = job.Summary.State;
+
     // 취소/강제 중단은 아직 발송되지 않은 배치도 중단해 이후 StartJob이 나가지 않게 한다.
     var rolloutCancelled = type == CommandType.CancelJob &&
         await store.CancelRolloutAsync(jobId, cancellationToken: cancellationToken);
+
+    // 아직 시작하지 않은 작업은 에이전트 응답을 기다리지 않고 서버에서 즉시 종료한다.
+    // 이미 전달된 StartJob이 있으면 뒤이어 보내는 CancelJob이 실행 중 작업을 중단한다.
+    var cancelledBeforeStart = type == CommandType.CancelJob &&
+        previousState == UpdateJobState.Pending;
+    if (cancelledBeforeStart)
+    {
+        await store.RejectPendingStartJobCommandsAsync(
+            jobId, job.Summary.AgentId, cancellationToken);
+        var now = UtcTimestamps.Now;
+        var cancelled = job.Summary with
+        {
+            State = UpdateJobState.Cancelled,
+            Phase = "취소됨",
+            Message = "교사가 시작 전 작업을 취소했습니다.",
+            UpdatedAt = now,
+            ReportedAt = now,
+            CompletedAt = now,
+        };
+        await store.SaveJobSummaryAsync(cancelled, job.MachineName, cancellationToken);
+        job = job with { Summary = cancelled };
+    }
+
+    var actionNote = cancelledBeforeStart
+        ? " (시작 전 작업 취소)"
+        : rolloutCancelled
+            ? " (남은 예약 배치 중단)"
+            : "";
 
     var command = NewCommand(job.Summary.AgentId, type, WithCorrelation(payloadJson, job.CorrelationId));
     await store.AddCommandAsync(command, cancellationToken);
 
     await store.AddAuditAsync(
         "teacher", action, $"{job.MachineName}/{jobId}",
-        $"{type} 명령 발급{(rolloutCancelled ? " (남은 예약 배치 중단)" : "")}",
+        $"{type} 명령 발급{actionNote}",
         cancellationToken,
         job.CorrelationId);
 
@@ -1021,10 +1149,10 @@ static async Task<IResult> SendJobCommandAsync(
         JobId = jobId,
         Timestamp = command.CreatedAt,
         Event = action,
-        FromState = job.Summary.State.ToString(),
-        ToState = null,
+        FromState = previousState.ToString(),
+        ToState = cancelledBeforeStart ? UpdateJobState.Cancelled.ToString() : null,
         Phase = job.Summary.Phase,
-        Message = $"{type} 명령 발급{(rolloutCancelled ? " (남은 예약 배치 중단)" : "")}",
+        Message = $"{type} 명령 발급{actionNote}",
         Actor = "teacher",
         CorrelationId = job.CorrelationId,
         DedupeKey = $"{action}:{command.CommandId}",
@@ -1034,7 +1162,12 @@ static async Task<IResult> SendJobCommandAsync(
         UtcTimestamps.Now, "Information", $"job-{action}", jobId, job.Summary.AgentId, job.CorrelationId));
 
     liveEvents.Signal();
-    return Results.Ok(new { queued = true, commandType = type.ToString() });
+    return Results.Ok(new
+    {
+        queued = true,
+        commandType = type.ToString(),
+        cancelledBeforeStart,
+    });
 }
 
 // 에이전트는 새 필드를 무시한다. 기존 payload 형식도 그대로 유지한다.

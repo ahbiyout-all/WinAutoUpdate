@@ -150,6 +150,24 @@ public sealed class OfflineRecoveryTests
     }
 
     [Fact]
+    public async Task LabManagerClient_RecordsServerTimeOffsetForCommandExpiry()
+    {
+        var serverTime = DateTimeOffset.UtcNow.AddHours(2);
+        var json = $"{{\"serverTime\":\"{serverTime:O}\"}}";
+        var handler = new SequenceHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        });
+        var client = CreateClient(handler);
+
+        Assert.NotNull(await client.CheckInAsync(NewRequest()));
+        Assert.InRange(
+            client.ServerTimeOffset,
+            TimeSpan.FromHours(2) - TimeSpan.FromMinutes(5),
+            TimeSpan.FromHours(2) + TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
     public async Task LabManagerClient_DoesNotCountCallerCancellationAsFailure()
     {
         var handler = new SequenceHandler(_ => throw new OperationCanceledException());

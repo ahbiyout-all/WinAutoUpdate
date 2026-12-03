@@ -130,7 +130,12 @@ public sealed record WakeResponse
 public sealed record PowerScheduleRequest
 {
     public IReadOnlyList<PowerScheduleRule> Rules { get; init; } = [];
-    public bool Overwrite { get; init; }
+
+    /// <summary>
+    /// true면 기존 규칙을 교체하고 false면 병합한다. 교실 프리셋과 같은 기본값(true)을
+    /// 사용해 API 소비자가 병합/교체를 혼동하지 않게 한다.
+    /// </summary>
+    public bool Overwrite { get; init; } = true;
 }
 
 /// <summary>교실 프리셋을 적용한다. AgentIds가 비면 등록된 모든 에이전트에 적용한다.</summary>

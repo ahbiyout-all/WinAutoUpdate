@@ -20,6 +20,16 @@ public sealed record RebootPendingProbeResult
     };
 }
 
+/// <summary>shutdown.exe /t 허용 범위(10~315360000초)로 지연을 정규화한다.</summary>
+public static class RebootDelay
+{
+    public const int MinimumSeconds = 10;
+    public const int MaximumSeconds = 315360000;
+
+    public static int Normalize(int delaySeconds) =>
+        Math.Clamp(delaySeconds, MinimumSeconds, MaximumSeconds);
+}
+
 public interface IRebootManager
 {
     Task ScheduleRebootAsync(int delaySeconds, string reason, CancellationToken cancellationToken = default);
@@ -36,7 +46,7 @@ public sealed class WindowsRebootManager : IRebootManager
 {
     public Task ScheduleRebootAsync(int delaySeconds, string reason, CancellationToken cancellationToken = default)
     {
-        delaySeconds = Math.Max(10, delaySeconds);
+        delaySeconds = RebootDelay.Normalize(delaySeconds);
         var safeReason = SanitizeReason(reason);
         return RunAsync(
             "shutdown.exe",
@@ -49,7 +59,7 @@ public sealed class WindowsRebootManager : IRebootManager
 
     public Task ScheduleShutdownAsync(int delaySeconds, string reason, CancellationToken cancellationToken = default)
     {
-        delaySeconds = Math.Max(10, delaySeconds);
+        delaySeconds = RebootDelay.Normalize(delaySeconds);
         var safeReason = SanitizeReason(reason);
         return RunAsync(
             "shutdown.exe",
@@ -118,9 +128,9 @@ public sealed class WindowsRebootManager : IRebootManager
         }
     }
 
-    private static string SanitizeReason(string reason)
+    private static string SanitizeReason(string? reason)
     {
-        var safe = reason.Replace('"', '\'').Replace('\r', ' ').Replace('\n', ' ').Trim();
+        var safe = (reason ?? "").Replace('"', '\'').Replace('\r', ' ').Replace('\n', ' ').Trim();
         return safe.Length <= 200 ? safe : safe[..200];
     }
 }

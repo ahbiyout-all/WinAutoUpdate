@@ -57,12 +57,15 @@ C:\Program Files\UpdateAgent\
   unins000.exe        제거 프로그램
 
 C:\ProgramData\UpdateAgent\
-  agent.json          LabManager URL / 에이전트 토큰 (ACL 제한)
-  logs\               서비스 로그
+  agent.json            LabManager URL / 에이전트 토큰 (ACL 제한)
+  power-schedule.json   예약 전원 규칙·발화 슬롯 (체크인 명령으로 갱신)
+  power-schedule.json.bad  손상 파일 격리 시에만 생성
+  logs\                 서비스 로그
   (작업 상태/감사 데이터)
 ```
 
-- `agent.json`과 `C:\ProgramData\UpdateAgent`는 업그레이드/제거 후에도 **보존**됩니다.
+- `agent.json`, `power-schedule.json`과 `C:\ProgramData\UpdateAgent`는 업그레이드/제거 후에도 **보존**됩니다.
+- 예약 전원은 체크인 명령으로 전달되므로 학생 PC에는 **새 인바운드 방화벽 규칙이 없습니다**.
 - 서비스 이름: `UpdateAgentService` (자동 시작, LocalSystem, 실패 시 자동 재시작).
 - 모든 사용자 시작 프로그램(`{commonstartup}`)에 `UpdateAgent.Tray.exe --mode=agent`가 등록됩니다.
   트레이는 상태를 표시하고 상태 창을 열며, 세션이 없는 Server Core에서는 조용히 종료됩니다.
@@ -93,7 +96,10 @@ C:\Program Files\UpdateAgent\LabManager\
 - `appsettings.json`은 신규 설치 시에만 생성되며, 업그레이드 시 기존 설정을 덮어쓰지 않습니다.
   v0.1.51부터는 보존된 설정에 `LabManager:DataDirectory`가 없으면 `C:\ProgramData\UpdateAgent\LabManager`를
   추가하므로, v0.1.48 이하에서 업그레이드할 때 설치가 중단되지 않습니다.
-- API/대시보드 기본 포트: **5080/TCP**
+- API/대시보드 기본 포트: **5080/TCP**. 예약 전원 API도 같은 포트를 사용하며,
+  별도 수신 서비스나 포트 9988/9985/9986은 설치하지 않습니다.
+- `publish.ps1`이 게시하는 `powercontroller` 폴더는 와이어 호환 참조 도구입니다.
+  `build-inno.ps1`이 스테이징에서 제외하고 LabManager Inno 스크립트도 설치하지 않습니다.
 
 ## 4. 설치 진행 순서
 
@@ -427,7 +433,7 @@ UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 
 | 제품 | 파일 수 | 스테이징 크기 |
 |---|---|---|
 | Agent | 853 | 304.9 MB |
-| LabManager | 데스크톱 앱 포함 | WPF 런타임 DLL/리소스 포함 |
+| LabManager | 측정값 없음 | 별도 측정 필요(데스크톱 앱 및 WPF 런타임 리소스 포함) |
 
 ## 9. 빌드 방법
 
@@ -509,7 +515,8 @@ SmartScreen/백신 경고와 "알 수 없는 게시자" 표시가 날 수 있으
 저장소 루트의 `build.bat`을 더블클릭하거나 실행하면 다음을 순서대로 수행합니다.
 
 1. `Directory.Build.props`에서 버전을 읽습니다.
-2. `publish.ps1 -AgentOnly`로 Service/SessionHelper/Desktop/Cli만 게시합니다.
+2. `publish.ps1 -AgentOnly`로 Service/SessionHelper/Desktop/Tray/Cli를 게시합니다
+   (참조 도구 `powercontroller` 폴더도 게시되지만 설치 파일에서는 제외됩니다).
 3. `build-inno.ps1 -AgentOnly`로 학생 PC용 설치 파일만 빌드합니다.
 4. 결과를 버전별 폴더에 모으고 탐색기를 엽니다.
 
@@ -573,6 +580,10 @@ build\agent\<버전>\
 - [ ] 서버가 없을 때 런처가 헤드리스 서버를 자동 시작하고, 앱 창을 닫아도 서버가 유지됨
 - [ ] 설치 폴더에 `wwwroot\index.html`, `wwwroot\monitor.html`, `wwwroot\monitor.js`가 있음
 - [ ] 대시보드의 **작업 현황 모니터** 버튼과 런처 `--monitor`로 별도 창이 열리고 실시간 연결되는지 확인
+- [ ] 설치 폴더에 `powercontroller` 참조 도구가 포함되지 않았는지 확인
+- [ ] 예약 규칙 적용 후 `ProgramData\UpdateAgent\power-schedule.json`이 갱신되고, 서비스 재시작 후에도 유지됨
+- [ ] 규칙 삭제/프리셋 적용(알람·잠금 규칙 제외)/명단 CSV WOL이 동작함
+- [ ] 업데이트 진행 중 또는 재부팅 대기 중에는 예약 종료가 실행되지 않음
 
 ## 13. 알려진 제약
 

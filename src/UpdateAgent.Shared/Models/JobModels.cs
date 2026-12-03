@@ -86,6 +86,13 @@ public sealed record AgentInfo
     public required string AgentId { get; init; }
     public string MachineName { get; init; } = Environment.MachineName;
     public string AgentVersion { get; init; } = UpdateAgentConstants.AgentVersion;
+
+    /// <summary>
+    /// 이 에이전트가 실행할 수 있는 명령 타입. 구버전 에이전트는 보내지 않으므로
+    /// 서버는 새 명령 타입을 이 목록으로만 허용한다.
+    /// </summary>
+    public IReadOnlyList<CommandType> SupportedCommandTypes { get; init; } = [];
+
     public string? IpAddress { get; init; }
     public IReadOnlyList<string> MacAddresses { get; init; } = [];
     public OsInfo? Os { get; init; }

@@ -444,6 +444,16 @@ foreach ($folder in $stageFolders) {
     Copy-Item -Path (Join-Path $folder.Source "*") -Destination $folder.Destination -Recurse -Force
 }
 
+# PowerController Agent/Commander are wire-compatibility reference tools, not product files.
+# The agent staging copies only Service/SessionHelper/Desktop/Tray/Cli, so only the
+# LabManager staging (a full publish\labmanager copy) can contain powercontroller.
+# The product uses check-in commands; never install these reference tools.
+$referenceFolder = Join-Path $labManagerStage "powercontroller"
+if (Test-Path -LiteralPath $referenceFolder) {
+    Remove-Item -LiteralPath $referenceFolder -Recurse -Force
+    Write-Host "Removed reference tool folder from product staging: $referenceFolder"
+}
+
 # 서비스 appsettings.json은 비밀값이 없는 템플릿으로 교체한다(에이전트 설정은 ProgramData\agent.json 사용).
 if (Test-Path -LiteralPath $payloadAppSettings) {
     Copy-Item -LiteralPath $payloadAppSettings -Destination (Join-Path $agentStage "Service\appsettings.json") -Force

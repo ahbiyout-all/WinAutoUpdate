@@ -1,6 +1,7 @@
 using UpdateAgent.Guards;
 using UpdateAgent.LabManager.Live;
 using UpdateAgent.LabManager.Storage;
+using UpdateAgent.Shared.Compatibility;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 
@@ -42,12 +43,41 @@ public static class AgentCheckInHandler
         CancellationToken cancellationToken,
         AgentIntegrityService? integrity)
     {
+        // JSON null/누락 본문은 모델 바인딩을 통과할 수 있으므로 여기서 먼저 거부한다.
+        if (request is null || request.Agent is null || request.Telemetry is null)
+        {
+            return new CheckInProcessingResult(
+                StatusCodes.Status400BadRequest, Error: "체크인 본문이 올바르지 않습니다.");
+        }
+
         // 공유 에이전트 토큰으로 임의 ID를 무한 생성해 DB/메모리를 오염시키지 않는다.
         // 모든 서버 경로가 같은 정규화 ID를 쓰도록 체크인 진입점에서 한 번만 정규화한다.
         var agentId = AgentIdGuard.Canonical(request.Agent.AgentId);
+        // 표시/감사/DB에 쓰이는 클라이언트 문자열은 저장 전에 길이를 제한한다.
         request = request with
         {
-            Agent = request.Agent with { AgentId = agentId },
+            Agent = request.Agent with
+            {
+                AgentId = agentId,
+                MachineName = TextGuard.Truncate(request.Agent.MachineName, TextGuard.MaxLabelLength),
+                AgentVersion = TextGuard.Truncate(request.Agent.AgentVersion, 32),
+                // null/중복/과도한 목록이 저장되거나 Supports()에서 예외가 나지 않게 정규화한다.
+                SupportedCommandTypes = (request.Agent.SupportedCommandTypes ?? [])
+                    .Distinct()
+                    .Take(64)
+                    .ToList(),
+                IpAddress = request.Agent.IpAddress is null
+                    ? null
+                    : TextGuard.Truncate(request.Agent.IpAddress, 64),
+                MacAddresses = (request.Agent.MacAddresses ?? [])
+                    .Where(mac => !string.IsNullOrWhiteSpace(mac))
+                    .Take(32)
+                    .Select(mac => TextGuard.Truncate(mac, 64))
+                    .ToList(),
+                ConfigFingerprint = request.Agent.ConfigFingerprint is null
+                    ? null
+                    : TextGuard.Truncate(request.Agent.ConfigFingerprint, 128),
+            },
             Telemetry = request.Telemetry with { AgentId = agentId },
         };
         if (!TextGuard.IsSafeIdentifier(agentId))
@@ -68,7 +98,10 @@ public static class AgentCheckInHandler
 
         var receivedAt = UtcTimestamps.Now;
         var summary = request.Telemetry.CurrentJob;
-        var commandResults = request.CommandResults ?? [];
+        // 배열 안의 null 원소가 이후 속성 접근에서 500을 만들지 않게 걸러낸다.
+        var commandResults = (request.CommandResults ?? [])
+            .OfType<CommandResult>()
+            .ToList();
 
         if (!JobStateGuard.AgentIdsMatch(agentId, request.Telemetry.AgentId))
         {
@@ -120,7 +153,8 @@ public static class AgentCheckInHandler
 
         // 검증을 통과한 체크인만 에이전트 정보를 갱신한다.
         // 유효한 ID를 계속 새로 만들어 DB를 채우는 것도 막는다.
-        if (await labStore.GetAgentAsync(agentId, cancellationToken) is null &&
+        var existing = await labStore.GetAgentAsync(agentId, cancellationToken);
+        if (existing is null &&
             await labStore.CountAgentsAsync(cancellationToken) >= MaxKnownAgents)
         {
             await labStore.AddAuditAsync(
@@ -128,6 +162,16 @@ public static class AgentCheckInHandler
                 "등록 가능한 에이전트 수 상한 초과", cancellationToken);
             return new CheckInProcessingResult(
                 StatusCodes.Status429TooManyRequests, Error: "등록 가능한 PC 수를 초과했습니다.");
+        }
+
+        // 같은 ID로 다른 컴퓨터 이름이 보고되면 이미지 복제/sysprep 누락 가능성을 감사에 남긴다.
+        if (existing is not null &&
+            !string.Equals(existing.Agent.MachineName, request.Agent.MachineName, StringComparison.OrdinalIgnoreCase))
+        {
+            await labStore.AddAuditAsync(
+                "agent", "agent-name-changed", request.Agent.MachineName,
+                $"이전 컴퓨터 이름: {TextGuard.Truncate(existing.Agent.MachineName, TextGuard.MaxLabelLength)}",
+                cancellationToken);
         }
 
         await labStore.UpsertAgentAsync(request.Agent, request.Telemetry, cancellationToken);
@@ -303,6 +347,27 @@ public static class AgentCheckInHandler
                         }, cancellationToken);
                     }
                 }
+            }
+        }
+
+        // 에이전트가 지원하지 않는 새 명령이 남아 있으면 먼저 거부한다.
+        // 그대로 전달하면 구버전 에이전트가 체크인 응답 전체를 역직렬화하지 못해
+        // Ping 같은 기존 명령까지 영구히 받지 못할 수 있다.
+        var unsupportedTypes = CommandCapabilities.UnsupportedBy(request.Agent);
+        if (unsupportedTypes.Count > 0)
+        {
+            var rejectedUnsupported = await labStore.RejectPendingCommandsAsync(
+                agentId,
+                unsupportedTypes,
+                "에이전트가 지원하지 않는 명령",
+                cancellationToken);
+            if (rejectedUnsupported > 0)
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "command-unsupported", request.Agent.MachineName,
+                    $"지원하지 않는 명령 {rejectedUnsupported}건 거부: " +
+                    string.Join(", ", unsupportedTypes),
+                    cancellationToken);
             }
         }
 

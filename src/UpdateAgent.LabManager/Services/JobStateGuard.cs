@@ -1,3 +1,4 @@
+using UpdateAgent.Guards;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.LabManager.Services;
@@ -55,7 +56,8 @@ internal static class JobStateGuard
     }
 
     /// <summary>상세에 포함된 요약이 검증 대상 요약과 같은 작업/상태인지 확인한다.</summary>
-    public static bool DetailSummaryMatches(JobSummary summary, JobSummary detailSummary) =>
+    public static bool DetailSummaryMatches(JobSummary summary, JobSummary? detailSummary) =>
+        detailSummary is not null &&
         AgentIdsMatch(summary.JobId, detailSummary.JobId) &&
         summary.State == detailSummary.State;
 
@@ -80,6 +82,16 @@ internal static class JobStateGuard
 
         return merged with
         {
+            // 작업 요약도 에이전트 입력이다. 대시보드/DB/감사에 저장하기 전에 길이를 제한한다.
+            AgentName = TextGuard.Truncate(merged.AgentName, TextGuard.MaxLabelLength),
+            Phase = TextGuard.Truncate(merged.Phase, TextGuard.MaxLabelLength),
+            Message = TextGuard.Truncate(merged.Message, TextGuard.MaxAuditTextLength),
+            LastError = merged.LastError is null
+                ? null
+                : TextGuard.Truncate(merged.LastError, TextGuard.MaxAuditTextLength),
+            CurrentKb = merged.CurrentKb is null
+                ? null
+                : TextGuard.Truncate(merged.CurrentKb, 64),
             ReportedAt = ReportedAtOf(incoming, receivedAt),
             UpdatedAt = receivedAt,
         };

@@ -43,6 +43,29 @@ public class ScheduleEngineTests
     }
 
     [Fact]
+    public void Interval_IgnoresTimeAndUsesFloorMinutesLikePython()
+    {
+        var rule = new ScheduleRule
+        {
+            Type = "interval", Time = "09:00",
+            CreatedAt = "2026-11-29T08:00:00", IntervalMinutes = 60
+        };
+
+        // 원본은 diff_seconds//60으로 판정하므로 해당 분 안의 초는 모두 발화한다.
+        Assert.True(ScheduleEngine.Matches(rule, new DateTime(2026, 11, 29, 10, 0, 30), TimeSpan.Zero));
+        Assert.False(ScheduleEngine.Matches(rule, new DateTime(2026, 11, 29, 10, 1, 0), TimeSpan.Zero));
+
+        var emptyTime = new ScheduleRule
+        {
+            Type = "interval", Time = "",
+            CreatedAt = "2026-11-29T08:00:00", IntervalMinutes = 60
+        };
+        Assert.True(ScheduleEngine.Matches(emptyTime, new DateTime(2026, 11, 29, 10, 0, 0), TimeSpan.Zero));
+        Assert.Equal(new DateTime(2026, 11, 29, 11, 0, 0),
+            ScheduleEngine.GetSoonestTrigger([emptyTime], new DateTime(2026, 11, 29, 10, 0, 30)));
+    }
+
+    [Fact]
     public void IdleGate_UsesMinutesWithMinimumOneMinute()
     {
         var rule = new ScheduleRule { IdleOnly = true, IdleMinutes = 15 };

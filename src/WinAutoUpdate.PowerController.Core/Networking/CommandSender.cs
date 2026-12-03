@@ -31,8 +31,9 @@ public sealed class CommandSender
         var sw = Stopwatch.StartNew();
         var env = new Dictionary<string, object?>(payload);
         env["target_ip"] = ip;
-        var requestId = Convert.ToString(env.GetValueOrDefault("request_id")) ?? "";
-        if (string.IsNullOrWhiteSpace(requestId)) requestId = "req-" + Guid.NewGuid().ToString("N");
+        var suppliedRequestId = Convert.ToString(env.GetValueOrDefault("request_id")) ?? "";
+        var hasSuppliedRequestId = !string.IsNullOrWhiteSpace(suppliedRequestId);
+        var requestId = hasSuppliedRequestId ? suppliedRequestId : "req-" + Guid.NewGuid().ToString("N");
         env["request_id"] = requestId;
         env.Remove("signature");
         env["signature"] = ProtocolSigner.SignEnvelope(env);
@@ -52,7 +53,7 @@ public sealed class CommandSender
             {
                 Success = cached.Success,
                 AckConfirmed = cached.AckConfirmed ?? true,
-                Message = cached.Message ?? "",
+                Message = CachedMessage(cached.Message),
                 LatencyMs = cached.LatencyMs ?? (int)sw.ElapsedMilliseconds,
                 Response = cached,
                 Cached = true,
@@ -83,7 +84,7 @@ public sealed class CommandSender
         }
 
         if (ack.Length == 0)
-            return SendResult.Unconfirmed("empty ACK", (int)sw.ElapsedMilliseconds);
+            return RememberUnconfirmed(requestId, context, hasSuppliedRequestId, sw, "empty ACK");
 
         CommandEnvelope? response;
         try
@@ -92,11 +93,11 @@ public sealed class CommandSender
         }
         catch (JsonException)
         {
-            return SendResult.Unconfirmed("unparsable ACK", (int)sw.ElapsedMilliseconds);
+            return RememberUnconfirmed(requestId, context, hasSuppliedRequestId, sw, "unparsable ACK");
         }
 
         if (response is null)
-            return SendResult.Unconfirmed("unparsable ACK", (int)sw.ElapsedMilliseconds);
+            return RememberUnconfirmed(requestId, context, hasSuppliedRequestId, sw, "unparsable ACK");
 
         return Remember(requestId, context, response, sw, "(TCP 9988)");
     }
@@ -189,6 +190,29 @@ public sealed class CommandSender
         {
             _hub.Remove(ip, requestId);
         }
+    }
+
+    /// <summary>
+    /// 명시적 request_id가 있으면 미확인 결과도 원장에 남겨 같은 ID 재호출이 중복 전송되지 않게 한다.
+    /// 자동 생성 ID는 재사용되지 않으므로 원장에 넣지 않는다.
+    /// </summary>
+    private SendResult RememberUnconfirmed(
+        string requestId,
+        RequestContext context,
+        bool hasSuppliedRequestId,
+        Stopwatch sw,
+        string reason)
+    {
+        var result = SendResult.Unconfirmed(reason, (int)sw.ElapsedMilliseconds);
+        if (hasSuppliedRequestId)
+            _ledger.RememberUnconfirmed(requestId, context, result.Message, result.LatencyMs);
+        return result;
+    }
+
+    private static string CachedMessage(string? message)
+    {
+        var text = message ?? "";
+        return text.EndsWith(" (cached)", StringComparison.Ordinal) ? text : text + " (cached)";
     }
 
     private SendResult Remember(string requestId, RequestContext context, CommandEnvelope response, Stopwatch sw, string suffix)

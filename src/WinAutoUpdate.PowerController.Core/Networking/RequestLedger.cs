@@ -56,6 +56,35 @@ public sealed class RequestLedger
         }
     }
 
+    /// <summary>
+    /// TCP 전송은 성공했지만 ACK를 못 받은 경우에도 같은 request_id의 재호출이 네트워크를
+    /// 다시 두드리지 않도록 미확인 응답을 원장에 기록한다(파이썬 _ledger_put(confirmed=False)).
+    /// </summary>
+    public void RememberUnconfirmed(string requestId, RequestContext context, string message, int latencyMs)
+    {
+        if (string.IsNullOrWhiteSpace(requestId)) return;
+        var response = new CommandEnvelope
+        {
+            Success = true,
+            AckConfirmed = false,
+            Message = message,
+            LatencyMs = latencyMs,
+            RequestId = requestId,
+            ReplyTo = context.Action,
+            TargetIp = context.TargetIp
+        };
+        lock (_gate)
+        {
+            Prune();
+            _ledger[requestId] = new LedgerEntry
+            {
+                Response = response,
+                Context = context,
+                Timestamp = DateTime.UtcNow
+            };
+        }
+    }
+
     public CommandEnvelope Execute(string requestId, RequestContext context, Func<CommandEnvelope> action)
     {
         if (string.IsNullOrWhiteSpace(requestId)) return action();

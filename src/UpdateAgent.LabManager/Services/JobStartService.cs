@@ -308,7 +308,7 @@ public sealed class JobStartService
         Status = CommandStatus.Pending,
         IssuedBy = "teacher",
         CreatedAt = issuedAt,
-        ExpiresAt = issuedAt.AddHours(12),
+        ExpiresAt = CommandPolicy.ExpiresAt(CommandType.StartJob, issuedAt),
     };
 
     private static JobStartOutcome Reject(string error) => Reject([error]);

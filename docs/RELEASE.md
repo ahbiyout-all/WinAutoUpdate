@@ -14,7 +14,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.52</Version>
+<Version>0.1.53</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.
@@ -38,7 +38,7 @@
 | `installer\InnoSetup\UpdateAgent.LabManager.iss` | `#define AppVersion` |
 | `installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer.wixproj` | `ProductVersion` |
 
-버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.52`).
+버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.53`).
 `0.1.0-beta` 같은 접두/접미사는 릴리스 파일 이름과 Inno `VersionInfoVersion`을 깨뜨리므로 사용하지 않습니다.
 
 ## 2. 릴리스 흐름
@@ -95,8 +95,13 @@ LabManager는 30분마다(강제 확인 시 즉시) GitHub Releases API를 조�
 
 ### 사용법
 
+> `github-push.ps1`은 `Directory.Build.props`, 두 `.iss`, `.wixproj` 네 곳만 자동 갱신합니다.
+> 버전을 올릴 때 **현재 버전을 서술하는 문서**(`docs/RELEASE.md`, `docs/PURE-DLL.md`,
+> `docs/NEXT-STAGE-FEATURES.md`)도 함께 확인하세요. `docs/WORKLOG.md`와 설치 예제 파일명은
+> 이력이므로 기계적으로 바꾸지 않습니다. 버전 테스트는 단일 소스에서 값을 읽으므로 수정이 필요 없습니다.
+
 ```powershell
-# 패치 버전 올림: 0.1.51 -> 0.1.52 (항상 +1)
+# 패치 버전 올림: 0.1.52 -> 0.1.53 (항상 +1)
 .\scripts\github-push.ps1 -Bump patch -Message "Fix firewall rule cleanup"
 
 # 마이너/메이저
@@ -159,7 +164,8 @@ scripts\github-push.bat -Bump patch
 릴리스 존재 여부는 **태그를 직접 조회해** 확인하며, 이미 같은 태그의 릴리스가 있으면 설치 파일을 덮어쓰고
 릴리스 노트를 갱신합니다. 수동 실행은 워크플로에서 태그를 따로 push하지 않고
 `gh release create --target <커밋>`으로 태그를 생성하므로, 같은 워크플로가 태그 이벤트로 중복 실행되지 않습니다.
-릴리스 노트의 '주요 변경 사항'은 **이전 태그를 기준으로** 그 이후 커밋 제목에서 자동 생성됩니다(고정 문구 사용 금지).
+릴리스 노트의 '주요 변경 사항'은 **이전 태그를 기준으로** 그 이후 커밋 제목에서 자동 생성됩니다(시점별 기능 나열은 고정 문구로 쓰지 않습니다).
+제품 범위에 관한 불변 문구(기존 체크인 채널 사용, 참조 도구 미설치)는 워크플로가 항상 포함합니다.
 Windows PowerShell 5.1에서 `gh`/`git` 출력을 파이프로 읽어 노트를 다시 저장하면 한글이 `?`로 깨질 수 있습니다.
 수동으로 노트를 갱신할 때는 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`를 먼저 설정하거나,
 워크플로가 생성한 `release-notes.md`를 그대로 사용하세요.
@@ -184,6 +190,10 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 - `.sha256` 사이드카 파일, `build-info.json`, 로그, 문서는 **업로드하지 않습니다.**
 - SHA-256은 릴리스 노트 본문에 기록합니다.
+- 설치 파일 **내부 파일 목록도 확인**하세요. `PowerController.Agent/Commander`는 와이어 호환
+  참조 도구이므로 Inno 스테이징에서 제외되며 제품 설치 폴더에 있으면 안 됩니다.
+- 기능 추가 커밋 뒤에는 `Directory.Build.props`, 두 `.iss`, WiX 폴백 버전을 함께 올립니다.
+  이미 게시된 버전/태그를 재사용하면 워크플로가 중단됩니다.
 - APK/iOS/모바일 산출물은 만들지 않습니다.
 
 ## 5. 자산 이름 규칙
@@ -205,7 +215,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 ## 6. 태그와 릴리스 규칙
 
-- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.52`)
+- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.53`)
 - 태그와 `Directory.Build.props` 버전은 **반드시 같아야** 합니다.
 - 같은 버전으로 다시 릴리스하지 않습니다. 수정은 Build 번호를 올립니다.
 - 릴리스 노트에는 최소한 아래를 포함합니다.
@@ -282,7 +292,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 - [ ] 내장 토큰 첫 줄이 8자 이상이고 기본값/샘플이 아니며, 시크릿 값이 로그·리포트·명령줄에 없는가
 - [ ] 명시한 토큰 파일이 비어 있을 때 환경 변수로 폴백하지 않고 설치/배포가 중단되는가
 - [ ] `-DryRun`이 git config를 포함한 git 설정을 변경하지 않는가
-- [ ] 릴리스 노트가 이전 태그 이후 커밋을 기준으로 생성되었는가 (고정 문구 아님)
+- [ ] 릴리스 노트의 주요 변경 사항이 이전 태그 이후 커밋 제목에서 생성되었는가 (제품 범위 불변 문구는 예외)
 - [ ] 릴리스 존재 확인이 태그 직접 조회로 이루어지는가
 - [ ] 학생용 MSI에 인바운드 방화벽 규칙이 없는가 (교사 LabManager 규칙만 등록)
 - [ ] 체크인/감사 로그 시각이 UTC로 일관되는가 (`completed_at`은 서버 기준)

@@ -52,6 +52,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `src/UpdateAgent.Tray` | 학생/교사 PC 공용 트레이 아이콘(WinForms, 세션 0 외부에서 실행) |
 | `src/UpdateAgent.LabManager` | 교사 PC 웹 대시보드(wwwroot) + HTTP API + SQLite + WoL + Windows 서비스 |
 | `src/UpdateAgent.LabManager.Desktop` | 교사 PC 런처. Edge/Chrome 감지 후 `--app=` 창으로 대시보드 실행 |
+| `src/UpdateAgent.Agent.Desktop` | 학생 PC 상태 확인 창 (시작 메뉴/바탕화면 바로가기) |
 | `src/UpdateAgent.Cli` | 로컬 CLI (scan/preflight/run/status/maestro/pause/cancel) |
 | `src/WinAutoUpdate.PowerController.Core` | 재사용 핵심 계층(스케줄 판정·명단 CSV·교실 프리셋·WOL 패킷) |
 | `src/WinAutoUpdate.PowerController.Agent` | 와이어 호환 검증용 독립 에이전트(제품 경로 아님, TCP 9988 / UDP 9985·9986) |
@@ -63,7 +64,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `docs/INSTALLER.md` | Inno Setup 설치 프로그램 설계·무인 설치·체크리스트 |
 | `docs/RELEASE.md` | 버전 관리·GitHub 릴리스·자동 업데이트 운영 |
 | `docs/WORKLOG.md` | 날짜별 작업 로그와 검증 결과 |
-| `docs/POWERCONTROLLER-CSHARP-PORT.md` | Python PowerController 2.9.2의 C# 완전 재작성 이식·프로토콜 호환·배포 방법 |
+| `docs/POWERCONTROLLER-CSHARP-PORT.md` | PowerController 2.9.2 선별 포트·와이어 호환 참조 도구·제품 예약 전원 통합/운영 |
 | `docs/PILOT.md` | Phase 0 실 PC 파일럿 런북 |
 | `docs/DEPLOYMENT.md` | 50대 랩 연결·일괄 배포·운영 런북 |
 | `docs/MSI.md` | MSI 패키징 설계·구현 상태·검증 매트릭스 |
@@ -146,7 +147,7 @@ MSI 패키징 설계와 제약은 [`docs/MSI.md`](docs/MSI.md)에 있습니다.
 | 스크립트 | 실행 위치 | 설명 |
 |---|---|---|
 | `build.bat` | 개발 PC | 에이전트만 게시 → Inno 설치 파일 빌드 → `build\agent\<버전>\`에 모아 탐색기 열기 |
-| `scripts/publish.ps1` | 개발 PC | LabManager/Service/SessionHelper/CLI 게시 (`-AgentOnly`로 학생 PC용만) |
+| `scripts/publish.ps1` | 개발 PC | LabManager/Service/SessionHelper/Desktop/Tray/CLI + 와이어 호환 참조 도구 게시 (`-AgentOnly`로 학생 PC용만) |
 | `scripts/build-inno.ps1` | 개발 PC | 게시물 스테이징 → Inno Setup 설치 파일 2개 빌드/검증/해시 (`-AgentOnly` 지원, **권장**) |
 | `scripts/build-msi.ps1` | 개발 PC | 게시물 스테이징 → WiX MSI 빌드/ICE 검증/해시 (대안) |
 | `scripts/configure-labmanager.ps1` | 교사 PC | 관리자/에이전트 토큰, 수신 URL 설정 |
@@ -197,12 +198,18 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content <에이전트-토큰-파일> -Raw
 게시 결과:
 
 ```text
-publish\labmanager
+publish\labmanager                 (서버 + 런처 + Tray + powercontroller* 참조 도구)
+publish\labmanager\tray
 publish\agent\service
 publish\agent\sessionhelper
 publish\agent\desktop
+publish\agent\tray
+publish\agent\powercontroller      (* 와이어 호환 참조 도구, 제품 설치 제외)
 publish\cli
 ```
+
+`* 표시 폴더는 와이어 호환 검증용 참조 도구입니다. Inno/MSI 설치 프로그램에서는 제외되며,
+제품 경로는 기존 체크인 명령 기반 예약 전원만 사용합니다.
 
 학생 PC에서는 `publish\agent\desktop\UpdateAgent.Agent.Desktop.exe`로 서비스 상태와 작업 진행 상황을
 창으로 확인할 수 있습니다. 설치 시 시작 메뉴/바탕화면의 **`UpdateAgent 상태 확인`** 바로가기도 이 앱을 실행합니다.
@@ -513,6 +520,14 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | GET | `/api/admin/audit` | 감사 로그 |
 | GET | `/api/admin/update` | GitHub Releases 최신 버전 확인 (`force=true`로 캐시 무시) |
 | GET | `/api/admin/live` | 모니터용 SSE 스트림 (`text/event-stream`, 변경 시 즉시 + 15초 하트비트) |
+| POST | `/api/admin/agents/{agentId}/integrity/baseline` | 에이전트 구성 지문 기준선 저장/재설정 |
+| POST | `/api/admin/agents/{agentId}/power-schedule` | 예약 전원 규칙 배포(`rules`, `overwrite`) |
+| POST | `/api/admin/agents/{agentId}/power-schedule/clear` | 예약 전원 규칙 초기화 |
+| GET | `/api/admin/power/profiles` | 교실 프리셋 목록 |
+| POST | `/api/admin/power/profiles/apply` | 교실 프리셋 적용(`profile`, `agentIds`, `overwrite`) |
+| POST | `/api/admin/power/wake-roster` | 명단 CSV 기반 WOL(`csv`) |
+| GET | `/api/admin/reports/jobs` | 작업 보고서 조회(기간·제한 파라미터) |
+| POST | `/api/admin/token/rotate` | 관리자 토큰 즉시 회전(새 값은 응답에 미포함) |
 
 ## 현재 제한 사항 / 2단계
 

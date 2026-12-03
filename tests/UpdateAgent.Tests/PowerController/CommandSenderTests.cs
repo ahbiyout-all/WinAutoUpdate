@@ -67,6 +67,37 @@ public class CommandSenderTests
         Assert.Contains("not resent", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task ExplicitRequestId_EmptyAckIsCachedOnRepeatedSend()
+    {
+        using var listener = StartListener(out var port);
+        var server = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync();
+            using var stream = client.GetStream();
+            _ = await ReadRequest(stream);
+            // ACK 없이 닫는다.
+        });
+
+        var sender = new CommandSender(new ReplyHub());
+        var payload = new Dictionary<string, object?>
+        {
+            ["action"] = "immediate_power",
+            ["request_id"] = "req-empty-ack-cached"
+        };
+        var first = await sender.SendAsync("127.0.0.1", payload, port: port, allowBypass: false);
+        await server;
+        Assert.True(first.Success);
+        Assert.False(first.AckConfirmed);
+
+        // 리스너를 닫아 두 번째 호출이 캐시를 안 쓰면 TCP 실패가 된다.
+        listener.Stop();
+        var second = await sender.SendAsync("127.0.0.1", payload, port: port, allowBypass: false);
+        Assert.True(second.Cached);
+        Assert.False(second.AckConfirmed);
+        Assert.Contains("(cached)", second.Message, StringComparison.Ordinal);
+    }
+
     private static TcpListener StartListener(out int port)
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);

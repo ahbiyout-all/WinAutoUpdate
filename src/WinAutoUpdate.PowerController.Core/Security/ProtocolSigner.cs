@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +14,9 @@ public static class ProtocolSigner
 {
     public static string CanonicalJson(object payload)
     {
-        var node = JsonSerializer.SerializeToNode(payload, PowerJson.CanonicalOptions);
+        // System.Text.Json은 double 1.0을 "1"로 쓴다. Python은 "1.0"을 쓰므로 HMAC이 달라진다.
+        // double/float를 Python 표기 원문을 가진 JsonElement로 바꿔 정규화 전에 보존한다.
+        var node = JsonSerializer.SerializeToNode(NormalizeNumbers(payload), PowerJson.CanonicalOptions);
         var sb = new StringBuilder();
         WriteCanonical(node, sb);
         return sb.ToString();
@@ -107,7 +110,8 @@ public static class ProtocolSigner
             case JsonObject obj:
                 sb.Append('{');
                 var first = true;
-                foreach (var kv in obj.OrderBy(k => k.Key, StringComparer.Ordinal))
+                // Python sort_keys=True는 UTF-16 코드 단위가 아닌 유니코드 코드 포인트 순서다.
+                foreach (var kv in obj.OrderBy(k => k.Key, CodePointComparer.Instance))
                 {
                     if (!first) sb.Append(", ");
                     first = false;
@@ -146,7 +150,80 @@ public static class ProtocolSigner
             case JsonValueKind.True: sb.Append("true"); break;
             case JsonValueKind.False: sb.Append("false"); break;
             case JsonValueKind.Null: sb.Append("null"); break;
+            case JsonValueKind.Number:
+                var raw = element.GetRawText();
+                // 정수는 원문을 그대로 유지한다(Python int는 임의 정밀도).
+                if (raw.IndexOfAny(['.', 'e', 'E']) < 0) sb.Append(raw);
+                else sb.Append(PythonFloat(raw));
+                break;
             default: sb.Append(element.GetRawText()); break;
+        }
+    }
+
+    private static object? NormalizeNumbers(object? value)
+    {
+        switch (value)
+        {
+            case double number:
+                return FloatElement(number.ToString("R", CultureInfo.InvariantCulture));
+            case float number:
+                return FloatElement(number.ToString("R", CultureInfo.InvariantCulture));
+            case IDictionary<string, object?> dictionary:
+                return dictionary.ToDictionary(kv => kv.Key, kv => NormalizeNumbers(kv.Value));
+            case IEnumerable<object?> sequence:
+                return sequence.Select(NormalizeNumbers).ToList();
+            default:
+                return value;
+        }
+    }
+
+    private static JsonElement FloatElement(string raw)
+    {
+        using var document = JsonDocument.Parse(PythonFloat(raw));
+        return document.RootElement.Clone();
+    }
+
+    /// <summary>
+    /// Python float.__repr__ 규칙: 소수점이 없는 정수형.float은 ".0"을 붙이고,
+    /// 지수는 소문자 e·부호·최소 2자리로 표기한다(json.loads 후 json.dumps와 동일).
+    /// </summary>
+    private static string PythonFloat(string raw)
+    {
+        var number = double.Parse(raw, NumberStyles.Float, CultureInfo.InvariantCulture);
+        var text = number.ToString("R", CultureInfo.InvariantCulture).Replace('E', 'e');
+        var exponent = text.IndexOf('e');
+        if (exponent >= 0)
+        {
+            var digits = text.AsSpan(exponent + 1);
+            if (digits.Length > 0 && (digits[0] == '+' || digits[0] == '-')) digits = digits[1..];
+            if (digits.Length == 1) text = text.Insert(exponent + 2, "0");
+        }
+        else if (text.IndexOf('.') < 0)
+        {
+            text += ".0";
+        }
+        return text;
+    }
+
+    /// <summary>문자열을 유니코드 스칼라(코드 포인트) 기준으로 비교한다.</summary>
+    private sealed class CodePointComparer : IComparer<string>
+    {
+        public static readonly CodePointComparer Instance = new();
+
+        public int Compare(string? x, string? y)
+        {
+            if (ReferenceEquals(x, y)) return 0;
+            if (x is null) return -1;
+            if (y is null) return 1;
+
+            var left = x.EnumerateRunes().ToArray();
+            var right = y.EnumerateRunes().ToArray();
+            for (var i = 0; i < Math.Min(left.Length, right.Length); i++)
+            {
+                var difference = left[i].Value.CompareTo(right[i].Value);
+                if (difference != 0) return difference;
+            }
+            return left.Length.CompareTo(right.Length);
         }
     }
 

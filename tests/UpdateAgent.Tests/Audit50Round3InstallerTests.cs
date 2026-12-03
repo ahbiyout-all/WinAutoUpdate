@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace UpdateAgent.Tests;
 
 /// <summary>
@@ -187,10 +189,13 @@ public sealed class Audit50Round3InstallerTests
     [Fact]
     public void InstallerVersionFallbacksMatchPublishedTag()
     {
-        Assert.Contains("#define AppVersion \"0.1.52\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
-        Assert.Contains("#define AppVersion \"0.1.52\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
+        var match = Regex.Match(Read("Directory.Build.props"), @"<Version>([^<]+)</Version>");
+        Assert.True(match.Success);
+        var version = match.Groups[1].Value;
+        Assert.Contains("#define AppVersion \"" + version + "\"", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
+        Assert.Contains("#define AppVersion \"" + version + "\"", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.52</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">" + version + "</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

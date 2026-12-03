@@ -54,7 +54,8 @@ public sealed class CommanderHub : IDisposable
             try
             {
                 var received = await _socket.ReceiveAsync(ct);
-                var packet = PowerJson.Deserialize<CommandEnvelope>(Encoding.UTF8.GetString(received.Buffer));
+                var rawText = Encoding.UTF8.GetString(received.Buffer);
+                var packet = PowerJson.Deserialize<CommandEnvelope>(rawText);
                 if (packet is null) continue;
 
                 var replyLike = !string.IsNullOrWhiteSpace(packet.ReplyTo)
@@ -67,7 +68,7 @@ public sealed class CommanderHub : IDisposable
 
                 if (!packet.Extra.ContainsKey("client_ip")) continue;
                 var sourceIp = received.RemoteEndPoint.Address.ToString();
-                if (!SignatureValid(packet, sourceIp)) continue;
+                if (!SignatureValid(rawText, packet.Signature)) continue;
 
                 var advertisedPort = packet.Get<int>("bypass_port");
                 if (advertisedPort <= 0 || advertisedPort > 65535)
@@ -85,17 +86,24 @@ public sealed class CommanderHub : IDisposable
         try { await pruneTask; } catch { /* cancelled */ }
     }
 
-    private static bool SignatureValid(CommandEnvelope packet, string sourceIp)
+    /// <summary>
+    /// 비콘 신원은 실제 송신지 IP로 판정하지만, 서명 검증에는 수신한 원문을 그대로 사용한다.
+    /// 모델 재직렬화는 null·미지 필드를 잃고 client_ip를 덮어써 파이썬 허브와 결과가 달라진다.
+    /// </summary>
+    private static bool SignatureValid(string rawText, string? signature)
     {
-        if (string.IsNullOrWhiteSpace(packet.Signature)) return true;
+        if (string.IsNullOrWhiteSpace(signature)) return true;
         try
         {
-            var payload = JsonSerializer.Deserialize<Dictionary<string, object?>>(
-                PowerJson.Serialize(packet), PowerJson.Options);
-            if (payload is null) return false;
-            payload.Remove("signature");
-            payload["client_ip"] = sourceIp; // 신원 스푸핑 방지
-            return ProtocolSigner.Verify(ProtocolSigner.CanonicalJson(payload), packet.Signature);
+            using var document = JsonDocument.Parse(rawText);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var payload = new Dictionary<string, object?>();
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (property.Name == "signature") continue;
+                payload[property.Name] = property.Value.Clone();
+            }
+            return ProtocolSigner.Verify(ProtocolSigner.CanonicalJson(payload), signature);
         }
         catch (JsonException) { return false; }
     }

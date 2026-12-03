@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.52"
+  #define AppVersion "0.1.53"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -87,7 +87,7 @@ Name: "desktopicon"; Description: "바탕화면에 UpdateAgent LabManager 바로
 ; 헤드리스 API 서버와 브라우저 앱 모드 런처를 같은 폴더에 설치한다.
 ; wwwroot(대시보드)도 서버가 제공하므로 함께 설치된다.
 ; 문서/심볼/압축 파일은 스테이징에서 제거된다.
-Source: "{#StageRoot}\*"; DestDir: "{app}"; Excludes: "appsettings.json,labmanager-token.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StageRoot}\*"; DestDir: "{app}"; Excludes: "appsettings.json,labmanager-token.txt,powercontroller,powercontroller\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageRoot}\appsettings.json"; DestDir: "{app}"; Flags: onlyifdoesntexist
 ; 첫 설치에서만 읽는 내장 토큰. 설치 폴더에는 복사하지 않는다.
 Source: "{#StageRoot}\labmanager-token.txt"; Flags: dontcopy

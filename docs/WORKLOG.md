@@ -5,6 +5,153 @@
 
 ---
 
+## 2026-12-03 v0.1.53 — 4차 심층 감사: server↔agent 명령 수명·호환성·입력 경계
+
+### 감사 범위
+
+- 3차 수정본과 4차 변경분을 서버(`LabManager`)·에이전트(`Service`)·공유 계약(`Shared`) 경계에서 다시 대조했습니다.
+- 명령 발급→전달→실행→ACK→정리, 구버전 호환, 로컬/서버 시계 차이, 취소 경합, 입력 상한을 중점 확인했습니다.
+- 실 PC 50대 동시 배포·재부팅·방화벽 E2E와 네이티브 DLL 런타임 검증은 환경상 수행하지 못했습니다.
+
+### 수정한 결함
+
+| 심각도 | 결함 | 수정 |
+|---|---|---|
+| 높음 | 예약 전원 명령이 12시간 TTL로 오프라인 PC에서 사라지고, Apply/Clear가 순서대로 쌓여 오래된 규칙이 나중에 적용될 수 있음 | `CommandPolicy`로 예약 전원을 만료 없는 영속 명령으로 발급. 새 Apply/Clear 발급 시 이전 pending/delivered 전원 명령을 `Rejected`로 대체하고, 7일 정리는 유효한 미전달 명령만 보존 |
+| 높음 | 신규 `CommandType`을 모르는 구버전 에이전트에 명령을 보내면 체크인 응답 전체 역직렬화가 실패해 기존 명령까지 차단 | `AgentInfo.SupportedCommandTypes`와 `CommandCapabilities` 추가. 발급 API는 미지원 시 409/건너뜀, 체크인은 남아 있던 미지원 명령을 `Rejected` 처리 |
+| 높음 | PC 로컬 시계가 틀어지면 서버가 발급한 TTL 명령이 즉시 만료되거나 반대로 오래 유효 | 체크인 응답 `serverTime`으로 오프셋을 계산하고 `CommandExecutor`가 서버 기준 시각으로 만료 판정 |
+| 중간 | 시작 전(`Pending`) 작업 취소가 에이전트 응답을 기다려 서버/대시보드 상태가 늦게 바뀌고, 늦게 도착한 `StartJob`이 실행될 수 있음 | 서버에서 즉시 `Cancelled` 반영, 해당 작업의 미전달/미확정 `StartJob` 거부, 이미 전달된 명령에는 `CancelJob`을 함께 발급 |
+| 중간 | 재부팅/종료/입력 해제 명령의 12시간 TTL 때문에 오래 오프라인이던 PC가 한참 뒤 재부팅될 수 있음 | `Reboot`/`Shutdown`/`UnlockInput`은 발급 후 10분, `StartJob`은 12시간, 예약 전원은 영속으로 분리 |
+| 중간 | null 체크인 본문/Agent/Telemetry, null 명령 결과, null 작업 상세 요약이 500을 유발 | 본문 400 거부, 명령 결과 null 필터, `DetailSummaryMatches` null 허용 |
+| 중간 | 긴 컴퓨터 이름/IP/MAC/명령 결과/작업 상세가 DB·SSE·대시보드를 팽창시키고 null 상세 항목이 렌더링을 중단 | 저장 전 길이 제한, 작업 항목 500/사전 점검 100 상한, null 항목 제거, Kestrel 본문 4MB 제한, 예약 규칙 텍스트 상한 |
+| 중간 | 체크인마다 전체 에이전트 목록을 읽어 단일 PC 조회 비용이 전체 규모에 비례 | `GetAgentAsync`를 단건 SQL 조회로 변경 |
+| 중간 | 에이전트 삭제 후에도 미전달 명령/미발송 롤아웃이 남아 같은 ID로 재등록된 PC에 실행될 수 있음 | 삭제 시 pending/delivered 명령과 미발송 `job_rollout`을 함께 정리 |
+| 낮음 | `ResumeIfNeededAsync`/`StartAsync` 응답이 백그라운드 런루프와 경쟁해 `Pending`/`Scanning`이 뒤섞여 반환 | 런루프 시작 전에 일관된 응답 스냅샷을 캡처 |
+| 낮음 | `PowerScheduleRequest.Overwrite` 기본값이 문서/프리셋과 달라 병합/교체를 혼동 | 기본값을 `true`(교체)로 통일하고, 필드가 없는 이전 페이로드는 병합으로 유지 |
+| 낮음 | 평문 HTTP, 공유 에이전트 토큰, `MachineGuid` 복제, 90초 stale vs 300초 백오프의 잔여 위험이 문서에 없음 | 서버 시작 경고 추가, `DEPLOYMENT.md` 9-A에 완화 조치와 미검증 범위 문서화 |
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release --nologo`: 경고 0, 오류 0.
+- `dotnet test tests\UpdateAgent.Tests\UpdateAgent.Tests.csproj -c Release --no-build --nologo`: **665개 통과**, 실패 0, 건너뜀 0(4차 회귀 테스트 18개 추가).
+- 실 PC 50대 E2E, 방화벽·재부팅 실제 동작, `NetBeaconEngine.dll`/`ScheduleCrypto.dll` 네이티브 경로는 검증하지 못했습니다.
+- 커밋·태그·릴리스·푸시는 하지 않았습니다.
+
+---
+
+## 2026-11-30 v0.1.53 — 3차 심층 감사: 동시성·와이어 호환·문서 정합성
+
+### 감사 범위
+
+- 코드(동시성·예외 경로 9건), Python 와이어 호환(7건), 문서-코드 정합성(3건)을 병렬 교차 감사했습니다.
+- 1·2차에서 이미 수정한 항목은 제외하고, 실제 코드 또는 실행 대조 근거가 있는 결함만 선별했습니다.
+
+### 수정한 결함
+
+| 심각도 | 결함 | 수정 |
+|---|---|---|
+| 중간 | 잘못된 JSON payload가 `null`로 변환돼 기본 정책/기본 지연으로 fail-open 실행 | `TryDeserialize`로 파싱 실패를 구분해 명령 실패 ACK 반환(빈 payload만 기본값 허용) |
+| 중간 | 처리 완료 ID가 배치 끝에만 저장되고 저장 실패가 `LogDebug`로 흡수돼 재시작 후 명령 재실행 | 명령마다 저장하고 `finally`에서 취소와 무관하게 저장, 실패는 경고로 기록 |
+| 중간 | 내용 변경 0건이면 디스크 저장을 생략해 이전 저장 실패/외부 삭제가 영구화 | 변경 0건이어도 항상 저장해 디스크 상태를 복구 |
+| 높음 | `shutdown.exe` 실행 실패 후 슬롯이 소모돼 해당일 재시도 없음 | `ReleaseSlot`으로 슬롯 일치 시 되돌리고, 취소도 예약 성공 여부로 구분 |
+| 중간 | 틱 시작 스냅샷으로 유예 중 `Clear`/교체를 무시 | 만료 시점에 저장소를 다시 읽어 지문·활성 상태 재검증 |
+| 중간 | 재부팅 지연 상한 미보호, 음수 지연 ACK가 실제값과 다름 | `RebootDelay.Normalize`(10~315360000초) 적용 후 정규화 값을 ACK에 사용 |
+| 낮음 | `reason:null`이 `NullReferenceException`으로 명령 전체 실패 | `SanitizeReason(string?)`에서 null을 빈 문자열로 처리 |
+| 중간 | 일반 작업 취소가 `shutdown.exe /a`로 예약 전원까지 취소 | 강제 중단(`force=true`)에서만 예약 취소 호출 |
+| 저~중 | 명단 WOL API의 본문·행 수 무제한 | CSV 1,000,000자·200대 상한, 초과 시 413/400 응답 |
+| 중간 | canonical JSON이 float·지수·비BMP 키 정렬에서 Python과 달라 HMAC 불일치 | Python float repr·코드 포인트 정렬 적용, 5개 Python 계산 벡터 추가 |
+| 중간 | TCP 전송 성공·ACK 미확인 결과가 원장에 없어 같은 ID 재호출이 중복 전송 | 미확인 응답도 원장에 기록하고 재호출 시 `(cached)` 반환 |
+| 중간 | Core `ScheduleEngine`의 interval이 `Time` 게이트·밀리초 모듈로 원본과 다른 슬롯 생성 | `diff_seconds//60` 분 단위 판정으로 변경, `GetSoonestTrigger`도 `Time` 무시 |
+| 중간 | `created_at` 없는 interval 재전송이 새 위상을 만들어 발화 슬롯 초기화 | 자동 생성된 생성 시각을 기존 값으로 승계 |
+| 중간 | 비콘 HMAC 검증이 모델 재직렬화·`client_ip` 덮어쓰기로 Python과 불일치 | 수신 원문에서 서명만 제외해 검증, 신원은 송신지 IP로 판정 |
+| 낮음 | 제외 기능이 호환 레퍼런스 도구에 잔존, HMAC 키가 문서에 평문 노출 | 제외 범위를 “통합 서비스 경로”로 명시하고 문서에서 키 평문 제거 |
+| 낮음 | 로드맵 v0.1.52 게시 이력 누락, MSI 실측값 시점 불명, 감사 이벤트 `token-rotated` 누락 | 각각 게시 이력·현재 실측값·이벤트 목록 정정 |
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test ... -c Release`: **647개 통과**, 실패 0, 건너뜀 0(3차 회귀 테스트 10개 추가).
+- `git diff --check`, PowerShell 파서 3개 파일, `github-push.ps1 -DryRun -SkipBuild -SkipTests -Bump none`(269개 파일 스캔) 통과.
+- 커밋·태그·릴리스·푸시는 하지 않았습니다.
+
+---
+
+## 2026-11-30 v0.1.53 — 2차 자아성찰: 수정본 재감사와 잔여 결함 정리
+
+### 감사 범위
+
+- 1차 수정본 전체를 다시 감사(코드 10건, 문서 8건, 배포 5건 발견).
+- 세 영역(코드/문서/배포)을 병렬로 교차 검토하고 실제 동작 근거가 있는 결함만 선별했습니다.
+
+### 수정한 결함
+
+| 심각도 | 결함 | 수정 |
+|---|---|---|
+| 높음 | `overwrite=true` 재적용 시 `FiredSlot`/`IsActive`가 유실되어 `once` 규칙이 부활 | append·overwrite 모두 실행 상태를 ID별 승계. 같은 ID upsert는 멱등 처리 |
+| 높음 | 생성자의 포괄 `catch`가 일시적 IO 오류도 "손상 JSON"으로 취급해 `.bad`를 덮어씀 | `JsonException`/`NotSupportedException`만 격리, IO 오류는 원본 보존, 격리본은 고유 이름 |
+| 높음 | 전원 동작을 예약한 뒤 상태를 저장해 실패 시 재시작 중복 실행 | 디스크 슬롯을 먼저 확정하고 성공 로그도 그 뒤에 기록 |
+| 중간 | ACK가 payload 건수를 그대로 반영해 무변경 재전송도 N건 적용으로 응답 | `TryApply`로 저장 성공/실제 변경 건수를 분리, 결과 ACK에 사용 |
+| 중간 | Python 원본의 `time=""` interval 규칙이 400으로 거부 | interval에서는 시각 검사 생략 |
+| 중간 | interval 생성 시각을 벽시계로 빼 DST 경계에서 슬롯 중복/누락 | `DateTimeOffset` 기준 절대 경과 분으로 판정, 생성 시각 변경 시 슬롯 폐기 |
+| 중간 | `grace_period_sec`가 대기+최소 10초로 두 번 더해짐 | 대기는 `grace-10초`, 최종 예약은 10초로 총 경고 시간 유지 |
+| 중간 | 유예 중 규칙이 바뀌면 예약 시각 조건으로 실행 | 대기 항목에 지문을 저장하고 만료 시 불일치면 건너뜀 |
+| 높음(배포) | `github-push.ps1` 시크릿 스캔이 문서 경로/예시 때문에 항상 실패 | 개인 경로를 중립 표기로, 비밀번호 예시를 빈 문자열 서술로 변경(스캔 268개 파일 통과) |
+| 높음(배포) | 버전 상승 시 하드코딩 버전 테스트가 다음 릴리스를 차단 | 두 테스트가 `Directory.Build.props`에서 현재 버전을 읽도록 변경 |
+| 중간(문서) | README API 요약에 신규 전원 API 5개 등 누락 | 구현된 엔드포인트 8개 추가 |
+| 낮음 | DEPLOYMENT 변경 이력 순서 역전·최신 누락, PURE-DLL 작성일/버전 불일치, INSTALLER 표 열 불일치, NEXT-STAGE 소제목 누락 | 각각 정정 |
+| 낮음 | `build-inno.ps1`의 agent 참조 폴더 삭제는 실제 경로가 없는 dead code | 주석 정리(labmanager 스테이징만 삭제 대상) |
+| 낮음 | RELEASE 체크리스트의 "고정 문구 아님"이 워크플로 예외와 모순 | 제품 범위 불변 문구는 예외로 명시 |
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test ... -c Release`: **637개 통과**, 실패 0, 건너뜀 0(신규 회귀 테스트 10개 추가).
+- `github-push.ps1 -DryRun -SkipBuild -SkipTests -Bump none`: 시크릿 스캔 통과(커밋/태그/푸시 없음).
+- `git diff --check`, PowerShell 파서 검사 통과.
+
+---
+
+## 2026-11-30 v0.1.53 — 자아성찰 심층 감사, 오류 수정, 문서 일괄 갱신
+
+### 감사 범위
+
+- 코드 감사: 신규 예약 전원 DTO/저장소/워커/명령 처리/관리자 API/테스트(12건 발견).
+- 문서·배포 감사: README, `docs/` 전체, 게시·인스톨러·릴리스 스크립트(17건 발견).
+- Python 원본(`main.py:3525-3558`)과 interval 판정을 대조해 워커 타이머와의 불일치를 확인했습니다.
+
+### 수정한 실제 결함
+
+| 심각도 | 결함 | 수정 |
+|---|---|---|
+| 높음 | `interval` 규칙이 `Time` 게이트 + 밀리초 모듈로 연산 때문에 15초 워커에서 사실상 미발화 | `Time`을 무시하는 분 단위 슬롯 판정으로 변경하고 Python 원본 의미를 복원 |
+| 높음 | 손상된 `power-schedule.json`이 `JsonException`으로 서비스 전체 기동 실패 유발 | 예외를 흡수해 빈 규칙으로 시작하고 `.bad`로 격리 |
+| 높음 | ID 누락/중복 시 규칙 중복 등록 → 동시각 전원 동작 중복 | 내용 기반 결정적 ID, 페이로드 중복 거부, 같은 ID upsert |
+| 중간 | `MarkExecuted` 저장 실패 무시, 재시작 시 같은 분 중복 실행 | 발화 슬롯을 규칙에 영속화하고 저장 실패 시 메모리 롤백 |
+| 중간 | 전원 동작 실패 후 같은 분 재시도 불가 | 실패 시 예약 슬롯 해제, 성공 후에만 슬롯 확정 |
+| 중간 | 유예 시간 동안 안전 게이트 미재확인 | 대기열 기반으로 만료 직전 게이트 재확인 |
+| 낮음 | `interval_min` 폴백 도달 불가, `agentIds:null` 500, 잘못된 규칙 1개가 전체 폐기, 데드 `PolicyId` | 폴백 순서 정정, null 처리, 관대한 로드, 필드 제거 |
+
+### 문서·배포 정합성
+
+- 버전을 `0.1.53`으로 상향했습니다(`Directory.Build.props`, 두 `.iss`, WiX 폴백, RELEASE/PURE-DLL/NEXT-STAGE).
+  태그와 Release는 생성하지 않았습니다.
+- `build-inno.ps1`과 LabManager `.iss`에서 `powercontroller` 참조 도구를 제외해
+  "제품 경로 아님" 문구와 실제 패키지를 일치시켰습니다.
+- `publish.ps1`의 독립 수신 서비스/Commander 실행 안내를 제품 예약 전원 API 안내로 교체했습니다.
+- `DEPLOYMENT.md`의 구 예약 작업 안내를 `UpdateAgentLabManager` 서비스로 정정하고 예약 전원 운영 섹션을 추가했습니다.
+- README/INSTALLER/MSI/PILOT/IMPROVEMENT-ROADMAP/RELEASE/POWERCONTROLLER 문서를
+  제품 경로(`UpdateAgent`)와 참조 도구(`WinAutoUpdate`)로 명확히 분리했습니다.
+- 브랜드/경로 혼용과 "완전 이식" 과장 표현을 수정하고 미검증 항목을 문서 상단에 명시했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test ... -c Release`: **637개 통과**, 실패 0, 건너뜀 0(예약 전원 통합 테스트 25개). 2차 심층 감사 수정 반영 값.
+- PowerShell 파서 검사(`publish.ps1`, `build-inno.ps1`), `git diff --check` 통과.
+- 실 PC 50대 예약 전원 E2E와 네이티브 DLL 로드는 이 환경에서 수행하지 못했습니다.
+
+---
+
 ## 2026-11-30 — PowerController 기능 선별 후 WinAutoUpdate 제품 경로에 통합
 
 ### 배경
@@ -26,7 +173,8 @@
 
 - 제외: `lock`, `logout`, `screenOff`, `alarm`, `pre_command`, 자체 서명 채널, UDP 9986 비콘,
   빈 토큰 허용, 마스터 키 우회. 세션 0 서비스에서 안전하지 않거나 기존 정책과 충돌하기 때문입니다.
-- `grace_period_sec`는 기존 `IRebootManager`로 전달되어 최소 10초 지연·사유 기록·취소 규칙을 따릅니다.
+- `grace_period_sec`는 유예 대기 시간으로 사용하고, 만료 직전에 안전 게이트를 다시 확인한 뒤
+  기존 `IRebootManager`에 최소 10초 지연·사유 기록·취소 규칙으로 전달합니다(감사에서 수정).
 - 프리셋의 `alarm`/`lock` 규칙은 적용 시 자동으로 걸러지고 건수가 응답됩니다.
 
 ### 검증
@@ -39,12 +187,12 @@
 
 ---
 
-## 2026-11-29 — PowerController 2.9.2 C# 완전 재작성 이식 (WinAutoUpdate 브랜드)
+## 2026-11-29 — PowerController 2.9.2 C# 재작성 (참조 구현, WinAutoUpdate 브랜드)
 
 ### 배경
 
-- `C:\Users\user\Downloads\powercontroller-python`의 Python/Tkinter 에이전트와 함대 스케줄러를
-  원본 그대로 보존한 채, 현재 WinAutoUpdate 저장소에 C#로 완전히 다시 구현해야 했다.
+- `<원본 소스 폴더>\powercontroller-python`의 Python/Tkinter 에이전트와 함대 스케줄러를
+  원본 그대로 보존한 채, 현재 WinAutoUpdate 저장소에 C# 참조 구현으로 다시 구현했다.
 - 단순 표시명 변경이 아니라 10·11회 자아성찰 감사에서 확정한 프로토콜/보안 규칙까지
   C# 계층으로 옮기는 것이 목표였다.
 
@@ -60,8 +208,9 @@
 | `scripts/publish.ps1` | `publish\agent\powercontroller`, `publish\labmanager\powercontroller` 게시 및 `-AgentOnly` 필터/안내 갱신 |
 | `README.md`, `docs/POWERCONTROLLER-CSHARP-PORT.md` (신규) | 아키텍처·프로젝트 표·설정 경로·서비스 등록·CLI 예제·호환 규칙·검증 결과 문서화 |
 
-- 제품명·서비스명·JSON 파일명은 `WinAutoUpdate`로 통일했고, 와이어 호환을 위해
+- 참조 도구의 이름/네임스페이스는 `WinAutoUpdate`로 통일했고, 와이어 호환을 위해
   프로토콜 버전 `2.9.2`, 포트 `9988/9985/9986`, HMAC 기본 키는 유지했다.
+  제품명·서비스명·데이터 경로는 기존 `UpdateAgent` 체계를 유지한다(11-30 감사에서 정정).
 - ACK 파싱 실패 시 UDP 재전송을 하지 않도록 수정하고, UDP 대기를 단일 예산의
   소켓 1.65초 + 허브 0.35초로 분리해 무한 대기를 방지했다.
 - Python 원본 디렉터리는 수정하지 않았다. 이식 대상은 현재 WinAutoUpdate 저장소뿐이다.
@@ -75,11 +224,13 @@
 - 50대 동시 배포·재부팅 E2E와 `NetBeaconEngine.dll`/`ScheduleCrypto.dll` 바이너리 로드는
   이 환경에서 수행하지 못해 문서에 남은 과제로 기록했다.
 
-### 다음 작업
+### 다음 작업 (11-30 결정으로 일부 변경)
 
-- Inno/MSI 인스톨러에 PowerController 산출물 포함.
-- 실 PC 50대에서 TCP 차단/UDP 우회·재부팅·idempotency E2E 검증.
-- Tkinter 전용 위젯 설정은 기존 WinAutoUpdate 데스크톱/트레이 UX로 단계적 흡수.
+- ~~Inno/MSI 인스톨러에 PowerController 산출물 포함~~ → 제품 경로 통합으로 대체.
+  독립 산출물은 참조 도구로 남기고 설치 파일에서는 제외합니다.
+- ~~실 PC 50대 TCP 차단/UDP 우회 E2E~~ → 제품 검증은 예약 전원 API/체크인 경로 E2E로 변경.
+  UDP 우회 검증은 참조 도구 실험실에 한정합니다.
+- Tkinter 전용 위젯 설정은 기존 UpdateAgent 데스크톱/트레이 UX로 흡수 완료.
 
 ---
 
@@ -144,7 +295,7 @@
 1. **승인 확인**: 커밋·태그·Release 전에 별도 게시 승인을 확인했습니다.
 2. **버전 일관성**: 버전 단일 소스와 세 폴백, 태그 `v0.1.52`가 모두 일치합니다.
 3. **DryRun 검증**: 실제 push 전 Release 빌드·테스트·시크릿 스캔을 먼저 통과했습니다.
-4. **스캔 오탐 처리**: `Password = string.Empty`를 빈 리터럴로 바꿔 스캔을 통과시키고 값은 기록하지 않았습니다.
+4. **스캔 오탐 처리**: 비밀번호 필드를 빈 문자열 상수로 대체해 스캔을 통과시키고 값은 기록하지 않았습니다.
 5. **커밋 범위**: 연결성 개선 35개 파일을 단일 커밋으로 묶어 브랜치와 태그를 푸시했습니다.
 6. **CI 결과**: 워크플로 `46246670257`이 5m01s 만에 성공했습니다.
 7. **자산 구성**: EXE 2개와 MSI 1개만 업로드하고 INI·사이드카·문서는 제외했습니다.

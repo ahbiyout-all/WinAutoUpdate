@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace UpdateAgent.Tests;
 
@@ -81,19 +82,24 @@ public sealed class Release0147TokenAndIpTests
     }
 
     [Fact]
-    public void Version_IsRaisedTo0151Everywhere()
+    public void Version_Matches_Single_Source_Everywhere()
     {
-        Assert.Contains("<Version>0.1.52</Version>", Read("Directory.Build.props"));
+        // 리터럴 버전을 박아 두면 다음 github-push.ps1 bump에서 테스트가 먼저 깨진다.
+        var match = Regex.Match(Read("Directory.Build.props"), @"<Version>([^<]+)</Version>");
+        Assert.True(match.Success);
+        var version = match.Groups[1].Value;
+        Assert.Matches(@"^\d+\.\d+\.\d+$", version);
+
         foreach (var relative in new[]
         {
             "installer/InnoSetup/UpdateAgent.Agent.iss",
             "installer/InnoSetup/UpdateAgent.LabManager.iss",
         })
         {
-            Assert.Contains("#define AppVersion \"0.1.52\"", Read(relative));
+            Assert.Contains("#define AppVersion \"" + version + "\"", Read(relative));
         }
         Assert.Contains(
-            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">0.1.52</ProductVersion>",
+            "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">" + version + "</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
     }
 

@@ -1,8 +1,18 @@
 # 다음 단계 기능 개선 설계
 
 이 문서는 자아성찰 50회 감사(68건 수정) 이후의 기능 개선 설계와 적용 범위를 정의한다.
-아래 '현재 상태'와 '설계'는 v0.1.52 기준 적용 결과를 반영하며, 아직 구현되지 않은 항목만 '후속 단계'에 남긴다.
-원칙은 다음과 같다.
+아래 '현재 상태'와 '설계'는 v0.1.53 기준 적용 결과를 반영하며, 아직 구현되지 않은 항목만 '후속 단계'에 남긴다.
+
+## 현재 상태: 예약 전원 통합 (v0.1.53)
+
+- 제품 경로는 예약 전원 규칙/교실 프리셋을 **기존 체크인 명령 채널**로 배포한다.
+- 서비스 워커는 `shutdown`/`reboot`만 실행하며, 업데이트 진행·재부팅 대기·로그온 사용자 게이트를 통과해야 한다.
+- 명단 기반 WOL은 기존 `WakeOnLanService`를 재사용한다. 새 포트/서비스/방화벽 규칙은 없다.
+- `WinAutoUpdate.PowerController.Agent`/`Commander`는 와이어 호환 검증용 참조 도구이며 설치 프로그램에 포함되지 않는다.
+
+### 운영 원칙
+
+아래 원칙은 전체 기능에 공통으로 적용된다.
 
 - **실데이터만 표시**: 값이 없으면 `0`이나 추정값으로 채우지 않고 `없음`/`확인 불가`로 표시한다.
 - **Fail closed**: 검증·기록·복구에 실패하면 조용히 계속하지 않고 중단하거나 명시적으로 표시한다.
@@ -24,7 +34,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 감사 로그 | `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`) , 토큰 지문(SHA-256 앞 12자리)만 기록. 원문/개인정보는 기록하지 않는다. |
+| 감사 로그 | `%PROGRAMDATA%\UpdateAgent\LabManager\runtime-admin-token.audit.log`에 UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`, `token-rotated`) , 토큰 지문(SHA-256 앞 12자리)만 기록. 원문/개인정보는 기록하지 않는다. |
 | 파일 보호 | 감사 로그도 토큰 파일과 동일하게 관리자/SYSTEM/현재 사용자 ACL로 제한하고, 크기 상한(256 KiB)을 넘으면 오래된 줄을 잘라낸다. |
 | 회전 상태 | `AdminTokenStatus`에 `LastChangedAt`(UTC), `RotationDue`(기본 90일 경과), `AuditPathExists`를 추가한다. 기존 API 응답에 자동 포함된다. |
 | 롤백 | 새 토큰 저장 실패 시 메모리에 보관한 이전 토큰으로 같은 원자적 경로를 다시 써서 복구하고 `rolled-back` 이벤트를 남긴다. 이전 토큰의 디스크 백업은 만들지 않는다. |
@@ -132,6 +142,7 @@
 
 - 토큰 상태 필드 이름은 `AuditAvailable`로 했습니다(설계의 `AuditPathExists`보다 실제 쓰기 가능 여부를 반영).
 - 감사 로그의 `loaded`는 유효한 override가 읽힌 경우에만 기록합니다(잘못된 파일은 기존 경고 후 무시).
+  자동·수동 회전은 `token-rotated` 이벤트를 추가로 기록합니다.
 - 배포 스크립트의 최소 토큰 길이는 C# 소스를 읽지 않고 `8`로 고정했습니다(C# `TokenGuard.MinimumLength`와 동일).
 - 모니터의 상태 선택·연결 메타 요소는 `monitor.html` 수정 없이 `monitor.js`가 런타임에 삽입합니다.
 - 대시보드는 `/api/admin/overview` 응답에 `staleCount`/`snapshotAt`이 있으면 우선 사용하고,

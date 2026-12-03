@@ -234,6 +234,9 @@ public sealed class Worker : BackgroundService
             var response = await _labManager.CheckInAsync(request, cancellationToken);
             if (response is null) return;
 
+            // 명령 만료는 로컬 시계가 아니라 서버 응답 시각 기준으로 판정한다.
+            _commands.UpdateServerTime(response.ServerTime);
+
             // 교사가 저장한 정책을 로컬 캐시에 반영한다. 그렇지 않으면 학생용 앱과
             // ScanNow가 서버 제한을 모른 채 기본 정책을 사용하게 된다.
             if (response.Policy is { } serverPolicy)
@@ -347,6 +350,8 @@ public sealed class Worker : BackgroundService
             AgentId = agentId,
             MachineName = AgentIdentity.GetMachineName(),
             AgentVersion = UpdateAgentConstants.AgentVersion,
+            // 서버가 새 명령 타입을 구버전 에이전트에 보내지 않도록 현재 지원 목록을 함께 보고한다.
+            SupportedCommandTypes = UpdateAgent.Shared.Compatibility.CommandCapabilities.All,
             IpAddress = AgentIdentity.GetIpAddress(),
             MacAddresses = AgentIdentity.GetMacAddresses(),
             Os = os,

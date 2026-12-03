@@ -108,6 +108,8 @@ C:\ProgramData\UpdateAgent\    ← MSI가 소유하지 않음 (제거해도 보�
   agent.json                  ← 래퍼가 생성/갱신. 토큰 포함. ACL 제한
   agent.db                    ← 서비스가 생성
   resume-marker.json          ← 서비스가 생성
+  power-schedule.json         ← 예약 전원 규칙/발화 슬롯. 업그레이드·제거 시 보존
+  power-schedule.json.bad     ← 손상 파일 격리 시에만 생성
   logs\
     service-YYYYMMDD.log
 ```
@@ -453,8 +455,8 @@ installer\
 artifacts\
   staging\                    ← build-msi.ps1이 만드는 임시 게시물
   msi\
-    UpdateAgent.Agent-0.1.52-x64.msi
-    UpdateAgent.Agent-0.1.52-x64.msi.sha256
+    UpdateAgent.Agent-0.1.53-x64.msi
+    UpdateAgent.Agent-0.1.53-x64.msi.sha256
     build-info.json
 ```
 
@@ -465,7 +467,7 @@ artifacts\
   <PropertyGroup>
     <OutputType>Package</OutputType>
     <Platform>x64</Platform>
-    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.52</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.53</ProductVersion>
     <PublishRoot Condition="'$(PublishRoot)' == ''">$(MSBuildThisFileDirectory)..\..\publish</PublishRoot>
     <DefineConstants>ProductVersion=$(ProductVersion);PublishRoot=$(PublishRoot)</DefineConstants>
   </PropertyGroup>
@@ -494,7 +496,7 @@ artifacts\
 
 ```powershell
 .\scripts\publish.ps1
-.\scripts\build-msi.ps1 -ProductVersion 0.1.52
+.\scripts\build-msi.ps1 -ProductVersion 0.1.53
 ```
 
 ```powershell
@@ -503,12 +505,12 @@ dotnet build .\installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer
   -c Release `
   -t:Rebuild `
   -p:Platform=x64 `
-  -p:ProductVersion=0.1.52 `
+  -p:ProductVersion=0.1.53 `
   -p:PublishRoot="$PWD\artifacts\staging"
 
 # 검증 (저장소 루트에서)
 dotnet tool restore
-dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.52-x64.msi
+dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.53-x64.msi
 ```
 
 ### 8-4. 버전 규칙
@@ -521,7 +523,11 @@ dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.52-x64
 ### 8-5. 산출물 크기
 
 self-contained 게시물이 약 413MB이므로, CAB 압축 후 MSI는 대략 150–220MB가 될 것으로 예상했습니다.
-실측 결과 **82.2MB** (게시물 304.8MB 스테이징, 853개 파일)이며, USB 배포에 충분합니다.
+초기 0.1.xx 시점 실측은 **82.2MB**(스테이징 304.8MB, 853개 파일)였습니다. 현재 작업 트리의
+`publish\agent` 4개 폴더(service/sessionhelper/desktop/tray) 기준 실측은 **1,353개 파일·485.6MB**이며,
+이 입력으로 만든 `UpdateAgent.Agent-0.1.51-x64.msi`는 **148.0MB**입니다. 수치는 게시 시점의
+게시물 구성에 따라 달라지므로, 배포 전에는 `-ConfirmMaestro` 없이 현재 `publish`를 기준으로 다시 확인합니다.
+어느 시점 값이든 USB 배포에는 충분한 크기입니다.
 
 ### 8-6. 재현성
 
@@ -606,9 +612,9 @@ $env:UPDATEAGENT_SIGN_THUMBPRINT = '<secret-store-value>'
 .\scripts\build-inno.ps1 -Sign -TimestampUrl "http://timestamp.digicert.com"
 
 # 수동 재검증(빌드 스크립트도 같은 명령을 모든 서명 파일에 실행합니다)
-signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.52-x64.msi
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.52-x64.exe
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.52-x64.exe
+signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.53-x64.msi
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.53-x64.exe
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.53-x64.exe
 ```
 
 - `/pa`는 Authenticode 검증 정책을 사용하고 `/all`은 타임스탬프를 포함한
@@ -659,13 +665,13 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content ".\pilot-agent-token.txt" -Raw
 
 ```powershell
 # 최소 UI (수동 설치)
-msiexec /i ".\UpdateAgent.Agent-0.1.52-x64.msi" /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /norestart /l*v ".\install.log"
 
 # 무인 설치
-msiexec /i ".\UpdateAgent.Agent-0.1.52-x64.msi" /qn /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart /l*v ".\install.log"
 
 # 무인 + CLI
-msiexec /i ".\UpdateAgent.Agent-0.1.52-x64.msi" /qn /norestart ADDLOCAL=CliFeature
+msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart ADDLOCAL=CliFeature
 ```
 
 - 토큰/URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
@@ -684,7 +690,7 @@ msiexec /i ".\UpdateAgent.Agent-0.1.52-x64.msi" /qn /norestart ADDLOCAL=CliFeatu
 ### 10-4. 제거
 
 ```powershell
-msiexec /x ".\UpdateAgent.Agent-0.1.52-x64.msi" /qn /norestart /l*v ".\uninstall.log"
+msiexec /x ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart /l*v ".\uninstall.log"
 ```
 
 또는:
@@ -774,6 +780,10 @@ msiexec /x ".\UpdateAgent.Agent-0.1.52-x64.msi" /qn /norestart /l*v ".\uninstall
 | 22 | 레거시 마이그레이션 | 데이터 유지, 새 경로로 체크인 |
 | 23 | Maestro 보호 중 설치 | 래퍼가 중단/경고 |
 | 24 | `dotnet wix msi validate -sice ICE60` | ICE 오류 0 (허용 예외 문서화) |
+| 25 | 예약 규칙 적용 후 서비스 재시작 | `power-schedule.json` 유지, 발화 슬롯 중복 없음 |
+| 26 | 손상된 `power-schedule.json`으로 재시작 | `.bad`로 격리, 서비스 정상 기동, 규칙은 빈 상태로 시작 |
+| 27 | 업데이트/재부팅 대기 중 예약 시각 도래 | 예약 종료 건너뜀, 감사 로그에 기록 |
+| 28 | 신규 인바운드 방화벽 규칙 | 없음(학생 PC는 기존 체크인만 사용) |
 
 ### UI
 

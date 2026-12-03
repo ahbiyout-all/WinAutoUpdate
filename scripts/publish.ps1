@@ -197,7 +197,7 @@ if ($AgentOnly) {
     Write-Host "  1) Build the versioned agent output: build.bat"
     Write-Host "  2) Installer (agent only): scripts\build-inno.ps1$installerSwitch -AgentOnly -NoPublish"
     Write-Host "  3) Student PC: put agent-install.ini + token file next to UpdateAgent.Agent-Setup-<version>-x64.exe, then run it with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART (or use scripts\deploy-agents.ps1)"
-    Write-Host "  4) PowerController receiver: publish\agent\powercontroller\WinAutoUpdate.PowerController.Agent.exe (service install: docs\POWERCONTROLLER-CSHARP-PORT.md)"
+    Write-Host "  4) Scheduled power: managed by the built-in check-in command from LabManager (docs\POWERCONTROLLER-CSHARP-PORT.md)"
     Write-Host "  5) Optional on a student PC: publish\cli\UpdateAgent.Cli.exe preflight --confirm-maestro"
     Write-Host "  6) Full runbook: docs\PILOT.md (installers: docs\INSTALLER.md, release: docs\RELEASE.md)"
 } else {
@@ -208,7 +208,7 @@ if ($AgentOnly) {
     Write-Host "  3) Student PC (Inno): put agent-install.ini + token file next to UpdateAgent.Agent-Setup-<version>-x64.exe, then run it with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART (or use scripts\deploy-agents.ps1)"
     Write-Host "     Student PC (MSI): scripts\install-agent-msi.ps1 -LabManagerUrl http://<teacher-ip>:5080 -ConfirmMaestro"
     Write-Host "     Student PC (legacy): scripts\install-service.ps1 -LabManagerUrl http://<teacher-ip>:5080"
-    Write-Host "  4) Teacher PC power control: publish\labmanager\powercontroller\WinAutoUpdate.PowerController.Commander.exe --help"
+    Write-Host "  4) Teacher PC scheduled power: use the /api/admin/power APIs or the dashboard (docs\POWERCONTROLLER-CSHARP-PORT.md)"
     Write-Host "  5) Optional on a student PC: publish\cli\UpdateAgent.Cli.exe preflight --confirm-maestro"
     Write-Host "  6) Full runbook: docs\PILOT.md (installers: docs\INSTALLER.md, release: docs\RELEASE.md, MSI: docs\MSI.md)"
 }
@@ -223,5 +223,6 @@ if (-not $AgentOnly) {
 }
 Write-Host "      Re-run the configure scripts after every publish."
 Write-Host "Note: the two powercontroller folders are wire-compatibility reference tools."
+Write-Host "      Do not install their service or open ports 9988/9985/9986 on product PCs."
 Write-Host "      The installed product uses the built-in check-in power schedule (see docs\POWERCONTROLLER-CSHARP-PORT.md)."
 

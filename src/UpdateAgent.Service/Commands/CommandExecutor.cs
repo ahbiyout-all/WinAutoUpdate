@@ -30,6 +30,7 @@ public sealed class CommandExecutor
     private readonly LinkedList<string> _processed = new();
     private readonly HashSet<string> _processedSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private long _serverOffsetTicks;
 
     public CommandExecutor(
         UpdateJobRunner runner,
@@ -103,6 +104,26 @@ public sealed class CommandExecutor
         }
     }
 
+    /// <summary>
+    /// 체크인 응답의 서버 시각으로 만료 판정 기준을 보정한다. PC 시계가 앞서거나
+    /// 뒤처져도 서버가 발급한 명령의 유효 시간이 왜곡되지 않는다.
+    /// </summary>
+    public void UpdateServerTime(DateTimeOffset serverTime) =>
+        Interlocked.Exchange(
+            ref _serverOffsetTicks,
+            (serverTime - DateTimeOffset.Now).Ticks);
+
+    /// <summary>서버 오프셋을 적용한 현재 시각.</summary>
+    private DateTimeOffset ServerNow =>
+        DateTimeOffset.Now.AddTicks(Interlocked.Read(ref _serverOffsetTicks));
+
+    /// <summary>만료 판정의 순수 규칙. 테스트에서 시계를 고정할 수 있다.</summary>
+    public static bool IsExpired(
+        DateTimeOffset expiresAt,
+        DateTimeOffset localNow,
+        TimeSpan serverOffset) =>
+        expiresAt < localNow + serverOffset;
+
     /// <summary>서버가 처리한 결과를 큐에서 제거하고 변경 사항을 즉시 저장한다.</summary>
     public async Task AcknowledgeResultsAsync(
         IEnumerable<string> commandIds,
@@ -140,6 +161,21 @@ public sealed class CommandExecutor
         IEnumerable<AgentCommand> commands,
         CancellationToken cancellationToken = default)
     {
+        try
+        {
+            await ExecuteBatchAsync(commands, cancellationToken);
+        }
+        finally
+        {
+            // 체크인이 취소되거나 중간 명령이 예외를 내도 이미 실행한 ID는 확정한다.
+            await PersistProcessedAsync(CancellationToken.None);
+        }
+    }
+
+    private async Task ExecuteBatchAsync(
+        IEnumerable<AgentCommand> commands,
+        CancellationToken cancellationToken)
+    {
         foreach (var command in commands)
         {
             // 만료 여부보다 중복 여부를 먼저 확인한다. 만료 분기를 먼저 타면 서버가
@@ -149,7 +185,7 @@ public sealed class CommandExecutor
                 continue;
             }
 
-            if (command.ExpiresAt < DateTimeOffset.Now)
+            if (command.ExpiresAt < ServerNow)
             {
                 await AddResultAsync(new CommandResult
                 {
@@ -159,6 +195,7 @@ public sealed class CommandExecutor
                     Message = "명령 유효 시간이 지났습니다.",
                 }, cancellationToken);
                 RememberCommand(command.CommandId);
+                await PersistProcessedAsync(cancellationToken);
                 continue;
             }
 
@@ -179,9 +216,8 @@ public sealed class CommandExecutor
 
             await AddResultAsync(result, cancellationToken);
             RememberCommand(command.CommandId);
+            await PersistProcessedAsync(cancellationToken);
         }
-
-        await PersistProcessedAsync(cancellationToken);
     }
 
     private async Task<CommandResult> ExecuteOneAsync(
@@ -197,8 +233,9 @@ public sealed class CommandExecutor
 
             case CommandType.StartJob:
             {
-                var payload = Deserialize<StartJobCommandPayload>(command.PayloadJson)
-                              ?? new StartJobCommandPayload();
+                if (!TryDeserialize(command.PayloadJson, out StartJobCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new StartJobCommandPayload();
                 // 원격 페이로드는 신뢰할 수 없다. ApplyPolicy 경로와 같은 실행 규칙으로
                 // 정규화하고 Maestro 수동 확인 게이트를 반드시 다시 켠다.
                 // 확인 여부는 페이로드의 확인 플래그에서만 가져온다(정책 플래그로 우회 불가).
@@ -236,8 +273,9 @@ public sealed class CommandExecutor
 
             case CommandType.CancelJob:
             {
-                var payload = Deserialize<CancelJobCommandPayload>(command.PayloadJson)
-                              ?? new CancelJobCommandPayload();
+                if (!TryDeserialize(command.PayloadJson, out CancelJobCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new CancelJobCommandPayload();
                 var summary = await _runner.CancelAsync(payload.Force, cancellationToken);
                 var notice = payload.Force
                     ? "긴급 중단으로 업데이트가 중지되었습니다."
@@ -259,18 +297,22 @@ public sealed class CommandExecutor
 
             case CommandType.Reboot:
             {
-                var payload = Deserialize<RebootCommandPayload>(command.PayloadJson)
-                              ?? new RebootCommandPayload();
-                await _reboot.ScheduleRebootAsync(payload.DelaySeconds, payload.Reason, cancellationToken);
-                return Ok(command, $"{payload.DelaySeconds}초 후 재부팅합니다.");
+                if (!TryDeserialize(command.PayloadJson, out RebootCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new RebootCommandPayload();
+                var rebootDelay = RebootDelay.Normalize(payload.DelaySeconds);
+                await _reboot.ScheduleRebootAsync(rebootDelay, payload.Reason, cancellationToken);
+                return Ok(command, $"{rebootDelay}초 후 재부팅합니다.");
             }
 
             case CommandType.Shutdown:
             {
-                var payload = Deserialize<ShutdownCommandPayload>(command.PayloadJson)
-                              ?? new ShutdownCommandPayload();
-                await _reboot.ScheduleShutdownAsync(payload.DelaySeconds, payload.Reason, cancellationToken);
-                return Ok(command, $"{payload.DelaySeconds}초 후 종료합니다.");
+                if (!TryDeserialize(command.PayloadJson, out ShutdownCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new ShutdownCommandPayload();
+                var shutdownDelay = RebootDelay.Normalize(payload.DelaySeconds);
+                await _reboot.ScheduleShutdownAsync(shutdownDelay, payload.Reason, cancellationToken);
+                return Ok(command, $"{shutdownDelay}초 후 종료합니다.");
             }
 
             case CommandType.UnlockInput:
@@ -281,7 +323,9 @@ public sealed class CommandExecutor
 
             case CommandType.ApplyPolicy:
             {
-                var policy = Deserialize<UpdatePolicy>(command.PayloadJson) ?? UpdatePolicy.Default;
+                if (!TryDeserialize(command.PayloadJson, out UpdatePolicy? policy, out var payloadError))
+                    return Fail(command, payloadError);
+                policy ??= UpdatePolicy.Default;
                 // 캐시에도 기능 업데이트 승인 값을 남기지 않는다(대시보드가 원본 JSON을 읽는다).
                 // 서버의 정책 저장 규칙과 동일하게 Maestro 수동 확인을 다시 켠다.
                 var sanitized = policy.ForExecution(WindowsOsInfoProvider.GetCurrent())
@@ -307,14 +351,17 @@ public sealed class CommandExecutor
             {
                 if (_schedules is null)
                     return Fail(command, "예약 전원 저장소를 사용할 수 없습니다.");
-                var payload = Deserialize<PowerSchedulePayload>(command.PayloadJson)
-                              ?? new PowerSchedulePayload();
+                if (!TryDeserialize(command.PayloadJson, out PowerSchedulePayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new PowerSchedulePayload();
                 var rules = PowerScheduleRules.Validate(payload.Rules, out var error);
                 if (rules.Count == 0)
                     return Fail(command, string.IsNullOrWhiteSpace(error) ? "유효한 예약 규칙이 없습니다." : error);
-                if (!_schedules.Apply(rules, payload.Overwrite))
+                if (!_schedules.TryApply(rules, payload.Overwrite, out var applied))
                     return Fail(command, "예약 규칙 디스크 저장에 실패했습니다.");
-                return Ok(command, $"예약 규칙 {rules.Count}건을 적용했습니다.");
+                return Ok(command, applied == 0
+                    ? "예약 규칙에 변경 사항이 없습니다(이전 상태 유지)."
+                    : $"예약 규칙 {applied}건을 반영했습니다.");
             }
 
             case CommandType.ClearPowerSchedule:
@@ -331,15 +378,27 @@ public sealed class CommandExecutor
         }
     }
 
-    private static T? Deserialize<T>(string json) where T : class
+    /// <summary>
+    /// 빈 payload는 기본값 사용을 허용하지만, 파싱 실패는 기본값으로 대체하지 않는다.
+    /// 잘못된 JSON을 받고 기본 정책/전원 동작을 실행하는 fail-open을 막는다.
+    /// </summary>
+    private static bool TryDeserialize<T>(string json, out T? value, out string error) where T : class
     {
+        value = null;
+        error = "";
+        if (string.IsNullOrWhiteSpace(json)) return true;
+
         try
         {
-            return UpdateAgentJson.Deserialize<T>(json);
+            value = UpdateAgentJson.Deserialize<T>(json);
+            if (value is not null) return true;
+            error = "명령 payload가 null입니다.";
+            return false;
         }
-        catch
+        catch (Exception)
         {
-            return null;
+            error = "명령 payload JSON이 올바르지 않습니다.";
+            return false;
         }
     }
 
@@ -420,7 +479,8 @@ public sealed class CommandExecutor
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "처리된 명령 목록 저장 실패");
+            // 저장 실패는 재시작 후 같은 명령이 다시 실행될 수 있으므로 경고로 남긴다.
+            _logger.LogWarning(ex, "처리된 명령 목록 저장 실패");
         }
     }
 }

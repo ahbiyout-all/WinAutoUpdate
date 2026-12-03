@@ -48,6 +48,26 @@ public class RequestLedgerTests
     }
 
     [Fact]
+    public void UnconfirmedResponse_IsCachedWithoutConfirmingAck()
+    {
+        var ledger = new RequestLedger();
+        var context = new RequestContext("immediate_power", "192.168.0.20", "token", "", "commander");
+
+        ledger.RememberUnconfirmed("req-unconfirmed", context, "Delivered via TCP (empty ACK); not resent", 12);
+
+        var cached = ledger.GetCached("req-unconfirmed", context);
+        Assert.NotNull(cached);
+        Assert.True(cached.Duplicate);
+        Assert.False(cached.AckConfirmed);
+        Assert.Equal(12, cached.LatencyMs);
+        Assert.Contains("not resent", cached.Message!, StringComparison.Ordinal);
+
+        var stranger = ledger.GetCached("req-unconfirmed", context with { AuthToken = "other" });
+        Assert.NotNull(stranger);
+        Assert.False(stranger.Success);
+    }
+
+    [Fact]
     public void FailedAction_IsNotCached()
     {
         var ledger = new RequestLedger();

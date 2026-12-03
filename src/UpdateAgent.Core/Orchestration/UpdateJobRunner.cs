@@ -203,6 +203,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             };
 
             await PersistAsync(context, cancellationToken);
+            // 런루프가 시작되면 context.State가 곧 Scanning으로 바뀔 수 있다. 응답은
+            // 시작 시점의 일관된 스냅샷을 반환해 호출자가 상태를 오판하지 않게 한다.
+            var startedSummary = context.ToSummary();
             StartRunLoop(context);
             _logger.LogInformation("작업 시작: {JobId}", jobId);
 
@@ -210,7 +213,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             {
                 Started = true,
                 Preflight = preflight,
-                Job = context.ToSummary(),
+                Job = startedSummary,
                 Message = "업데이트 작업을 시작했습니다.",
             };
         }
@@ -300,8 +303,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.Message = "중단된 업데이트 작업을 재개합니다.";
             await PersistAsync(context, cancellationToken);
 
+            // StartRunLoop가 백그라운드에서 상태를 변경하기 전에 응답 스냅샷을 만든다.
+            // 그렇지 않으면 재개 직후 반환 상태가 Pending/Scanning 사이에서 흔들린다.
+            var resumedSummary = context.ToSummary();
             StartRunLoop(context);
-            return context.ToSummary();
+            return resumedSummary;
         }
         finally
         {
@@ -409,13 +415,18 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             _manualPause = false;
             _pauseReason = PauseReason.None;
 
-            try
+            if (force)
             {
-                await _reboot.CancelRebootAsync(CancellationToken.None);
-            }
-            catch
-            {
-                // 예약된 재부팅이 없으면 실패한다. 무시한다.
+                // shutdown.exe /a는 이 PC의 모든 예약 종료/재부팅을 취소한다.
+                // 일반 취소가 예약 전원까지 지우지 않도록 강제 중단에서만 호출한다.
+                try
+                {
+                    await _reboot.CancelRebootAsync(CancellationToken.None);
+                }
+                catch
+                {
+                    // 예약된 재부팅이 없으면 실패한다. 무시한다.
+                }
             }
 
             try

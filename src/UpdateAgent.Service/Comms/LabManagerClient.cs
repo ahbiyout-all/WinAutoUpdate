@@ -41,6 +41,17 @@ public sealed class LabManagerClient
     /// <summary>가장 최근 체크인 실패 시각. 성공 시 null로 초기화된다.</summary>
     public DateTimeOffset? LastFailureAt { get; private set; }
 
+    /// <summary>
+    /// 서버 시각과 로컬 시각의 차이. 명령 만료 판정은 로컬 시계가 아니라
+    /// 이 오프셋을 적용한 서버 기준 시각을 사용한다.
+    /// </summary>
+    public TimeSpan ServerTimeOffset { get; private set; }
+
+    /// <summary>서버 응답 시각과 현재 로컬 시각의 차이를 계산한다.</summary>
+    public static TimeSpan ComputeServerTimeOffset(
+        DateTimeOffset serverTime,
+        DateTimeOffset localNow) => serverTime - localNow;
+
     /// <summary>설정값을 요청에 안전하게 쓸 수 있는 기본 주소로 정규화한다. 사용자 정보는 제거하지 않고 거부한다.</summary>
     public static bool TryCreateBaseAddress(string? value, out Uri? baseAddress)
     {
@@ -122,6 +133,9 @@ public sealed class LabManagerClient
             if (result is not null)
             {
                 LastSuccess = DateTimeOffset.Now;
+                // 응답의 ServerTime은 서버가 요청을 처리한 시각이다. 네트워크 지연만큼
+                // 오차가 있지만, 로컬 시계가 크게 틀어진 경우보다 안전하다.
+                ServerTimeOffset = ComputeServerTimeOffset(result.ServerTime, DateTimeOffset.Now);
             }
 
             return result;

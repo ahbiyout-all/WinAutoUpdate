@@ -7,6 +7,10 @@ namespace WinAutoUpdate.PowerController.Core.Data;
 /// <summary>RFC-4180 CSV 교실 명단 파서(UTF-8 BOM, 열 별칭, 잘못된 IPv4 제외).</summary>
 public static class LabRosterParser
 {
+    /// <summary>관리자 API가 한 번에 받는 명단 상한(서버 자원/응답 크기 보호).</summary>
+    public const int MaxCsvLength = 1_000_000;
+    public const int MaxRows = 200;
+
     private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["seat"] = "seat_no", ["seat_no"] = "seat_no",

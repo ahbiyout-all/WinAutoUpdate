@@ -329,8 +329,39 @@ public sealed class LabStore
     {
         // 대소문자만 다른 hostname 재등록은 별도 PC가 아니라 같은 PC로 저장한다.
         var canonicalId = AgentIdGuard.Canonical(agent.AgentId);
-        agent = agent with { AgentId = canonicalId };
-        telemetry = telemetry with { AgentId = canonicalId };
+        // 체크인 본문은 클라이언트 입력이다. DB/대시보드가 큰 문자열로 팽창하지 않도록
+        // 저장 직전에 한 번 더 길이를 제한한다(핸들러 검증을 우회하는 호출부 방어).
+        agent = agent with
+        {
+            AgentId = canonicalId,
+            MachineName = TextGuard.Truncate(agent.MachineName, TextGuard.MaxLabelLength),
+            AgentVersion = TextGuard.Truncate(agent.AgentVersion, 32),
+            SupportedCommandTypes = (agent.SupportedCommandTypes ?? [])
+                .Distinct()
+                .Take(64)
+                .ToList(),
+            IpAddress = agent.IpAddress is null
+                ? null
+                : TextGuard.Truncate(agent.IpAddress, 64),
+            MacAddresses = (agent.MacAddresses ?? [])
+                .Where(mac => !string.IsNullOrWhiteSpace(mac))
+                .Take(32)
+                .Select(mac => TextGuard.Truncate(mac, 64))
+                .ToList(),
+            ConfigFingerprint = agent.ConfigFingerprint is null
+                ? null
+                : TextGuard.Truncate(agent.ConfigFingerprint, 128),
+        };
+        telemetry = telemetry with
+        {
+            AgentId = canonicalId,
+            CurrentPhase = telemetry.CurrentPhase is null
+                ? null
+                : TextGuard.Truncate(telemetry.CurrentPhase, TextGuard.MaxLabelLength),
+            LastError = telemetry.LastError is null
+                ? null
+                : TextGuard.Truncate(telemetry.LastError, TextGuard.MaxAuditTextLength),
+        };
 
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
@@ -369,6 +400,29 @@ public sealed class LabStore
         settingCommand.CommandText = "DELETE FROM settings WHERE key = $key;";
         settingCommand.Parameters.AddWithValue("$key", "agent-policy:" + canonicalId);
         await settingCommand.ExecuteNonQueryAsync(cancellationToken);
+
+        // 폐기/재이미징된 PC의 미전달 명령이 같은 ID로 다시 등록된 PC에 실행되지 않게 한다.
+        await using var commandCleanup = connection.CreateCommand();
+        commandCleanup.CommandText = """
+            DELETE FROM commands
+            WHERE agent_id = $id AND status IN ($pending, $delivered);
+            """;
+        commandCleanup.Parameters.AddWithValue("$id", canonicalId);
+        commandCleanup.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+        commandCleanup.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+        await commandCleanup.ExecuteNonQueryAsync(cancellationToken);
+
+        // 아직 발송되지 않은 단계적 롤아웃도 취소한다. 그대로 두면 같은 ID로
+        // 재등록된 PC에 예약된 StartJob이 나중에 발급될 수 있다.
+        await using var rolloutCleanup = connection.CreateCommand();
+        rolloutCleanup.CommandText = """
+            UPDATE job_rollout
+            SET cancelled_at = $now
+            WHERE agent_id = $id AND dispatched_at IS NULL AND cancelled_at IS NULL;
+            """;
+        rolloutCleanup.Parameters.AddWithValue("$id", canonicalId);
+        rolloutCleanup.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
+        await rolloutCleanup.ExecuteNonQueryAsync(cancellationToken);
         return deleted;
     }
 
@@ -385,34 +439,51 @@ public sealed class LabStore
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var info = UpdateAgentJson.Deserialize<AgentInfo>(reader.GetString(0));
-            var telemetry = UpdateAgentJson.Deserialize<AgentTelemetry>(reader.GetString(1));
-            if (info is null || telemetry is null) continue;
-            info = ToUtc(info);
-            telemetry = ToUtc(telemetry) with { LoggedOnUsers = [] };
-
-            var lastSeen = DateTimeOffset.TryParse(reader.GetString(2), out var parsed)
-                ? parsed.ToUniversalTime()
-                : info.LastSeen;
-
-            results.Add(new AgentRecord
-            {
-                Agent = info,
-                Telemetry = telemetry,
-                LastSeen = lastSeen,
-                Online = UtcTimestamps.Now - lastSeen < TimeSpan.FromSeconds(_onlineThresholdSeconds),
-            });
+            var record = ReadAgent(reader);
+            if (record is not null) results.Add(record);
         }
 
         return results;
     }
 
+    /// <summary>단일 에이전트만 조회한다. 체크인마다 전체 목록을 읽지 않도록 직접 SQL을 사용한다.</summary>
     public async Task<AgentRecord?> GetAgentAsync(string agentId, CancellationToken cancellationToken = default)
     {
         var canonicalId = AgentIdGuard.Canonical(agentId);
-        var agents = await GetAgentsAsync(cancellationToken);
-        return agents.FirstOrDefault(a =>
-            string.Equals(a.Agent.AgentId, canonicalId, StringComparison.OrdinalIgnoreCase));
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT info_json, telemetry_json, last_seen FROM agents
+            WHERE agent_id = $id COLLATE NOCASE
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$id", canonicalId);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        return ReadAgent(reader);
+    }
+
+    private AgentRecord? ReadAgent(SqliteDataReader reader)
+    {
+        var info = UpdateAgentJson.Deserialize<AgentInfo>(reader.GetString(0));
+        var telemetry = UpdateAgentJson.Deserialize<AgentTelemetry>(reader.GetString(1));
+        if (info is null || telemetry is null) return null;
+
+        info = ToUtc(info);
+        telemetry = ToUtc(telemetry) with { LoggedOnUsers = [] };
+
+        var lastSeen = DateTimeOffset.TryParse(reader.GetString(2), out var parsed)
+            ? parsed.ToUniversalTime()
+            : info.LastSeen;
+
+        return new AgentRecord
+        {
+            Agent = info,
+            Telemetry = telemetry,
+            LastSeen = lastSeen,
+            Online = UtcTimestamps.Now - lastSeen < TimeSpan.FromSeconds(_onlineThresholdSeconds),
+        };
     }
 
     public async Task<int> CountAgentsAsync(CancellationToken cancellationToken = default)
@@ -432,6 +503,8 @@ public sealed class LabStore
         CancellationToken cancellationToken = default,
         string? correlationId = null)
     {
+        // 상세는 에이전트 입력이다. null 항목/과도한 문자열이 대시보드와 DB에 들어가지 않게 한다.
+        detail = JobDetailGuard.Sanitize(detail);
         var canonicalId = AgentIdGuard.Canonical(detail.Summary.AgentId);
         var summary = ToUtc(detail.Summary with { AgentId = canonicalId });
         detail = ToUtc(detail with { Summary = detail.Summary with { AgentId = canonicalId } });
@@ -793,6 +866,126 @@ public sealed class LabStore
         return results;
     }
 
+    /// <summary>
+    /// 같은 PC에 새 예약 전원 명령을 발급할 때 이전 미전달 명령을 대체한다.
+    /// Apply/Clear가 순서대로 쌓여 오래된 규칙이 나중에 적용되는 것을 막는다.
+    /// </summary>
+    public Task<int> SupersedePendingCommandsAsync(
+        string agentId,
+        IEnumerable<CommandType> types,
+        CancellationToken cancellationToken = default) =>
+        RejectPendingCommandsAsync(
+            agentId, types, "새 예약 전원 명령으로 대체됨", cancellationToken);
+
+    /// <summary>
+    /// 아직 전달되지 않았거나 결과가 확정되지 않은 특정 타입 명령을 거부한다.
+    /// 에이전트가 지원하지 않는 새 명령을 계속 재전송해 체크인 응답 전체가
+    /// 역직렬화 실패하는 것을 막는다.
+    /// </summary>
+    public async Task<int> RejectPendingCommandsAsync(
+        string agentId,
+        IEnumerable<CommandType> types,
+        string message,
+        CancellationToken cancellationToken = default)
+    {
+        var typeList = types.Distinct().ToArray();
+        if (typeList.Length == 0) return 0;
+
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        var typeParameters = string.Join(", ", typeList.Select((_, index) => $"$type{index}"));
+        command.CommandText = $"""
+            UPDATE commands
+            SET status = $rejected, result_message = $message, completed_at = $now
+            WHERE agent_id = $agent COLLATE NOCASE
+              AND status IN ($pending, $delivered)
+              AND type IN ({typeParameters});
+            """;
+        command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+        command.Parameters.AddWithValue("$rejected", (int)CommandStatus.Rejected);
+        command.Parameters.AddWithValue("$message", TextGuard.Truncate(message, TextGuard.MaxAuditTextLength));
+        command.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
+        command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+        command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+        for (var i = 0; i < typeList.Length; i++)
+        {
+            command.Parameters.AddWithValue($"$type{i}", (int)typeList[i]);
+        }
+
+        return await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 아직 전달되지 않았거나 결과가 확정되지 않은 StartJob 명령을 작업 ID로 찾아 거부한다.
+    /// 시작 전 작업을 취소했을 때 에이전트가 뒤늦게 업데이트를 시작하는 것을 막는다.
+    /// </summary>
+    public async Task<int> RejectPendingStartJobCommandsAsync(
+        string jobId,
+        string agentId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!TextGuard.IsSafeIdentifier(jobId)) return 0;
+
+        await using var connection = await OpenAsync(cancellationToken);
+        var commandIds = new List<string>();
+        await using (var select = connection.CreateCommand())
+        {
+            select.CommandText = """
+                SELECT command_id, payload_json FROM commands
+                WHERE agent_id = $agent COLLATE NOCASE
+                  AND type = $type
+                  AND status IN ($pending, $delivered);
+                """;
+            select.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+            select.Parameters.AddWithValue("$type", (int)CommandType.StartJob);
+            select.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+            select.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                StartJobCommandPayload? payload;
+                try
+                {
+                    payload = UpdateAgentJson.Deserialize<StartJobCommandPayload>(reader.GetString(1));
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+
+                if (string.Equals(payload?.JobId, jobId, StringComparison.OrdinalIgnoreCase))
+                {
+                    commandIds.Add(reader.GetString(0));
+                }
+            }
+        }
+
+        if (commandIds.Count == 0) return 0;
+
+        await using var update = connection.CreateCommand();
+        update.CommandText = """
+            UPDATE commands
+            SET status = $rejected, result_message = $message, completed_at = $now
+            WHERE command_id = $id AND status IN ($pending, $delivered);
+            """;
+        update.Parameters.AddWithValue("$rejected", (int)CommandStatus.Rejected);
+        update.Parameters.AddWithValue("$message", "작업이 시작 전에 취소됨");
+        update.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
+        update.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+        update.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+        var idParameter = update.Parameters.Add("$id", SqliteType.Text);
+
+        var changed = 0;
+        foreach (var commandId in commandIds)
+        {
+            idParameter.Value = commandId;
+            changed += await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return changed;
+    }
+
     /// <summary>실제로 상태가 바뀐(유효한) 명령 ID 집합을 반환한다.</summary>
     public async Task<IReadOnlySet<string>> CompleteCommandResultsAsync(
         string agentId,
@@ -828,7 +1021,8 @@ public sealed class LabStore
         foreach (var result in results)
         {
             statusParam.Value = (int)(result.Success ? CommandStatus.Succeeded : CommandStatus.Failed);
-            messageParam.Value = result.Message;
+            // 결과 메시지는 에이전트 입력이다. DB/감사 로그가 큰 문자열로 팽창하지 않게 제한한다.
+            messageParam.Value = TextGuard.Truncate(result.Message, TextGuard.MaxAuditTextLength);
             idParam.Value = result.CommandId;
             if (await command.ExecuteNonQueryAsync(cancellationToken) > 0)
             {
@@ -1090,7 +1284,9 @@ public sealed class LabStore
             insert.Parameters.AddWithValue("$payload", row.Payload);
             insert.Parameters.AddWithValue("$issued", "system");
             insert.Parameters.AddWithValue("$created", stamp);
-            insert.Parameters.AddWithValue("$expires", UtcTimestamps.Format(reference.AddHours(12)));
+            insert.Parameters.AddWithValue(
+                "$expires",
+                UtcTimestamps.Format(CommandPolicy.ExpiresAt(CommandType.StartJob, reference)));
             await insert.ExecuteNonQueryAsync(cancellationToken);
 
             await using var audit = connection.CreateCommand();
@@ -1539,12 +1735,24 @@ public sealed class LabStore
         var reference = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
+        // 예약 전원은 "원하는 상태"이므로 아직 유효한 미전달 명령은 나이와 무관하게 보존한다.
+        // 새 명령을 발급할 때 이전 미전달 명령을 Rejected로 대체하므로 무한히 쌓이지 않는다.
+        // 이미 만료된 예약 명령은 배달될 수 없으므로 정상적으로 정리한다.
         command.CommandText = """
-            DELETE FROM commands WHERE created_at < $commandCutoff;
+            DELETE FROM commands
+            WHERE created_at < $commandCutoff
+              AND NOT (type IN ($applyPower, $clearPower)
+                       AND status IN ($pending, $delivered)
+                       AND expires_at > $now);
             DELETE FROM audit WHERE ts < $auditCutoff;
             """;
         command.Parameters.AddWithValue("$commandCutoff", UtcTimestamps.Format(reference.AddDays(-7)));
         command.Parameters.AddWithValue("$auditCutoff", UtcTimestamps.Format(reference.AddDays(-30)));
+        command.Parameters.AddWithValue("$now", UtcTimestamps.Format(reference));
+        command.Parameters.AddWithValue("$applyPower", (int)CommandType.ApplyPowerSchedule);
+        command.Parameters.AddWithValue("$clearPower", (int)CommandType.ClearPowerSchedule);
+        command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+        command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
