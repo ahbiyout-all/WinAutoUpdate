@@ -39,7 +39,7 @@ public sealed class Release0147TokenAndIpTests
         Assert.Contains("$LabManagerUrl = \"http://$($found[0]):5080\"", text);
         Assert.Contains("LabManagerUrl=__URL__", text);
         Assert.Contains("agent-install.ini uses an IP-based LabManager URL", text);
-        Assert.Contains("Hashes and metadata only: no token value is ever written to this report.", text);
+        Assert.Contains("file hashes and metadata only", text);
     }
 
     [Fact]

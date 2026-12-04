@@ -1,5 +1,9 @@
 # UpdateAgent 설치 프로그램 (Inno Setup)
 
+> **v0.1.54부터 앱의 토큰 인증이 제거되었습니다.** 아래 문서에 남아 있는 토큰 관련 절차/옵션 설명은
+> 과거 버전(v0.1.53 이하)의 기록이며 현재 버전에는 적용되지 않습니다. 현재 버전은 `/AgentTokenFile`,
+> `/LabManagerTokenFile`, 내장 토큰 없이 LabManager URL만으로 설치합니다.
+
 이 문서는 Windows PC에 UpdateAgent를 배포하는 공식 설치 프로그램 설계와 사용법을 정리합니다.
 Inno Setup 6 기반 설치 프로그램이 **권장 방식**이며, 기존 WiX MSI는 대안으로 유지됩니다.
 

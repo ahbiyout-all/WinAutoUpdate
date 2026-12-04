@@ -3,45 +3,40 @@
 Runs a bounded synthetic 50-PC check-in load rehearsal against a real LabManager instance.
 
 .DESCRIPTION
-This script sends real POST /api/agents/checkin requests with the real agent token
-header and camelCase DTO shape used by UpdateAgent.Service. It is a synthetic load
-test: virtual agent IDs are generated locally and no student PC is installed or
-controlled. It never proves a real-PC pilot.
+This script sends real POST /api/agents/checkin requests with the camelCase DTO
+shape used by UpdateAgent.Service. It is a synthetic load test: virtual agent IDs
+are generated locally and no student PC is installed or controlled. It never
+proves a real-PC pilot.
 
-Token values are never accepted as parameters. Only token FILE PATHS are accepted;
-the first line of each file is read, normalized and validated. Placeholder, empty,
-too-short or unreadable token files fail closed. Token values are never written to
-URLs, console output, the report or any created artifact.
+The app has no token authentication, so no secret is read or written.
 
 By default GET /api/health must return 2xx before any load is generated.
--SkipPreflight bypasses only that network check; token validation still runs.
-With -AdminTokenFile the script also starts and cancels a small number of synthetic
-jobs through the real admin endpoints, and briefly opens/reopens the SSE stream
-at GET /api/admin/live. No feature-update policy is ever enabled.
+-SkipPreflight bypasses only that network check.
+The script also starts and cancels a small number of synthetic jobs through the
+real admin endpoints, and briefly opens/reopens the SSE stream at
+GET /api/admin/live. No feature-update policy is ever enabled.
 
-The UTF-8 (no BOM) JSON report records UTC time, product version, parameters
-without token values, status/latency/recovery statistics, sanitized failures and
-SHA-256 hashes of artifacts created before the report. Press Ctrl+C to cancel:
-the key press is converted into a cancellation request, in-flight HTTP requests
-receive the cancellation token and the script still writes a report. Non-zero
-exit codes: 1 = preflight/token/fatal/cancel, 2 = any HTTP 5xx, 3 = transport
-failures above the documented threshold, 4 = success rate below the documented
-threshold or an authentication/throttling failure.
-
-.EXAMPLE
-.\scripts\load-rehearsal.ps1 -AgentTokenFile .\secure\agent-token.txt
+The UTF-8 (no BOM) JSON report records UTC time, product version, parameters,
+status/latency/recovery statistics, sanitized failures and SHA-256 hashes of
+artifacts created before the report. Press Ctrl+C to cancel: the key press is
+converted into a cancellation request, in-flight HTTP requests receive the
+cancellation token and the script still writes a report. Non-zero exit codes:
+1 = preflight/fatal/cancel, 2 = any HTTP 5xx, 3 = transport failures above the
+documented threshold, 4 = success rate below the documented threshold or an
+authentication/throttling failure.
 
 .EXAMPLE
-.\scripts\load-rehearsal.ps1 -LabManagerUrl http://192.168.0.10:5080 -AgentTokenFile .\secure\agent-token.txt -AgentCount 50 -DurationSeconds 30 -IntervalSeconds 5 -OutputPath .\deploy\load-rehearsal\report.json
+.\scripts\load-rehearsal.ps1
 
 .EXAMPLE
-.\scripts\load-rehearsal.ps1 -AgentTokenFile .\secure\agent-token.txt -AdminTokenFile .\secure\admin-token.txt -MaxConcurrency 10 -SkipPreflight
+.\scripts\load-rehearsal.ps1 -LabManagerUrl http://192.168.0.10:5080 -AgentCount 50 -DurationSeconds 30 -IntervalSeconds 5 -OutputPath .\deploy\load-rehearsal\report.json
+
+.EXAMPLE
+.\scripts\load-rehearsal.ps1 -MaxConcurrency 10 -SkipPreflight
 #>
 [CmdletBinding()]
 param(
     [string]$LabManagerUrl = 'http://127.0.0.1:5080',
-    [string]$AgentTokenFile,
-    [string]$AdminTokenFile,
     [ValidateRange(1, 200)]
     [int]$AgentCount = 50,
     [ValidateRange(5, 600)]
@@ -62,15 +57,11 @@ Add-Type -AssemblyName System.Net.Http
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $rehearsalVersion = '1.0'
-$minTokenLength = 8
 $maxTransportFailurePercent = 5
 $minSuccessPercent = 95
 $maxFailureRecords = 50
 $maxAdminJobTargets = 2
 
-if ([string]::IsNullOrWhiteSpace($AgentTokenFile)) {
-    throw 'AgentTokenFile is required and must be a file path, never a token value.'
-}
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
     $OutputPath = Join-Path $repoRoot 'deploy\load-rehearsal\load-rehearsal-report.json'
 }
@@ -80,8 +71,6 @@ if (-not (Test-Path -LiteralPath $reportDir -PathType Container)) {
     New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
 }
 
-$script:agentToken = ''
-$script:adminToken = ''
 $script:statusCounts = [ordered]@{}
 $script:agentStates = @()
 $script:failureRecords = New-Object 'System.Collections.Generic.List[object]'
@@ -112,43 +101,9 @@ function Get-SafeMessage {
 
     $text = [string]$Message
     if ([string]::IsNullOrWhiteSpace($text)) { return 'unknown error' }
-    foreach ($secret in @($script:agentToken, $script:adminToken)) {
-        if (-not [string]::IsNullOrEmpty($secret)) {
-            $text = $text.Replace($secret, '[redacted]')
-        }
-    }
-    $text = [regex]::Replace($text, '(?i)(X-(?:Agent|Admin)-Token\s*[:=]\s*)[^\s,;]+', '$1[redacted]')
     $text = [regex]::Replace($text, '[\r\n\t]+', ' ')
     if ($text.Length -gt 240) { $text = $text.Substring(0, 240) + '...' }
     return $text
-}
-
-function Get-TokenFromFile {
-    param(
-        [string]$Path,
-        [string]$Label
-    )
-
-    $full = [IO.Path]::GetFullPath($Path)
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
-        throw "$Label token file not found: $full"
-    }
-    # The server reads only the first line. Never read the whole token file.
-    $firstLine = @(Get-Content -LiteralPath $full -TotalCount 1)
-    if ($firstLine.Count -eq 0) { $firstLine = @('') }
-    $value = ([string]$firstLine[0]).TrimStart([char]0xFEFF).Trim()
-    if ([string]::IsNullOrWhiteSpace($value)) {
-        throw "$Label token file is empty: $full"
-    }
-    $lower = $value.ToLowerInvariant()
-    if ($lower.StartsWith('change-me-') -or
-        ($lower.StartsWith('sample-') -and $lower.EndsWith('-replace-before-pilot'))) {
-        throw "$Label token is a default/sample placeholder. Generate a real token before the rehearsal."
-    }
-    if ($value.Length -lt $minTokenLength) {
-        throw "$Label token is too short (minimum $minTokenLength characters): $full"
-    }
-    return $value
 }
 
 function Get-ProductVersion {
@@ -231,10 +186,8 @@ function Write-InputsArtifact {
             maxConcurrency = $MaxConcurrency
             requestTimeoutSeconds = $RequestTimeoutSeconds
             skipPreflight = [bool]$SkipPreflight
-            agentTokenFile = $AgentTokenFile
-            adminTokenFile = if ([string]::IsNullOrWhiteSpace($AdminTokenFile)) { '' } else { $AdminTokenFile }
         }
-        secretHandling = 'Token values are read from the first line of each file and are not stored in this artifact.'
+        secretHandling = 'No token authentication is used.'
     }
     $json = $inputs | ConvertTo-Json -Depth 8
     [IO.File]::WriteAllText($inputsPath, $json + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
@@ -391,7 +344,6 @@ function Start-CheckInTask {
     $requestCts = New-RequestCts -Milliseconds ($RequestTimeoutSeconds * 1000) -ParentToken $CancelToken
     $request = New-Object System.Net.Http.HttpRequestMessage -ArgumentList @([System.Net.Http.HttpMethod]::Post, $Url)
     $request.Content = New-Object System.Net.Http.StringContent -ArgumentList @($JsonBody, [Text.Encoding]::UTF8, 'application/json')
-    $request.Headers.Add('X-Agent-Token', $script:agentToken)
     try {
         $task = $script:client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $requestCts.Source.Token)
         return [pscustomobject]@{
@@ -492,7 +444,6 @@ function Invoke-AdminJson {
         if (-not [string]::IsNullOrEmpty($JsonBody)) {
             $request.Content = New-Object System.Net.Http.StringContent -ArgumentList @($JsonBody, [Text.Encoding]::UTF8, 'application/json')
         }
-        $request.Headers.Add('X-Admin-Token', $script:adminToken)
         $response = $script:client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $requestCts.Source.Token).GetAwaiter().GetResult()
         try {
             $statusCode = [int]$response.StatusCode
@@ -527,7 +478,6 @@ function Get-LiveSnapshot {
     $response = $null
     try {
         $request = New-Object System.Net.Http.HttpRequestMessage -ArgumentList @([System.Net.Http.HttpMethod]::Get, $Url)
-        $request.Headers.Add('X-Admin-Token', $script:adminToken)
         $accept = New-Object System.Net.Http.Headers.MediaTypeWithQualityHeaderValue -ArgumentList 'text/event-stream'
         $request.Headers.Accept.Add($accept)
         $response = $script:client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $requestCts.Source.Token).GetAwaiter().GetResult()
@@ -567,16 +517,13 @@ function Invoke-AdminChecks {
     )
 
     $result = [ordered]@{
-        status = 'skipped'
-        reason = 'Admin token file was not supplied.'
+        status = 'attempted'
+        reason = ''
         startStatusCode = 0
         startedJobs = 0
         cancelledJobs = 0
         errors = @()
     }
-    if ([string]::IsNullOrEmpty($script:adminToken)) { return [pscustomobject]$result }
-    $result.status = 'attempted'
-    $result.reason = ''
 
     $startBody = [ordered]@{
         agentIds = @($TargetAgentIds)
@@ -623,8 +570,8 @@ function Invoke-LiveChecks {
     )
 
     $result = [ordered]@{
-        status = 'skipped'
-        reason = 'Admin token file was not supplied; GET /api/admin/live requires X-Admin-Token.'
+        status = 'attempted'
+        reason = ''
         firstStatusCode = 0
         secondStatusCode = 0
         firstSnapshotSeen = $false
@@ -632,9 +579,6 @@ function Invoke-LiveChecks {
         reconnectVerified = $false
         errors = @()
     }
-    if ([string]::IsNullOrEmpty($script:adminToken)) { return [pscustomobject]$result }
-    $result.status = 'attempted'
-    $result.reason = ''
 
     $url = $BaseUrl + '/api/admin/live'
     $first = Get-LiveSnapshot -Url $url -CancelToken $CancelToken
@@ -708,10 +652,8 @@ function Write-RehearsalReport {
             maxConcurrency = $MaxConcurrency
             requestTimeoutSeconds = $RequestTimeoutSeconds
             skipPreflight = [bool]$SkipPreflight
-            agentTokenFile = $AgentTokenFile
-            adminTokenFile = if ([string]::IsNullOrWhiteSpace($AdminTokenFile)) { '' } else { $AdminTokenFile }
         }
-        secretHandling = 'Token values were read from the first line of each file and are not stored in URLs, console output, this report or created artifacts.'
+        secretHandling = 'No token authentication is used.'
         preflight = if ($null -eq $Preflight) { [ordered]@{ status = 'skipped'; statusCode = 0; message = 'No preflight was attempted.' } } else { $Preflight }
         counts = [ordered]@{
             requestedAgents = $AgentCount
@@ -800,17 +742,10 @@ $script:cancelKeyHandler = {
 
 try {
     $baseUrl = Get-SafeBaseUrl -Url $LabManagerUrl
-    $script:agentToken = Get-TokenFromFile -Path $AgentTokenFile -Label 'Agent'
-    if (-not [string]::IsNullOrWhiteSpace($AdminTokenFile)) {
-        $script:adminToken = Get-TokenFromFile -Path $AdminTokenFile -Label 'Admin'
-        if ($script:adminToken -eq $script:agentToken) {
-            throw 'Admin and agent token files contain the same value; they must be distinct.'
-        }
-    }
     $script:artifacts = @(Write-InputsArtifact -BaseUrl $baseUrl -RunStatus 'running')
 
     if ($SkipPreflight) {
-        $preflight = [pscustomobject]@{ status = 'skipped'; statusCode = 0; message = 'Preflight was skipped by request; token validation still ran.' }
+        $preflight = [pscustomobject]@{ status = 'skipped'; statusCode = 0; message = 'Preflight was skipped by request.' }
         Write-Host 'Preflight skipped by request.'
     }
     else {

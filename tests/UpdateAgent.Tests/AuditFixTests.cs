@@ -3,7 +3,6 @@ using UpdateAgent.Core.Policy;
 using UpdateAgent.Core.Windows;
 using UpdateAgent.LabManager.Storage;
 using UpdateAgent.Service.Configuration;
-using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 
@@ -14,27 +13,6 @@ public sealed class AuditFixTests
 {
     private static readonly OsInfo Windows11Pro =
         WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("change-me-agent-token")]
-    [InlineData("CHANGE-ME-ADMIN-TOKEN")]
-    [InlineData("sample-agent-token-replace-before-pilot")]
-    [InlineData("sample-admin-token-replace-before-pilot")]
-    public void PlaceholderTokens_AreRejected(string? token)
-    {
-        Assert.True(UpdateAgentConstants.IsPlaceholderToken(token));
-    }
-
-    [Theory]
-    [InlineData("x9K2mP7vT4qR8nW1zB6d")]
-    [InlineData("aB3dE7gJ9kL2mN5pQ8sT1vX4z")]
-    public void RealTokens_AreAccepted(string token)
-    {
-        Assert.False(UpdateAgentConstants.IsPlaceholderToken(token));
-    }
 
     [Fact]
     public void WithoutFeatureUpdates_ClearsBothFeatureFields()

@@ -10,9 +10,6 @@ public sealed class AgentOptions
     /// <summary>교사 PC의 LabManager 주소. 비어 있으면 원격 관리를 사용하지 않는다.</summary>
     public string LabManagerUrl { get; set; } = UpdateAgentConstants.DefaultLabManagerUrl;
 
-    /// <summary>LabManager 에이전트 API 토큰. 파일럿 전 반드시 변경할 것.</summary>
-    public string AgentToken { get; set; } = UpdateAgentConstants.DefaultAgentToken;
-
     /// <summary>체크인 주기(초). 15초 미만은 허용하지 않는다.</summary>
     public int PollIntervalSeconds { get; set; } = 30;
 

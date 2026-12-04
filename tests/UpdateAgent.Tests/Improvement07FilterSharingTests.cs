@@ -93,8 +93,8 @@ public sealed class Improvement07FilterSharingTests
             Assert.Contains(SecretPatternDeclaration, source, StringComparison.Ordinal);
             var function = Slice(source, "function safeFilterParams", nextFunction);
             Assert.Contains("if (SENSITIVE_KEY_PATTERN.test(key)) continue;", function, StringComparison.Ordinal);
+            Assert.Contains("if (SENSITIVE_KEY_PATTERN.test(value)) continue;", function, StringComparison.Ordinal);
             Assert.Contains("if (value.length > FILTER_VALUE_MAX * 4) continue;", function, StringComparison.Ordinal);
-            Assert.Contains("if (adminToken && value === adminToken) continue;", function, StringComparison.Ordinal);
             Assert.Contains("safe.append(key, value);", function, StringComparison.Ordinal);
         }
 
@@ -161,7 +161,7 @@ public sealed class Improvement07FilterSharingTests
         Assert.DoesNotContain("history.pushState", app, StringComparison.Ordinal);
         Assert.Contains("params.delete('os')", write, StringComparison.Ordinal);
         Assert.Contains("params.set('os', osFilter)", write, StringComparison.Ordinal);
-        var wiring = Slice(app, "function wireEvents", "setupTokenDialog()");
+        var wiring = Slice(app, "function wireEvents", "setupUpdateDialog()");
         Assert.Contains("window.addEventListener('popstate'", wiring, StringComparison.Ordinal);
         Assert.Contains("applyDashboardFilters(readDashboardFilters(location.search), { writeUrl: false })", wiring, StringComparison.Ordinal);
         Assert.Contains("writeDashboardUrl();", Slice(app, "function renderOsFilter", "function updateDashboardFilterNotice"), StringComparison.Ordinal);

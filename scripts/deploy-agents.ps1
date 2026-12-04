@@ -5,28 +5,24 @@ Generates self-contained silent-install packages for student PCs from an invento
 .DESCRIPTION
 For each ComputerName in the CSV, creates <OutputDir>\<ComputerName>\ containing:
   - the Inno Agent setup executable
-  - agent-install.ini with the LabManager URL and the token file name
-  - the agent token file (referenced by the INI, never by a command line)
-  - install-agent.cmd, which runs the silent install and removes the token file
+  - agent-install.ini with the LabManager URL
+  - install-agent.cmd, which runs the silent install
 
 The installer reads agent-install.ini from its own folder, so no settings are
-passed on the command line. No token is ever placed on a command line.
+passed on the command line.
 The INI always carries an IP-based LabManager URL (http://<teacher-IP>:5080).
 Use -DiscoverLabManager to find the teacher PC on the local subnet, or pass
--LabManagerUrl explicitly. With -UseEmbeddedToken the token file is not copied
-and the INI contains only the LabManager URL; the installer uses its embedded
-first-install token.
+-LabManagerUrl explicitly.
 Generation is the default and performs
 no remote action apart from a preflight check of LabManager /api/health.
 Packages can be copied to each PC (USB/RDP) or wrapped by PsExec/WinRM.
 Use -ExecuteLocal to run one package on the current PC.
 
 Generation writes deploy\agents\deployment-report.json. The report contains
-file hashes and metadata only; it never contains the token value. -Verify reads
-that report and checks the generated files without changing or regenerating
-anything. -SkipPreflight bypasses only the generation health check; -Verify
-re-runs the live LabManager health check and the token file is always validated
-for every generated deployment.
+file hashes and metadata only. -Verify reads that report and checks the
+generated files without changing or regenerating anything. -SkipPreflight
+bypasses only the generation health check; -Verify re-runs the live LabManager
+health check.
 
 The generated report records the installer runtime mode. Default packages expect
 a self-contained installer. Pass -FrameworkDependent only when the setup exe was
@@ -56,19 +52,16 @@ Teacher PC base URL, for example http://192.168.0.10:5080. Required unless
 explicit URL; DNS aliases are not substituted.
 
 .EXAMPLE
-.\scripts\deploy-agents.ps1 -InventoryCsv .\scripts\agents.sample.csv -AgentTokenFile .\secure\agent-token.txt -LabManagerUrl http://192.168.0.10:5080
+.\scripts\deploy-agents.ps1 -InventoryCsv .\scripts\agents.sample.csv -LabManagerUrl http://192.168.0.10:5080
 
 .EXAMPLE
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -AgentTokenFile .\secure\agent-token.txt -LabManagerUrl http://192.168.0.10:5080 -ExecuteLocal -ComputerName STUDENT-01
-
-# Use the embedded first-install token when the setup exe was built with secrets.
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -LabManagerUrl http://192.168.0.10:5080
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -LabManagerUrl http://192.168.0.10:5080 -ExecuteLocal -ComputerName STUDENT-01
 
 # Find the teacher PC by TCP 5080 health check and write its IP into agent-install.ini.
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -DiscoverLabManager
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -DiscoverLabManager
 
 # Skip the remote health check for an offline staging run.
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -AgentTokenFile .\secure\agent-token.txt -LabManagerUrl http://192.168.0.10:5080 -SkipPreflight
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -LabManagerUrl http://192.168.0.10:5080 -SkipPreflight
 
 # Check an existing output folder against its report and re-run the health check.
 # No generated file is modified.
@@ -79,14 +72,10 @@ param(
     # Required for generation, not used by -Verify.
     [string]$InventoryCsv,
 
-    [string]$AgentTokenFile,
-
-    [switch]$UseEmbeddedToken,
-
     # Requires a framework-dependent installer and records the runtime prerequisite.
     [switch]$FrameworkDependent,
 
-    # Skips the LabManager /api/health check only; token validation still runs.
+    # Skips the LabManager /api/health check only.
     [switch]$SkipPreflight,
 
     # Find the LabManager IP from the local subnet when -LabManagerUrl is omitted.
@@ -168,33 +157,6 @@ function Get-InstallerRuntimeMode {
     if ($null -eq $property -or $null -eq $property.Value) { return 'unknown' }
     if ($property.Value -isnot [bool]) { return 'unknown' }
     return $(if ($property.Value) { 'self-contained' } else { 'framework-dependent' })
-}
-
-function Resolve-AgentTokenFile {
-    param([string]$Path)
-
-    $full = [IO.Path]::GetFullPath($Path)
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
-        throw "Agent token file not found: $full"
-    }
-    # The installer reads only the first line. Validate the same line here.
-    $firstLine = (Get-Content -LiteralPath $full -TotalCount 1)
-    if ($null -eq $firstLine) { $firstLine = '' }
-    $value = ([string]$firstLine).TrimStart([char]0xFEFF).Trim()
-    if ([string]::IsNullOrWhiteSpace($value)) {
-        throw "Agent token file is empty: $full"
-    }
-    $lower = $value.ToLowerInvariant()
-    if ($lower.StartsWith('change-me-') -or
-        ($lower.StartsWith('sample-') -and $lower.EndsWith('-replace-before-pilot'))) {
-        throw 'The agent token is a default/sample placeholder. Generate a real token before deployment.'
-    }
-    # 8 mirrors TokenGuard.MinimumLength; the installer applies the same rule.
-    $minimumTokenLength = 8
-    if ($value.Length -lt $minimumTokenLength) {
-        throw "Agent token is too short (minimum $minimumTokenLength characters): $full"
-    }
-    return $full
 }
 
 function Get-InstallerVersion {
@@ -473,44 +435,6 @@ function Invoke-DeploymentVerification {
             throw "$context install wrapper SHA-256 mismatch: $cmdName"
         }
 
-        $tokenPresentRaw = Get-RequiredReportValue -Object $entry -Name 'TokenPresent' -Context $context
-        $tokenPresent = $false
-        if (-not [bool]::TryParse([string]$tokenPresentRaw, [ref]$tokenPresent)) {
-            throw "$context has an invalid TokenPresent value: $tokenPresentRaw"
-        }
-        $tokenNameProperty = $entry.PSObject.Properties['TokenName']
-        $tokenName = ''
-        if ($null -ne $tokenNameProperty -and $null -ne $tokenNameProperty.Value) {
-            $tokenName = [string]$tokenNameProperty.Value
-        }
-        $tokenShaProperty = $entry.PSObject.Properties['TokenSha256']
-        $tokenSha = ''
-        if ($null -ne $tokenShaProperty -and $null -ne $tokenShaProperty.Value) {
-            $tokenSha = ([string]$tokenShaProperty.Value).ToLowerInvariant()
-        }
-
-        if ($tokenPresent) {
-            if ([string]::IsNullOrWhiteSpace($tokenName)) {
-                throw "$context is marked TokenPresent but has no TokenName."
-            }
-            if ([string]::IsNullOrWhiteSpace($tokenSha)) {
-                throw "$context is marked TokenPresent but has no TokenSha256."
-            }
-            $actualTokenSha = Get-FileSha256 -Path (Join-Path $packageDir $tokenName)
-            if (-not [string]::Equals($actualTokenSha, $tokenSha, [StringComparison]::Ordinal)) {
-                throw "$context token file SHA-256 mismatch: $tokenName"
-            }
-        }
-        else {
-            if (-not [string]::IsNullOrWhiteSpace($tokenSha)) {
-                throw "$context uses an embedded token but records a TokenSha256."
-            }
-            $absentTokenName = 'agent-token.txt'
-            if (-not [string]::IsNullOrWhiteSpace($tokenName)) { $absentTokenName = $tokenName }
-            if (Test-Path -LiteralPath (Join-Path $packageDir $absentTokenName) -PathType Leaf) {
-                throw "$context uses an embedded token but contains a token file: $absentTokenName"
-            }
-        }
     }
 
     $versionProperty = $report.PSObject.Properties['InstallerVersion']
@@ -541,13 +465,6 @@ if ($Verify) {
     }
     Invoke-DeploymentVerification -ReportPath (Join-Path $OutputDir 'deployment-report.json')
     return
-}
-
-if ($UseEmbeddedToken -and -not [string]::IsNullOrWhiteSpace($AgentTokenFile)) {
-    throw 'Use either -AgentTokenFile or -UseEmbeddedToken, not both.'
-}
-if ((-not $UseEmbeddedToken) -and [string]::IsNullOrWhiteSpace($AgentTokenFile)) {
-    throw 'Specify -AgentTokenFile, or -UseEmbeddedToken when the installer has a first-install token.'
 }
 
 if ($ExecuteLocal) { Assert-Administrator }
@@ -666,11 +583,6 @@ $runtimeRequirement = switch ($installerRuntimeMode) {
     default { '확인 불가' }
 }
 
-$tokenPath = $null
-if (-not $UseEmbeddedToken) {
-    $tokenPath = Resolve-AgentTokenFile -Path $AgentTokenFile
-}
-
 # Fail closed before creating the output directory or any package.
 $preflightPerformed = -not $SkipPreflight
 if ($preflightPerformed) {
@@ -690,14 +602,7 @@ if errorlevel 1 (
 
 set "PKG=%~dp0"
 set "SETUP=%PKG%__SETUP__"
-set "TOKEN=%PKG%agent-token.txt"
 set "CONFIG=%PKG%agent-install.ini"
-set "UPGRADE=0"
-set "UPGRADE_FLAG="
-if /i "%~1"=="/Upgrade" (
-  set "UPGRADE=1"
-  set "UPGRADE_FLAG=/AgentTokenFile="
-)
 
 if not exist "%SETUP%" (
   echo [UpdateAgent] Installer not found: %SETUP%
@@ -707,25 +612,13 @@ if not exist "%CONFIG%" (
   echo [UpdateAgent] Install config not found: %CONFIG%
   exit /b 2
 )
-__TOKEN_BLOCK__
 echo [UpdateAgent] Installing Agent for __PC__
 echo [UpdateAgent] Settings: %CONFIG%
-"%SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART !UPGRADE_FLAG!
+"%SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 if errorlevel 1 (
-  echo [UpdateAgent] Install failed with code !ERRORLEVEL!. Token file kept for retry.
+  echo [UpdateAgent] Install failed with code !ERRORLEVEL!.
   echo [UpdateAgent] Setup log: %TEMP%\Setup Log ^<date^>.txt
   exit /b 3
-)
-
-if exist "%TOKEN%" (
-  del /f /q "%TOKEN%" >nul 2>&1
-  if exist "%TOKEN%" (
-    echo [UpdateAgent] Install complete but could not remove token file: %TOKEN%
-    exit /b 5
-  )
-  echo [UpdateAgent] Token file removed.
-) else (
-  echo [UpdateAgent] No token file to remove (upgrade).
 )
 echo [UpdateAgent] Confirm this PC appears online in the LabManager within 90 seconds.
 endlocal
@@ -734,33 +627,7 @@ endlocal
 $iniTemplate = @'
 [Agent]
 LabManagerUrl=__URL__
-__TOKEN_LINE__
 '@
-
-if ($UseEmbeddedToken) {
-    $tokenBlock = 'rem First-install token is embedded in the setup executable.'
-    $tokenLine = ''
-}
-else {
-    $tokenBlock = @'
-if "!UPGRADE!"=="0" (
-  if not exist "%TOKEN%" (
-    echo [UpdateAgent] Token file not found: %TOKEN%
-    echo [UpdateAgent] For an upgrade without a token file, run with /Upgrade.
-    exit /b 2
-  )
-  icacls "%TOKEN%" /inheritance:r /grant:r "*S-1-5-32-544:(F)" "*S-1-5-18:(R)" >nul 2>&1
-  if errorlevel 1 (
-    echo [UpdateAgent] Failed to restrict token file ACL: %TOKEN%
-    exit /b 4
-  )
-)
-'@
-    $tokenLine = 'AgentTokenFile=agent-token.txt'
-    # Only an upgrade clears the INI token reference. Passing /AgentTokenFile=
-    # on a first install would discard the copied token file and use the
-    # installer's embedded (usually empty) token instead.
-}
 
 $installerSha256 = Get-FileSha256 -Path $installer.FullName
 $installerVersion = Get-InstallerVersion -Name $installer.Name
@@ -770,7 +637,7 @@ foreach ($target in $targets) {
     $safeName = $target.SafeName
     $packageDir = Join-Path $OutputDir $safeName
 
-    # Regeneration must never leave a stale token copy or an older setup exe behind.
+    # Regeneration must never leave an older setup exe behind.
     # Verify the target is a direct child of OutputDir before removing anything.
     $fullPackageDir = [IO.Path]::GetFullPath($packageDir)
     $packageParent = [IO.Path]::GetDirectoryName($fullPackageDir.TrimEnd([IO.Path]::DirectorySeparatorChar))
@@ -788,53 +655,20 @@ foreach ($target in $targets) {
     New-Item -ItemType Directory -Force -Path $fullPackageDir | Out-Null
 
     Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $fullPackageDir $installer.Name) -Force
-    if (-not $UseEmbeddedToken) {
-        $tokenCopy = Join-Path $fullPackageDir 'agent-token.txt'
-        Copy-Item -LiteralPath $tokenPath -Destination $tokenCopy -Force
-        # install-agent.cmd applies the ACL again at install time; restrict the copy now too.
-        & icacls.exe $tokenCopy '/inheritance:r' '/grant:r' '*S-1-5-32-544:(F)' '*S-1-5-18:(R)' 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not restrict ACL on generated token file: $tokenCopy"
-        }
-        # Keep the restriction above, but let the deploying user hash this copy
-        # for the report and for -Verify without requiring elevation. Access is
-        # still limited to Administrators, SYSTEM, and the current user.
-        $operatorSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        & icacls.exe $tokenCopy '/grant' "*${operatorSid}:(F)" 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not grant the current user access to the generated token file: $tokenCopy"
-        }
-    }
-    else {
-        # The package directory was recreated above, so no earlier token copy can remain.
-        $staleTokens = @(Get-ChildItem -LiteralPath $fullPackageDir -Filter 'agent-token.txt' -File -Recurse)
-        if ($staleTokens.Count -gt 0) {
-            throw "Unexpected token file in an embedded-token package: $($staleTokens[0].FullName)"
-        }
-    }
 
     $cmd = $cmdTemplate.
         Replace('__SETUP__', $installer.Name).
-        Replace('__PC__', $safeName).
-        Replace('__TOKEN_BLOCK__', $tokenBlock)
+        Replace('__PC__', $safeName)
     $cmd = [regex]::Replace($cmd, "\r?\n", "`r`n")
     [IO.File]::WriteAllText((Join-Path $fullPackageDir 'install-agent.cmd'), $cmd, (New-Object System.Text.UTF8Encoding($false)))
 
     $ini = [regex]::Replace(
-        $iniTemplate.Replace('__URL__', $LabManagerUrl).Replace('__TOKEN_LINE__', $tokenLine),
+        $iniTemplate.Replace('__URL__', $LabManagerUrl),
         "\r?\n", "`r`n")
     [IO.File]::WriteAllText((Join-Path $fullPackageDir 'agent-install.ini'), $ini, (New-Object System.Text.UTF8Encoding($false)))
 
     $packageInstallerSha = Get-FileSha256 -Path (Join-Path $fullPackageDir $installer.Name)
     $configSha = Get-FileSha256 -Path (Join-Path $fullPackageDir 'agent-install.ini')
-    $tokenName = $null
-    $tokenSha256 = $null
-    $tokenPresent = $false
-    if (-not $UseEmbeddedToken) {
-        $tokenName = 'agent-token.txt'
-        $tokenSha256 = Get-FileSha256 -Path (Join-Path $fullPackageDir $tokenName)
-        $tokenPresent = $true
-    }
     $reportPackages += [pscustomobject]@{
         ComputerName    = $target.ComputerName
         PackageDir      = $safeName
@@ -844,9 +678,6 @@ foreach ($target in $targets) {
         ConfigSha256    = $configSha
         CmdName         = 'install-agent.cmd'
         CmdSha256       = Get-FileSha256 -Path (Join-Path $fullPackageDir 'install-agent.cmd')
-        TokenName       = $tokenName
-        TokenSha256     = $tokenSha256
-        TokenPresent    = $tokenPresent
     }
 
     $packages += [pscustomobject]@{
@@ -866,42 +697,25 @@ UpdateAgent student agent deployment packages
 
 Each <ComputerName> folder contains:
   UpdateAgent.Agent-Setup-<version>-x64.exe  silent installer
-  agent-install.ini                          LabManager URL __CONFIG_TOKEN__
-__PACKAGE_TOKEN__  install-agent.cmd                          elevated silent install + token cleanup
+  agent-install.ini                          LabManager URL
+  install-agent.cmd                          elevated silent install
 
 런타임: __RUNTIME_NOTE__
 
 Run install-agent.cmd on the matching student PC from an elevated prompt.
 The installer reads agent-install.ini from its own folder, so no settings are
-passed on the command line. __TOKEN_NOTE__
+passed on the command line.
 agent-install.ini uses an IP-based LabManager URL (http://<teacher-IP>:5080).
 Generate with -DiscoverLabManager to find the teacher PC automatically, or
 pass -LabManagerUrl explicitly when automatic detection is unavailable.
 
-For an upgrade that needs no token file, run:
-  install-agent.cmd /Upgrade
-This keeps the existing agent.json when a previous installation is detected.
-
 Protect this output folder and delete it after the rollout is verified.
 See docs/DEPLOYMENT.md for the full lab runbook.
 '@
-if ($UseEmbeddedToken) {
-    $readme = $readme.
-        Replace('__CONFIG_TOKEN__', '(no token file path)').
-        Replace('__PACKAGE_TOKEN__', '').
-        Replace('__TOKEN_NOTE__', 'The setup executable contains the first-install token; updates ignore it.').
-        Replace('__RUNTIME_NOTE__', $runtimeNote)
-}
-else {
-    $readme = $readme.
-        Replace('__CONFIG_TOKEN__', '+ token file name').
-        Replace('__PACKAGE_TOKEN__', "  agent-token.txt                            shared agent token (do not distribute widely)`n").
-        Replace('__TOKEN_NOTE__', 'Generated token copies are restricted to Administrators, SYSTEM, and the deploying user, and the script restricts them again before installing. The token file is deleted after a successful install; if the install fails, the token file is kept for retry.').
-        Replace('__RUNTIME_NOTE__', $runtimeNote)
-}
+$readme = $readme.Replace('__RUNTIME_NOTE__', $runtimeNote)
 [IO.File]::WriteAllText((Join-Path $OutputDir 'README.txt'), $readme, (New-Object System.Text.UTF8Encoding($false)))
 
-# Hashes and metadata only: no token value is ever written to this report.
+# Hashes and metadata only.
 $deploymentReport = [ordered]@{
     GeneratedAtUtc      = [DateTime]::UtcNow.ToString('o')
     InstallerName       = $installer.Name
@@ -929,12 +743,6 @@ foreach ($package in $packages) {
     Write-Host "  $($package.ComputerName) -> $($package.PackageDir)"
 }
 Write-Host ''
-if ($UseEmbeddedToken) {
-    Write-Host 'The token is embedded in the setup executable. Protect the output folder and remove it after rollout.' -ForegroundColor Yellow
-}
-else {
-    Write-Host 'Token files are copies of the agent token. Protect the output folder and remove it after rollout.' -ForegroundColor Yellow
-}
 
 if ($ExecuteLocal) {
     if ($packages.Count -ne 1) {

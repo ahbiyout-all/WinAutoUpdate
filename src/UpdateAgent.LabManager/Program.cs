@@ -5,7 +5,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Serilog;
-using UpdateAgent.LabManager.Auth;
 using UpdateAgent.LabManager.Configuration;
 using UpdateAgent.LabManager.Live;
 using UpdateAgent.LabManager.Models;
@@ -71,38 +70,6 @@ builder.Host.UseSerilog((context, logger) => logger
 builder.Services.Configure<LabManagerOptions>(
     builder.Configuration.GetSection(LabManagerOptions.SectionName));
 
-// 파일럿 배포에서 기본 토큰이 그대로 사용되면 포트 5080에 접근할 수 있는 누구나
-// 재부팅/작업 시작 API를 호출할 수 있다. 개발용 예외 옵션이 없으면 시작을 중단한다.
-var configuredAdminToken = UpdateAgent.Guards.TokenGuard.Normalize(startupOptions.AdminToken);
-var configuredAgentToken = UpdateAgent.Guards.TokenGuard.Normalize(startupOptions.AgentToken);
-if (!startupOptions.AllowDefaultTokens)
-{
-    var invalidTokens = new List<string>();
-    // change-me-* 및 sample-*-replace-before-pilot 모두 공개된 값이므로 시작을 막는다.
-    if (UpdateAgent.Guards.TokenGuard.IsPlaceholder(configuredAdminToken))
-        invalidTokens.Add("AdminToken");
-
-    if (UpdateAgent.Guards.TokenGuard.IsPlaceholder(configuredAgentToken))
-        invalidTokens.Add("AgentToken");
-
-    if (invalidTokens.Count > 0)
-    {
-        throw new InvalidOperationException(
-            $"기본/빈 토큰으로 LabManager를 시작할 수 없습니다: {string.Join(", ", invalidTokens)}. " +
-            "scripts\\configure-labmanager.ps1을 실행하거나 appsettings.json의 LabManager 토큰을 변경하세요. " +
-            "로컬 개발에서만 LabManager:AllowDefaultTokens=true를 사용하세요.");
-    }
-}
-
-// 관리자와 에이전트가 같은 토큰을 쓰면 학생도 관리자 API를 호출할 수 있다.
-// 값을 출력하지 않고, 학생/서버 빌드 간에 의도적으로 같은 에이전트 토큰은 건드리지 않는다.
-if (!UpdateAgent.Guards.TokenGuard.AreDistinct(configuredAdminToken, configuredAgentToken))
-{
-    throw new InvalidOperationException(
-        "관리자 토큰과 에이전트 토큰은 서로 달라야 합니다. " +
-        "scripts\\configure-labmanager.ps1을 실행하거나 appsettings.json의 LabManager 토큰을 변경하세요.");
-}
-
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     var serializer = options.SerializerOptions;
@@ -136,15 +103,9 @@ builder.Services.AddSingleton<CheckinGateRegistry>();
 // 저장된 배치 예약을 읽어 도래한 StartJob을 발급한다. 기본 설정에서는 할 일이 없어 동작하지 않는다.
 builder.Services.AddHostedService<JobRolloutDispatcherService>();
 
-// 대시보드에서 변경한 관리자 토큰은 %LOCALAPPDATA%의 override 파일에 저장되며,
-// 미들웨어가 요청마다 최신 값을 읽으므로 재시작 없이 즉시 적용된다.
-builder.Services.AddSingleton<AdminTokenStore>();
-// 자동 회전은 LabManager:TokenRotation:Enabled=true일 때만 동작하는 옵트인 서비스다.
-builder.Services.AddHostedService<AdminTokenRotationService>();
-
 var app = builder.Build();
 
-// 기본 배포는 평문 HTTP다. 토큰/명령이 LAN에 노출된다는 사실을 운영 로그에 남긴다.
+// 기본 배포는 평문 HTTP다. 원격 명령이 LAN에 노출된다는 사실을 운영 로그에 남긴다.
 // 실제 차단은 TLS 역방향 프록시 또는 Kestrel HTTPS 설정으로 수행한다.
 var configuredUrls = builder.Configuration["Urls"] ?? "";
 if (configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -153,7 +114,7 @@ if (configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSpli
                 !url.Contains("127.0.0.1", StringComparison.Ordinal)))
 {
     app.Logger.LogWarning(
-        "LabManager가 평문 HTTP로 수신합니다. 에이전트 토큰과 원격 명령이 LAN에 노출될 수 있으므로 " +
+        "LabManager가 평문 HTTP로 수신합니다. 원격 명령이 LAN에 노출될 수 있으므로 " +
         "운영에서는 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용하세요.");
 }
 
@@ -164,8 +125,6 @@ app.UseSerilogRequestLogging(options =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-
-app.UseMiddleware<TokenAuthMiddleware>();
 
 var store = app.Services.GetRequiredService<LabStore>();
 await store.InitializeAsync();
@@ -239,8 +198,7 @@ app.MapGet("/api/admin/overview", async (LabStore labStore, CancellationToken ca
 
 // ---------------- 실시간 작업 현황 (SSE) ----------------
 
-// EventSource는 사용자 지정 헤더를 보낼 수 없으므로 모니터 페이지에서는
-// fetch 스트림으로 X-Admin-Token을 전달한다. 기존 관리자 인증 경로를 그대로 사용한다.
+// 모니터 페이지는 fetch 스트림으로 실시간 스냅샷을 받는다.
 // 스트림은 오래 유지되므로 동시 연결 수를 제한해 메모리/DB 커넥션을 보호한다.
 using var liveConnectionGate = new SemaphoreSlim(10, 10);
 
@@ -899,57 +857,6 @@ app.MapPost("/api/admin/jobs/{jobId}/maestro/restored", async (
 
     liveEvents.Signal();
     return Results.Ok(updated);
-});
-
-// ---------------- 관리자 토큰 ----------------
-
-// 이 엔드포인트들은 /api/admin 아래에 있어 현재 관리자 토큰으로 인증된 사용자만 호출할 수 있다.
-app.MapGet("/api/admin/token", (AdminTokenStore adminTokenStore) =>
-    Results.Ok(adminTokenStore.GetStatus()));
-
-app.MapPost("/api/admin/token", async (
-    UpdateAdminTokenRequest request,
-    AdminTokenStore adminTokenStore,
-    LabStore labStore,
-    CancellationToken cancellationToken) =>
-{
-    try
-    {
-        await adminTokenStore.SetTokenAsync(request.NewToken, cancellationToken);
-    }
-    catch (ArgumentException ex)
-    {
-        return Results.BadRequest(new { error = ex.Message });
-    }
-
-    await labStore.AddAuditAsync(
-        "teacher", "token-change", "admin", "관리자 토큰 변경", cancellationToken);
-    return Results.Ok(adminTokenStore.GetStatus());
-});
-
-// 교사가 직접 회전을 요청하는 경로도 /api/admin 아래에 있어 기존 미들웨어가 토큰을 검사한다.
-// 응답에는 상태만 담고 새 토큰 값은 포함하지 않는다.
-app.MapPost("/api/admin/token/rotate", async (
-    AdminTokenStore adminTokenStore,
-    LabStore labStore,
-    CancellationToken cancellationToken) =>
-{
-    try
-    {
-        await adminTokenStore.RotateAsync(cancellationToken);
-    }
-    catch (ArgumentException ex)
-    {
-        return Results.BadRequest(new { error = ex.Message });
-    }
-    catch (InvalidOperationException ex)
-    {
-        return Results.Conflict(new { error = ex.Message });
-    }
-
-    await labStore.AddAuditAsync(
-        "teacher", "token-rotate", "admin", "관리자 토큰 회전", cancellationToken);
-    return Results.Ok(adminTokenStore.GetStatus());
 });
 
 // ---------------- 정책/감사 ----------------

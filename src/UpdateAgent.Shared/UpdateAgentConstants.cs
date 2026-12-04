@@ -31,27 +31,6 @@ public static class UpdateAgentConstants
     /// <summary>교사 PC LabManager 기본 주소.</summary>
     public const string DefaultLabManagerUrl = "http://localhost:5080";
 
-    /// <summary>에이전트 인증 헤더.</summary>
-    public const string AgentTokenHeader = "X-Agent-Token";
-
-    /// <summary>LabManager가 발급하는 기본 개발용 토큰. 파일럿 전 반드시 변경할 것.</summary>
-    public const string DefaultAgentToken = "change-me-agent-token";
-
-    /// <summary>관리자(교사) API 토큰.</summary>
-    public const string AdminTokenHeader = "X-Admin-Token";
-
-    public const string DefaultAdminToken = "change-me-admin-token";
-
-    /// <summary>설치 파일에 기본으로 들어가는 샘플 관리자 토큰. 공개된 예시 값이므로 배포 전 교체해야 한다.</summary>
-    public const string SampleAdminToken = "sample-admin-token-replace-before-pilot";
-
-    /// <summary>설치 파일에 기본으로 들어가는 샘플 에이전트 토큰.</summary>
-    public const string SampleAgentToken = "sample-agent-token-replace-before-pilot";
-
-    /// <summary>기본값/샘플 토큰인지 판별한다. 규칙은 순수 창작 Guard DLL에 단일 정의되어 있다.</summary>
-    public static bool IsPlaceholderToken(string? token) =>
-        UpdateAgent.Guards.TokenGuard.IsPlaceholder(token);
-
     /// <summary>%ProgramData%\UpdateAgent</summary>
     public static string DataDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), ProductName);

@@ -110,30 +110,6 @@ public sealed class OfflineRecoveryTests
     }
 
     [Fact]
-    public async Task LabManagerClient_RedactsConfiguredTokenFromErrorAndLogs()
-    {
-        const string token = "dummy-agent-token-secret-42";
-        var logger = new CollectingLogger();
-        var handler = new SequenceHandler(
-            _ => throw new HttpRequestException($"연결 실패: token={token}"),
-            OkJson);
-        var client = CreateClient(handler, token, logger);
-
-        Assert.Null(await client.CheckInAsync(NewRequest()));
-        Assert.Equal(1, client.ConsecutiveFailures);
-        Assert.NotNull(client.LastFailureAt);
-        Assert.NotNull(client.LastError);
-        Assert.Contains("[redacted]", client.LastError);
-        Assert.DoesNotContain(token, client.LastError);
-        Assert.All(logger.Messages, message => Assert.DoesNotContain(token, message));
-
-        Assert.NotNull(await client.CheckInAsync(NewRequest()));
-        Assert.StartsWith("오프라인 복구:", client.LastError);
-        Assert.DoesNotContain(token, client.LastError);
-        Assert.All(logger.Messages, message => Assert.DoesNotContain(token, message));
-    }
-
-    [Fact]
     public async Task LabManagerClient_RedactsUrlCredentialsFromErrorAndLogs()
     {
         var logger = new CollectingLogger();
@@ -190,13 +166,11 @@ public sealed class OfflineRecoveryTests
 
     private static LabManagerClient CreateClient(
         HttpMessageHandler handler,
-        string token = "dummy-agent-token-for-tests",
         ILogger<LabManagerClient>? logger = null)
     {
         var options = new AgentOptions
         {
             LabManagerUrl = "http://localhost:5080",
-            AgentToken = token,
             PollIntervalSeconds = 30,
         };
         var factory = new SingleClientFactory(new HttpClient(handler));

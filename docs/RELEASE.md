@@ -1,5 +1,8 @@
 # 릴리스와 자동 업데이트
 
+> **v0.1.54부터 앱의 토큰 인증이 제거되었습니다.** 아래 문서의 토큰 secret/설정 관련 설명은
+> 과거 버전(v0.1.53 이하)의 기록이며, 현재 릴리스 워크플로는 토큰 secret을 주입하지 않습니다.
+
 이 문서는 UpdateAgent의 버전 관리, GitHub 릴리스, 자동 업데이트 파이프라인을 정리합니다.
 설치 프로그램 자체의 설계는 [`INSTALLER.md`](INSTALLER.md), 작업 이력은 [`WORKLOG.md`](WORKLOG.md),
 순수 자작 Guard DLL의 규칙은 [`PURE-DLL.md`](PURE-DLL.md)를 참고하세요.

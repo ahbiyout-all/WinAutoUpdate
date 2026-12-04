@@ -147,9 +147,6 @@ jobs:
       - name: Build Inno Setup installers
         env:
           ISCC_PATH: ${{ steps.inno.outputs.iscc }}
-          UPDATEAGENT_AGENT_TOKEN: ${{ secrets.UPDATEAGENT_AGENT_TOKEN }}
-          UPDATEAGENT_LABMANAGER_ADMIN_TOKEN: ${{ secrets.UPDATEAGENT_LABMANAGER_ADMIN_TOKEN }}
-          UPDATEAGENT_LABMANAGER_AGENT_TOKEN: ${{ secrets.UPDATEAGENT_LABMANAGER_AGENT_TOKEN }}
         run: .\scripts\build-inno.ps1 -NoPublish -IsccPath $env:ISCC_PATH
 
       - name: Build MSI (alternative)
@@ -158,9 +155,6 @@ jobs:
       - name: Prepare release notes
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
-          UPDATEAGENT_AGENT_TOKEN: ${{ secrets.UPDATEAGENT_AGENT_TOKEN }}
-          UPDATEAGENT_LABMANAGER_ADMIN_TOKEN: ${{ secrets.UPDATEAGENT_LABMANAGER_ADMIN_TOKEN }}
-          UPDATEAGENT_LABMANAGER_AGENT_TOKEN: ${{ secrets.UPDATEAGENT_LABMANAGER_AGENT_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
           $version = $env:RELEASE_VERSION
@@ -173,44 +167,13 @@ jobs:
           $innoInfo = Get-Content -LiteralPath 'artifacts\inno\build-info.json' -Raw | ConvertFrom-Json
           $msiInfo = Get-Content -LiteralPath 'artifacts\msi\build-info.json' -Raw | ConvertFrom-Json
 
-          # 잘못된 버전/시크릿 메타데이터가 있는 아티팩트는 릴리스하지 않는다.
+          # 잘못된 버전 메타데이터가 있는 아티팩트는 릴리스하지 않는다.
           foreach ($pair in @(@('Inno', $innoInfo), @('MSI', $msiInfo))) {
             $label = $pair[0]
             $info = $pair[1]
             if ($info.productVersion -ne $version) {
               throw "$label build-info productVersion '$($info.productVersion)' does not match $version."
             }
-          }
-          # build-inno.ps1 embeds only the first line of each secret, after
-          # trimming whitespace and a leading BOM. Compare the same normalized
-          # values here so CI agrees with what is actually inside the setup EXEs.
-          function Get-SecretFirstLine {
-            param([string]$Value)
-            if ($null -eq $Value) { return '' }
-            $lines = @($Value -split '[\r\n]+')
-            if ($lines.Count -eq 0) { return '' }
-            return ([string]$lines[0]).Trim().TrimStart([char]0xFEFF).Trim()
-          }
-          $agentToken = Get-SecretFirstLine $env:UPDATEAGENT_AGENT_TOKEN
-          $labAgentToken = Get-SecretFirstLine $env:UPDATEAGENT_LABMANAGER_AGENT_TOKEN
-          $adminToken = Get-SecretFirstLine $env:UPDATEAGENT_LABMANAGER_ADMIN_TOKEN
-          $hasAgentToken = $agentToken -ne ''
-          $hasLabAgentToken = $labAgentToken -ne ''
-          $hasAdminToken = $adminToken -ne ''
-          if ($hasAdminToken -ne $hasLabAgentToken) {
-            throw 'UPDATEAGENT_LABMANAGER_ADMIN_TOKEN and UPDATEAGENT_LABMANAGER_AGENT_TOKEN must be set together or left unset together.'
-          }
-          if ($hasAgentToken -and $hasLabAgentToken) {
-            if ($agentToken -cne $labAgentToken) {
-              throw 'Configured agent token values do not match; refusing to publish an inconsistent release.'
-            }
-          }
-          if ($hasAdminToken -and ($adminToken -ceq $labAgentToken)) {
-            throw 'LabManager admin and agent tokens must be different values; refusing to publish an inconsistent release.'
-          }
-          $expectedSecrets = $hasAgentToken -or $hasAdminToken
-          if ([bool]$innoInfo.containsSecrets -ne [bool]$expectedSecrets) {
-            throw "Inno build-info containsSecrets '$($innoInfo.containsSecrets)' does not match the configured token secrets."
           }
 
           $lines = [System.Collections.Generic.List[string]]::new()
@@ -294,10 +257,8 @@ jobs:
           $lines.Add(('.\UpdateAgent.Agent-Setup-{0}-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -f $version))
           $lines.Add('```')
           $lines.Add('- IP 주소는 `scripts\deploy-agents.ps1`이 `-LabManagerUrl` 또는 `-DiscoverLabManager`로 자동 생성합니다. 둘 다 없으면 패키지를 만들지 않습니다. 다른 주소는 `-LabManagerUrl`로 명시하세요.')
-          $lines.Add('- 릴리스 exe에 내장 토큰이 있으면 위 INI만으로 첫 설치가 가능합니다. 외부 토큰을 쓰려면 `AgentTokenFile=agent-token.txt`를 추가하고 토큰 파일 첫 줄에 값을 둡니다. 토큰 값은 INI에 쓰지 않습니다.')
-          $lines.Add('- 명령줄 `/LabManagerUrl`, `/AgentTokenFile`은 대안으로 지원합니다.')
-          $lines.Add('- 릴리스 빌드에 `UPDATEAGENT_*` 토큰 secret이 설정되어 있으면 설치 exe에 **첫 설치 전용 토큰**이 포함됩니다. 명시적 외부 토큰 파일이 있으면 그것이 우선하고, 외부 토큰 파일 없이 기존 설치를 교체(업그레이드)할 때는 릴리스에 내장된 토큰이 사용되며, 기존 구성을 재사용하는 업그레이드에서는 기존 토큰이 유지됩니다.')
-          $lines.Add('- 내장 토큰은 설치 파일에서 추출할 수 있으므로 파일럿용으로 취급하고, 설치 직후 관리자 토큰을 교체하세요.')
+          $lines.Add('- 앱에는 토큰 인증이 없으므로 INI에는 LabManager URL만 기록하면 됩니다.')
+          $lines.Add('- 명령줄 `/LabManagerUrl`은 대안으로 지원합니다.')
           $lines.Add('- 전체 안내: https://github.com/ahbiyout-all/WinAutoUpdate/blob/master/docs/INSTALLER.md')
           $lines.Add('')
           $lines.Add('## 참고')

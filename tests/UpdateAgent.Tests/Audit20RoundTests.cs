@@ -55,48 +55,41 @@ public sealed class Audit20RoundTests
         Assert.False(sanitized.OverlayEnabled);
     }
 
-    // 3회차: 원격 관리가 켜져 있으면 기본/샘플 토큰으로 시작할 수 없다.
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("change-me-agent-token")]
-    [InlineData("sample-agent-token-replace-before-pilot")]
-    public void AgentValidator_RejectsPlaceholderTokenWhenRemoteEnabled(string? token)
-    {
-        var options = new AgentOptions
-        {
-            CheckInEnabled = true,
-            LabManagerUrl = "http://192.168.0.10:5080",
-            AgentToken = token ?? string.Empty,
-        };
-
-        var result = new AgentOptionsValidator().Validate(null, options);
-
-        Assert.True(result.Failed);
-        Assert.Contains("AgentToken", result.FailureMessage);
-    }
-
+    // 3회차: 앱에는 토큰 인증이 없으므로 원격 관리에 토큰 없이도 유효한 URL만 있으면 된다.
     [Fact]
-    public void AgentValidator_AcceptsRealTokenWhenRemoteEnabled()
+    public void AgentValidator_AcceptsRemoteEnabledWithoutToken()
     {
         var options = new AgentOptions
         {
             CheckInEnabled = true,
             LabManagerUrl = "http://192.168.0.10:5080",
-            AgentToken = "x9K2mP7vT4qR8nW1zB6d",
         };
 
         Assert.True(new AgentOptionsValidator().Validate(null, options).Succeeded);
     }
 
-    // 로컬 전용 모드에서는 원격 인증이 없으므로 토큰 검사를 하지 않는다.
+    [Theory]
+    [InlineData("")]
+    [InlineData("not-a-url")]
+    [InlineData("ftp://192.168.0.10")]
+    public void AgentValidator_RejectsInvalidUrlWhenRemoteEnabled(string url)
+    {
+        var options = new AgentOptions
+        {
+            CheckInEnabled = true,
+            LabManagerUrl = url,
+        };
+
+        Assert.True(new AgentOptionsValidator().Validate(null, options).Failed);
+    }
+
+    // 로컬 전용 모드에서는 원격 인증이 없으므로 주소 검사를 하지 않는다.
     [Fact]
-    public void AgentValidator_AllowsLocalOnlyModeWithoutToken()
+    public void AgentValidator_AllowsLocalOnlyModeWithoutUrl()
     {
         var options = new AgentOptions
         {
             CheckInEnabled = false,
-            AgentToken = UpdateAgentConstants.DefaultAgentToken,
         };
 
         Assert.True(new AgentOptionsValidator().Validate(null, options).Succeeded);

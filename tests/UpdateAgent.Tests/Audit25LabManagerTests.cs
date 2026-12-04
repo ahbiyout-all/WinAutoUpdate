@@ -1,10 +1,6 @@
 using System.Net;
 using System.Text;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
-using UpdateAgent.LabManager.Auth;
-using UpdateAgent.LabManager.Configuration;
 using UpdateAgent.LabManager.Live;
 using UpdateAgent.LabManager.Services;
 using UpdateAgent.LabManager.Storage;
@@ -187,49 +183,6 @@ public sealed class Audit25LabManagerTests
             var row = Assert.Single(audit);
             Assert.Equal(512, row.Detail.Length);
         });
-    }
-
-    // ---------------- B. 관리자 토큰 외부 변경 감지 ----------------
-
-    [Fact]
-    public void AdminTokenStore_NoticesExternallyOverwrittenOverrideFile()
-    {
-        var root = Path.Combine(
-            Path.GetTempPath(), "UpdateAgentAudit25Tokens", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        var overridePath = Path.Combine(root, "runtime-admin-token.json");
-        try
-        {
-            var options = new TestOptionsMonitor(new LabManagerOptions
-            {
-                AdminToken = UpdateAgentConstants.SampleAdminToken,
-                AgentToken = UpdateAgentConstants.SampleAgentToken,
-            });
-            var store = new AdminTokenStore(
-                options, overridePath, NullLogger<AdminTokenStore>.Instance);
-
-            Assert.False(store.HasRuntimeOverride);
-
-            WriteTokenFile(overridePath, "external-admin-token-0001");
-            Assert.Equal("external-admin-token-0001", store.CurrentToken);
-            Assert.True(store.HasRuntimeOverride);
-
-            // 같은 인스턴스에서 외부 덮어쓰기를 다시 감지해야 한다.
-            WriteTokenFile(overridePath, "external-admin-token-0002-longer");
-            Assert.Equal("external-admin-token-0002-longer", store.CurrentToken);
-            Assert.True(store.HasRuntimeOverride);
-        }
-        finally
-        {
-            try
-            {
-                Directory.Delete(root, recursive: true);
-            }
-            catch
-            {
-                // 파일 잠금이 남으면 정리 실패는 테스트 결과에 영향을 주지 않는다.
-            }
-        }
     }
 
     // ---------------- C/D. UTC 시각과 서버 완료 시각 ----------------
@@ -588,34 +541,6 @@ public sealed class Audit25LabManagerTests
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         return await command.ExecuteScalarAsync() as string;
-    }
-
-    private static void WriteTokenFile(string path, string token)
-    {
-        File.WriteAllText(
-            path,
-            $$"""{"AdminToken":"{{token}}"}""",
-            new UTF8Encoding(false));
-    }
-
-    private sealed class TestOptionsMonitor : IOptionsMonitor<LabManagerOptions>
-    {
-        private readonly LabManagerOptions _value;
-
-        public TestOptionsMonitor(LabManagerOptions value) => _value = value;
-
-        public LabManagerOptions CurrentValue => _value;
-
-        public LabManagerOptions Get(string? name) => _value;
-
-        public IDisposable OnChange(Action<LabManagerOptions, string?> listener) => new NoopDisposable();
-
-        private sealed class NoopDisposable : IDisposable
-        {
-            public void Dispose()
-            {
-            }
-        }
     }
 
     private sealed class StubHandler : HttpMessageHandler

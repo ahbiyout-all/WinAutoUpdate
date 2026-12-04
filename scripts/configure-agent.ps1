@@ -12,7 +12,7 @@ Only the values you pass are changed. Optionally restarts the service.
 Run from an elevated PowerShell prompt.
 
 .EXAMPLE
-.\scripts\configure-agent.ps1 -LabManagerUrl "http://192.168.0.10:5080" -AgentTokenFile ".\agent-token.txt"
+.\scripts\configure-agent.ps1 -LabManagerUrl "http://192.168.0.10:5080"
 
 .EXAMPLE
 .\scripts\configure-agent.ps1 -DisableOverlay -RestartService
@@ -28,7 +28,6 @@ param(
     [string]$DataRoot = "C:\ProgramData\UpdateAgent",
     [string]$ServiceName = "UpdateAgentService",
     [string]$LabManagerUrl,
-    [string]$AgentTokenFile,
     [string]$SessionHelperPath,
     [switch]$EnableOverlay,
     [switch]$DisableOverlay,
@@ -44,30 +43,6 @@ function Assert-Administrator {
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw "This script must run from an elevated PowerShell (Run as administrator)."
-    }
-}
-
-function Read-FirstTokenLine {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Secret file not found: $Path" }
-    $lines = @(Get-Content -LiteralPath $Path -TotalCount 1)
-    if ($lines.Count -eq 0) { return '' }
-    return ([string]$lines[0]).TrimStart([char]0xFEFF).Trim()
-}
-
-function Resolve-Secret {
-    param([string]$Value, [string]$File)
-    if (-not [string]::IsNullOrWhiteSpace($Value)) { return $Value.Trim() }
-    if (-not [string]::IsNullOrWhiteSpace($File)) {
-        return Read-FirstTokenLine -Path $File
-    }
-    $secure = Read-Host -AsSecureString "Agent token (must match LabManager AgentToken)"
-    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try {
-        return [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr).Trim()
-    }
-    finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     }
 }
 
@@ -94,7 +69,7 @@ function Write-JsonAtomic {
     $temp = "$Path.tmp"
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
     [IO.File]::WriteAllText($temp, $json, (New-Object System.Text.UTF8Encoding($false)))
-    # Restrict the temporary file before the token is moved into place.
+    # Keep the config readable by Administrators and SYSTEM only.
     & icacls $temp /inheritance:r /grant:r "*S-1-5-32-544:(F)" "*S-1-5-18:(R)" | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
@@ -177,36 +152,6 @@ if ($PSBoundParameters.ContainsKey('LabManagerUrl')) {
     $changes.Add("LabManagerUrl=$normalized")
 }
 
-$tokenWasRequested =
-    $PSBoundParameters.ContainsKey('AgentTokenFile') -or
-    -not [string]::IsNullOrWhiteSpace($env:UPDATEAGENT_AGENT_TOKEN)
-
-if ($tokenWasRequested) {
-    $resolvedToken = ''
-    if ($PSBoundParameters.ContainsKey('AgentTokenFile')) {
-        # An explicitly supplied file is authoritative: never fall back to the
-        # environment token or to an interactive prompt, even when it is invalid.
-        if ([string]::IsNullOrWhiteSpace($AgentTokenFile)) {
-            throw 'AgentTokenFile was supplied but is empty. Specify a valid token file.'
-        }
-        $resolvedToken = Resolve-Secret -Value '' -File $AgentTokenFile
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($env:UPDATEAGENT_AGENT_TOKEN)) {
-        $resolvedToken = $env:UPDATEAGENT_AGENT_TOKEN
-    }
-    $resolvedToken = $resolvedToken.TrimStart([char]0xFEFF).Trim()
-    if ([string]::IsNullOrWhiteSpace($resolvedToken)) {
-        throw "Agent token is empty."
-    }
-    $lowerToken = $resolvedToken.ToLowerInvariant()
-    if ($lowerToken.StartsWith('change-me-') -or
-        ($lowerToken.StartsWith('sample-') -and $lowerToken.EndsWith('-replace-before-pilot'))) {
-        throw "The agent token is a default/sample placeholder. Generate a real token first."
-    }
-    Set-JsonProperty $agent "AgentToken" $resolvedToken
-    $changes.Add("AgentToken=***")
-}
-
 if ($PSBoundParameters.ContainsKey('SessionHelperPath')) {
     $helper = [IO.Path]::GetFullPath($SessionHelperPath)
     if (-not (Test-Path -LiteralPath $helper)) {
@@ -234,7 +179,7 @@ if ($DisableDryRun) {
 }
 
 if ($changes.Count -eq 0) {
-    throw "No changes specified. Pass at least one of: -LabManagerUrl, -AgentTokenFile, -SessionHelperPath, -EnableOverlay, -DisableOverlay, -EnableDryRun, -DisableDryRun."
+    throw "No changes specified. Pass at least one of: -LabManagerUrl, -SessionHelperPath, -EnableOverlay, -DisableOverlay, -EnableDryRun, -DisableDryRun."
 }
 
 Write-JsonAtomic -Path $ConfigPath -Object $config

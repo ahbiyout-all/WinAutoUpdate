@@ -1,14 +1,11 @@
-using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using UpdateAgent.LabManager.Auth;
 using UpdateAgent.LabManager.Configuration;
 using UpdateAgent.LabManager.Live;
 using UpdateAgent.LabManager.Models;
 using UpdateAgent.LabManager.Services;
 using UpdateAgent.LabManager.Storage;
-using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 
@@ -150,25 +147,6 @@ public sealed class Audit50LabManagerTests
     }
 
     [Fact]
-    public async Task AdminTokenStore_RechecksCollisionAfterAgentTokenReload()
-    {
-        await WithTokenStore((options, store, overridePath) =>
-        {
-            WriteTokenFile(overridePath, "runtime-admin-token-001");
-            Assert.Equal("runtime-admin-token-001", store.CurrentToken);
-
-            options.CurrentValue = new LabManagerOptions
-            {
-                AdminToken = UpdateAgentConstants.SampleAdminToken,
-                AgentToken = "runtime-admin-token-001",
-            };
-
-            Assert.Equal(string.Empty, store.CurrentToken);
-            return Task.CompletedTask;
-        });
-    }
-
-    [Fact]
     public void StartJobGate_TreatsTelemetryMaestroDetectionFailureAsManualConfirmationRequired()
     {
         var agent = new AgentRecord
@@ -207,23 +185,6 @@ public sealed class Audit50LabManagerTests
         Assert.True(new StartJobsRequest { AgentIds = ["pc-1"] }.HasTargets);
     }
 
-    [Fact]
-    public async Task AdminTokenStatus_ReflectsActualStoreState()
-    {
-        await WithTokenStore(async (options, store, _) =>
-        {
-            var before = store.GetStatus();
-            Assert.True(before.IsPlaceholder);
-            Assert.False(before.HasRuntimeOverride);
-
-            await store.SetTokenAsync("admin-token-12345");
-
-            var after = store.GetStatus();
-            Assert.False(after.IsPlaceholder);
-            Assert.True(after.HasRuntimeOverride);
-        });
-    }
-
     // ---------------- helpers ----------------
 
     private static Task<CheckInProcessingResult> ProcessAsync(
@@ -254,35 +215,6 @@ public sealed class Audit50LabManagerTests
             TryDelete(root);
         }
     }
-
-    private static async Task WithTokenStore(
-        Func<MutableOptionsMonitor, AdminTokenStore, string, Task> action)
-    {
-        var root = Path.Combine(
-            Path.GetTempPath(), "UpdateAgentAudit50Tokens", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        var overridePath = Path.Combine(root, "runtime-admin-token.json");
-        var options = new MutableOptionsMonitor(new LabManagerOptions
-        {
-            AdminToken = UpdateAgentConstants.SampleAdminToken,
-            AgentToken = UpdateAgentConstants.SampleAgentToken,
-        });
-        var store = new AdminTokenStore(options, overridePath, NullLogger<AdminTokenStore>.Instance);
-        try
-        {
-            await action(options, store, overridePath);
-        }
-        finally
-        {
-            TryDelete(root);
-        }
-    }
-
-    private static void WriteTokenFile(string path, string token) =>
-        File.WriteAllText(
-            path,
-            $$"""{"AdminToken":"{{token}}"}""",
-            new UTF8Encoding(false));
 
     private static void TryDelete(string path)
     {

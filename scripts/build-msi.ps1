@@ -7,7 +7,7 @@ Stages publish\ into artifacts\staging, replaces the service appsettings.json wi
 the sanitized MSI template, removes debug artifacts, builds the WiX project, runs
 ICE validation and writes the MSI plus SHA-256/build-info.json to artifacts\msi.
 
-The MSI never contains LabManager URL, agent token or any other secret.
+The MSI never contains the LabManager URL or any other secret.
 
 Signing shares scripts\sign-artifacts.ps1 with build-inno.ps1: staged assemblies
 are signed before WiX builds the MSI, the final MSI is signed after validation,
@@ -67,7 +67,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
-# Shared runtime-layout checks; no tokens, URLs or config secrets are inspected.
+# Shared runtime-layout checks; no URLs or config secrets are inspected.
 . (Join-Path $PSScriptRoot "package-layout.ps1")
 
 if ([string]::IsNullOrWhiteSpace($PublishRoot)) { $PublishRoot = Join-Path $repoRoot "publish" }
@@ -249,11 +249,6 @@ foreach ($folder in $folders) {
 
 $stagedServiceAppSettings = Join-Path $StagingRoot "agent\service\appsettings.json"
 Copy-Item -LiteralPath $payloadAppSettings -Destination $stagedServiceAppSettings -Force
-
-$template = Get-Content -LiteralPath $stagedServiceAppSettings -Raw
-if ($template -match '(?i)(change-me-|sample-[^\r\n]*-replace-before-pilot)') {
-    throw "The MSI appsettings template still contains a default or sample token."
-}
 
 Get-ChildItem -LiteralPath $StagingRoot -Recurse -File -Filter "appsettings.Development.json" |
     Remove-Item -Force

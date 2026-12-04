@@ -59,7 +59,6 @@ public sealed class Audit50AgentTests
         var options = new AgentOptions
         {
             LabManagerUrl = url,
-            AgentToken = "audit50-real-token",
         };
 
         Assert.False(new AgentOptionsValidator().Validate(null, options).Succeeded);
@@ -74,7 +73,6 @@ public sealed class Audit50AgentTests
         var options = new AgentOptions
         {
             LabManagerUrl = "http://localhost:5080",
-            AgentToken = "audit50-real-token",
             MaxCommandsPerCheckIn = limit,
         };
 
@@ -87,7 +85,6 @@ public sealed class Audit50AgentTests
         var options = new AgentOptions
         {
             LabManagerUrl = "http://localhost:5080",
-            AgentToken = "audit50-real-token",
         };
 
         Assert.True(new AgentOptionsValidator().Validate(null, options).Succeeded);
@@ -153,20 +150,20 @@ public sealed class Audit50AgentTests
     }
 
     [Theory]
-    [InlineData("short")]
-    [InlineData("1234567")]
-    public void Validator_RejectsTooShortAgentToken(string token)
+    [InlineData(0)]
+    [InlineData(101)]
+    public void Validator_RejectsOutOfRangeCommandLimitWithoutToken(int limit)
     {
         var options = new AgentOptions
         {
             LabManagerUrl = "http://localhost:5080",
-            AgentToken = token,
+            MaxCommandsPerCheckIn = limit,
         };
 
         var result = new AgentOptionsValidator().Validate(null, options);
 
         Assert.True(result.Failed);
-        Assert.Contains("AgentToken", result.FailureMessage);
+        Assert.Contains("MaxCommandsPerCheckIn", result.FailureMessage);
     }
 
     private static CommandExecutor CreateExecutor(IJobStore store) =>

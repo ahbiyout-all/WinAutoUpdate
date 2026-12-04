@@ -411,7 +411,6 @@ public sealed class Audit50Round2CoreTests
         var options = new AgentOptions
         {
             LabManagerUrl = "http://localhost:5080",
-            AgentToken = "audit-round2-token",
             PollIntervalSeconds = pollSeconds,
         };
 

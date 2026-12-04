@@ -158,9 +158,9 @@ public sealed class Improvement08PackageSlimmingTests
         Assert.DoesNotContain("$tokenPath", report, StringComparison.Ordinal);
         Assert.Contains("Get-SafeLabManagerUrl -Url $LabManagerUrl", deploy, StringComparison.Ordinal);
         Assert.DoesNotContain("LabManagerUrl       = $LabManagerUrl", deploy, StringComparison.Ordinal);
-        // First-line-only token rules and hash-only reports remain intact.
-        Assert.Contains("-TotalCount 1", deploy, StringComparison.Ordinal);
-        Assert.Contains("$tokenName = 'agent-token.txt'", deploy, StringComparison.Ordinal);
+        // The deployment script no longer handles token files; reports stay hash-only.
+        Assert.DoesNotContain("-TotalCount 1", deploy, StringComparison.Ordinal);
+        Assert.DoesNotContain("$tokenName = 'agent-token.txt'", deploy, StringComparison.Ordinal);
 
         foreach (var relative in new[]
                  {
@@ -184,7 +184,7 @@ public sealed class Improvement08PackageSlimmingTests
         var inno = Read(BuildInno);
         Assert.Contains("Assert-InnoScriptBom", inno, StringComparison.Ordinal);
         Assert.Contains("$bytes[0] -ne 0xEF", inno, StringComparison.Ordinal);
-        Assert.Contains("Write-BundledTokenFile", inno, StringComparison.Ordinal);
+        Assert.DoesNotContain("Write-BundledTokenFile", inno, StringComparison.Ordinal);
 
         // The deployment script now contains non-ASCII user-facing strings, so
         // it must carry a BOM for Windows PowerShell 5.1 string decoding.

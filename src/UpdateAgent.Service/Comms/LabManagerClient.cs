@@ -100,8 +100,6 @@ public sealed class LabManagerClient
             // 공유 HttpClient의 BaseAddress를 바꾸면 두 번째 요청부터 예외가 발생한다.
             // 매번 절대 URI를 만들어 설정 변경도 즉시 반영한다.
             var requestUri = new Uri(baseAddress, "api/agents/checkin");
-            client.DefaultRequestHeaders.Remove(UpdateAgentConstants.AgentTokenHeader);
-            client.DefaultRequestHeaders.Add(UpdateAgentConstants.AgentTokenHeader, options.AgentToken);
 
             using var response = await client.PostAsJsonAsync(
                 requestUri,
@@ -169,16 +167,10 @@ public sealed class LabManagerClient
         _logger.LogWarning("{LogPrefix}: {Error}", logPrefix, LastError);
     }
 
-    /// <summary>설정된 에이전트 토큰이 오류/로그에 섞이지 않도록 제거한다.</summary>
-    private string? Redact(string? message)
+    /// <summary>오류/로그에 URL 자격 증명이 섞이지 않도록 제거한다.</summary>
+    private static string? Redact(string? message)
     {
         if (string.IsNullOrEmpty(message)) return message;
-
-        var token = _options.CurrentValue.AgentToken;
-        var redacted = string.IsNullOrEmpty(token)
-            ? message
-            : message.Replace(token, "[redacted]", StringComparison.Ordinal);
-
-        return UrlCredentialsPattern.Replace(redacted, "[redacted]");
+        return UrlCredentialsPattern.Replace(message, "[redacted]");
     }
 }

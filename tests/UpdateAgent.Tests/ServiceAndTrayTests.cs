@@ -173,8 +173,8 @@ public sealed class ServiceAndTrayTests
         var program = Read("src/UpdateAgent.LabManager/Program.cs");
         Assert.Contains("var logDirectory = Path.Combine(dataDirectory, \"logs\");", program);
 
-        var tokenStore = Read("src/UpdateAgent.LabManager/Auth/AdminTokenStore.cs");
-        Assert.Contains("ResolveOverridePath(options.CurrentValue.ResolveDataDirectory())", tokenStore);
+        Assert.False(File.Exists(Path.Combine(
+            FindRepoRoot(), "src", "UpdateAgent.LabManager", "Auth", "AdminTokenStore.cs")));
 
         var installer = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
         Assert.Contains("function EnsureLabManagerDataDirectoryConfig", installer);

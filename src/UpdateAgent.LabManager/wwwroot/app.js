@@ -1,9 +1,7 @@
-const STORAGE_KEY = 'ua_admin_token';
 const STALE_SECONDS = 90;
 const ABSENT = '없음';
 const UNKNOWN = '확인 불가';
 
-let adminToken = localStorage.getItem(STORAGE_KEY) || '';
 let agents = [];
 let jobs = [];
 let audit = [];
@@ -30,7 +28,7 @@ const OS_GROUPS = [
   { id: 'unknown', label: '미확인 OS', tone: 'gray' },
 ];
 
-// 필터 URL에는 허용 목록의 식별자만 실을 수 있다. 토큰/비밀 키와 값은 어떤 경로로도 포함하지 않는다.
+// 필터 URL에는 허용 목록의 식별자만 실을 수 있다. 비밀 키와 값은 어떤 경로로도 포함하지 않는다.
 const FILTER_VALUE_MAX = 64;
 const SENSITIVE_KEY_PATTERN = /(?:token|secret|password|passwd|pwd|api[-_]?key|auth|credential|session)/i;
 const DASHBOARD_OS_IDS = new Set(['all', ...OS_GROUPS.map((group) => group.id)]);
@@ -112,15 +110,10 @@ function escapeHtml(text) {
 
 async function api(path, options = {}) {
   const headers = Object.assign(
-    { 'X-Admin-Token': adminToken },
     options.body ? { 'Content-Type': 'application/json' } : {},
     options.headers || {}
   );
   const response = await fetch(path, Object.assign({}, options, { headers }));
-  if (response.status === 401) {
-    setError('관리자 토큰이 올바르지 않습니다.');
-    throw new Error('unauthorized');
-  }
   if (!response.ok) {
     let message = `요청 실패 (${response.status})`;
     try {
@@ -290,7 +283,7 @@ function readDashboardFilters(search = location.search) {
   return { os, unknown };
 }
 
-// 알 수 없는 파라미터는 보존하되, 토큰/비밀 키와 토큰 같은 값은 절대 직렬화하지 않는다.
+// 알 수 없는 파라미터는 보존하되, 비밀 키와 값은 절대 직렬화하지 않는다.
 function safeFilterParams(search) {
   const source = new URLSearchParams(search || '');
   const safe = new URLSearchParams();
@@ -298,7 +291,6 @@ function safeFilterParams(search) {
     if (SENSITIVE_KEY_PATTERN.test(key)) continue;
     if (SENSITIVE_KEY_PATTERN.test(value)) continue;
     if (value.length > FILTER_VALUE_MAX * 4) continue;
-    if (adminToken && value === adminToken) continue;
     safe.append(key, value);
   }
   return safe;
@@ -828,9 +820,7 @@ async function refresh() {
     // 첫 성공 이후 백그라운드에서 GitHub Releases를 확인한다(30분 간격).
     maybeCheckForUpdates(false);
   } catch (error) {
-    if (error.message !== 'unauthorized') {
-      setError(`서버 연결 오류: ${error.message}`);
-    }
+    setError(`서버 연결 오류: ${error.message}`);
   }
 }
 
@@ -847,7 +837,7 @@ async function refreshJobDetail(jobId, silent = false) {
 
 // 모니터의 작업 상세 링크(/?job=<id>)로 열었을 때 해당 작업 상세를 띄운다.
 function consumeDeepLink() {
-  if (!pendingJobId || !adminToken) return;
+  if (!pendingJobId) return;
   const jobId = pendingJobId;
   pendingJobId = null;
   refreshJobDetail(jobId);
@@ -1317,7 +1307,7 @@ function applyUpdateInfo(info) {
 }
 
 async function maybeCheckForUpdates(force) {
-  if (!adminToken || updateCheckInFlight) return;
+  if (updateCheckInFlight) return;
 
   const now = Date.now();
   if (!force && now - lastUpdateCheck < UPDATE_CHECK_INTERVAL_MS) return;
@@ -1373,137 +1363,6 @@ function setupUpdateDialog() {
 
 // ---------------- 초기화 ----------------
 
-function setupTokenDialog() {
-  const dialog = $('#token-modal');
-  const input = $('#token-input');
-  const newInput = $('#new-token-input');
-  const confirmInput = $('#new-token-confirm');
-  const status = $('#token-status');
-
-  // 인증된 경우에만 서버 토큰 상태를 조회한다. 실제 토큰 값은 응답에 포함하지 않는다.
-  // 값이 없는 필드는 없음/확인 불가로 표시하고 정상으로 추정하지 않는다.
-  const loadStatus = async () => {
-    if (!adminToken || dialog.classList.contains('hidden')) return;
-    try {
-      const info = await api('/api/admin/token');
-      status.classList.remove('hidden');
-      const rotation = info.rotationEnabled === true
-        ? '사용'
-        : info.rotationEnabled === false ? '사용 안 함' : UNKNOWN;
-      const changed = info.lastChangedAt ? (formatTime(info.lastChangedAt) || UNKNOWN) : ABSENT;
-      const due = !info.lastChangedAt ? UNKNOWN
-        : info.rotationDue === true ? '필요'
-        : info.rotationDue === false ? '필요 없음'
-        : UNKNOWN;
-      const summary = info.isPlaceholder
-        ? '현재 기본(샘플) 토큰 사용 중 - 실제 토큰으로 변경해야 서버가 시작됩니다'
-        : info.hasRuntimeOverride
-          ? '사용자 지정 토큰 사용 중 (대시보드에서 변경됨).'
-          : '사용자 지정 토큰 사용 중.';
-      status.className = `token-status ${info.isPlaceholder ? 'warning' : 'ok'}`;
-      status.textContent = [
-        summary,
-        `자동 회전: ${rotation}`,
-        `마지막 변경: ${changed}`,
-        `회전 필요: ${due}`,
-      ].join('\n');
-    } catch {
-      status.classList.add('hidden');
-    }
-  };
-
-  const save = () => {
-    const value = input.value.trim();
-    if (!value) {
-      toast('토큰을 입력하세요.', 'error');
-      return;
-    }
-    adminToken = value;
-    localStorage.setItem(STORAGE_KEY, value);
-    dialog.classList.add('hidden');
-    setError('');
-    refresh();
-    consumeDeepLink();
-    maybeCheckForUpdates(true);
-    loadStatus();
-  };
-
-  const changeServerToken = async () => {
-    const value = newInput.value.trim();
-    if (value.length < 8) {
-      toast('새 토큰은 8자 이상이어야 합니다.', 'error');
-      return;
-    }
-    if (value !== confirmInput.value.trim()) {
-      toast('새 토큰과 확인 값이 일치하지 않습니다.', 'error');
-      return;
-    }
-    if (!adminToken) {
-      toast('먼저 현재 토큰을 저장하세요.', 'error');
-      return;
-    }
-    try {
-      await api('/api/admin/token', {
-        method: 'POST',
-        body: JSON.stringify({ newToken: value }),
-      });
-      adminToken = value;
-      localStorage.setItem(STORAGE_KEY, value);
-      input.value = value;
-      newInput.value = '';
-      confirmInput.value = '';
-      toast('서버 관리자 토큰이 변경되었습니다.', 'success');
-      await loadStatus();
-      refresh();
-    } catch (error) {
-      toast(`토큰 변경 실패: ${error.message}`, 'error');
-    }
-  };
-
-  // 회전 응답에는 새 토큰이 없다. 이전 값을 계속 쓰지 않도록 지우고 재입력을 요구한다.
-  const rotateServerToken = async () => {
-    if (!adminToken) {
-      toast('먼저 현재 토큰을 저장하세요.', 'error');
-      return;
-    }
-    try {
-      await api('/api/admin/token/rotate', { method: 'POST' });
-      adminToken = '';
-      localStorage.removeItem(STORAGE_KEY);
-      input.value = '';
-      newInput.value = '';
-      confirmInput.value = '';
-      status.classList.add('hidden');
-      dialog.classList.remove('hidden');
-      input.focus();
-      toast(
-        '서버 관리자 토큰이 회전되었습니다. 새 토큰은 교사 PC 설정 파일에서 확인 후 다시 입력해야 합니다.',
-        'success');
-    } catch (error) {
-      toast(`토큰 회전 실패: ${error.message}`, 'error');
-    }
-  };
-
-  $('#token-save').addEventListener('click', save);
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') save();
-  });
-  $('#token-change').addEventListener('click', changeServerToken);
-  $('#token-rotate').addEventListener('click', rotateServerToken);
-  $('#token-cancel').addEventListener('click', () => dialog.classList.add('hidden'));
-  $('#token-button').addEventListener('click', () => {
-    input.value = adminToken;
-    dialog.classList.remove('hidden');
-    loadStatus();
-  });
-
-  if (!adminToken) {
-    input.value = '';
-    dialog.classList.remove('hidden');
-    $('#token-cancel').classList.add('hidden');
-  }
-}
-
 function wireEvents() {
   $('#refresh-button').addEventListener('click', () => refresh());
   window.addEventListener('popstate', () => {
@@ -1539,7 +1398,6 @@ function wireEvents() {
   });
 }
 
-setupTokenDialog();
 wirePolicyForm('p-');
 wirePolicyForm('ap-');
 wireEvents();

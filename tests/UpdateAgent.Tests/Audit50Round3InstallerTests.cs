@@ -42,9 +42,7 @@ public sealed class Audit50Round3InstallerTests
         Assert.Contains(
             "if CmdParamExists('/LabManagerUrl=') and (Trim(CmdParamValue('/LabManagerUrl=')) = '') then",
             text);
-        Assert.Contains(
-            "if CmdParamExists('/AgentTokenFile=') and (Trim(CmdParamValue('/AgentTokenFile=')) = '') then",
-            text);
+        Assert.DoesNotContain("AgentTokenFile", text);
     }
 
     [Fact]
@@ -53,7 +51,7 @@ public sealed class Audit50Round3InstallerTests
         var text = Read("installer/InnoSetup/UpdateAgent.Agent.iss");
 
         Assert.Contains("ServerUrlPage: TInputQueryWizardPage;", text);
-        Assert.Contains("ServerUrlPage := CreateInputQueryPage(TokenChoicePage.ID,", text);
+        Assert.Contains("ServerUrlPage := CreateInputQueryPage(wpWelcome,", text);
         Assert.Contains("'LabManager 서버 주소'", text);
         Assert.Contains("ServerUrlPage.Add('LabManager URL:', False);", text);
         Assert.Contains("function WizardLabManagerUrl: String;", text);
@@ -78,32 +76,15 @@ public sealed class Audit50Round3InstallerTests
     }
 
     [Fact]
-    public void LabManagerInstaller_HonorsExternalTokenFileOnFirstInstall()
+    public void LabManagerInstaller_HasNoTokenFileOrTokenSwitchFlow()
     {
         var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
 
-        // 첫 설치에서도 외부 토큰 파일을 교체 경로에서 읽는다.
-        Assert.Contains("if not ReplaceExistingToken then Exit;", text);
-        Assert.Contains("if CmdParamExists(ExternalTokenSwitch) then Exit;", text);
-        Assert.Contains(
-            "if (not ReplaceExistingToken) or\n" +
-            "     (ExternalAdminToken = '') or (ExternalAgentToken = '') then",
-            text);
-        Assert.DoesNotContain(
-            "if FirstInstall or (not ReplaceExistingToken) or",
-            text);
-    }
-
-    [Fact]
-    public void LabManagerInstaller_ExplicitEmptyTokenSwitchFailsClosed()
-    {
-        var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
-
-        Assert.Contains("function CmdParamExists(const Prefix: String): Boolean;", text);
-        Assert.Contains(
-            "if CmdParamExists(ExternalTokenSwitch) and\n" +
-            "     (Trim(CmdParamValue(ExternalTokenSwitch)) = '') then",
-            text);
+        Assert.DoesNotContain("ReplaceExistingToken", text);
+        Assert.DoesNotContain("ExternalTokenSwitch", text);
+        Assert.DoesNotContain("ExternalAdminToken", text);
+        Assert.DoesNotContain("ExternalAgentToken", text);
+        Assert.DoesNotContain("TokenChoicePage", text);
     }
 
     [Fact]
@@ -123,8 +104,8 @@ public sealed class Audit50Round3InstallerTests
             Assert.Equal(0xBF, bytes[2]);
         }
 
-        Assert.Contains("기존 토큰 처리", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
-        Assert.Contains("기존 토큰 처리", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
+        Assert.Contains("LabManager URL", Read("installer/InnoSetup/UpdateAgent.Agent.iss"));
+        Assert.Contains("appsettings.json", Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
     }
 
     [Fact]

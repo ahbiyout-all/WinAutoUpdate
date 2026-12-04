@@ -1,28 +1,11 @@
-using System.Text;
-using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using UpdateAgent.Guards;
-using UpdateAgent.LabManager.Auth;
-using UpdateAgent.LabManager.Configuration;
 using UpdateAgent.LabManager.Desktop.Services;
-using UpdateAgent.Shared;
 
 namespace UpdateAgent.Tests;
 
 /// <summary>순수 창작 Guard DLL의 규칙과 기존 호출부의 회귀를 함께 검증한다.</summary>
-public sealed class GuardsLibraryTests : IDisposable
+public sealed class GuardsLibraryTests
 {
-    private readonly string _testDirectory;
-    private readonly string _overridePath;
-
-    public GuardsLibraryTests()
-    {
-        _testDirectory = Path.Combine(
-            Path.GetTempPath(), "updateagent-guards-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_testDirectory);
-        _overridePath = Path.Combine(_testDirectory, "runtime-admin-token.json");
-    }
-
     [Fact]
     public void TokenGuard_Normalize_RemovesLeadingBomAndOuterWhitespaceOnly()
     {
@@ -47,7 +30,7 @@ public sealed class GuardsLibraryTests : IDisposable
         Assert.False(TokenGuard.IsAcceptable("short"));
         Assert.False(TokenGuard.IsAcceptable("change-me-admin-token"));
         Assert.True(TokenGuard.IsAcceptable("teacher-specific-secret-42"));
-        Assert.True(TokenGuard.IsAcceptable(UpdateAgentConstants.SampleAdminToken, allowPlaceholder: true));
+        Assert.True(TokenGuard.IsAcceptable("sample-admin-token-replace-before-pilot", allowPlaceholder: true));
     }
 
     [Fact]
@@ -213,52 +196,6 @@ public sealed class GuardsLibraryTests : IDisposable
     }
 
     [Fact]
-    public async Task AdminTokenStore_SetTokenAsync_RejectsAgentTokenCollision()
-    {
-        var store = CreateStore(UpdateAgentConstants.SampleAdminToken, agentToken: "shared-agent-secret-42");
-
-        var error = await Assert.ThrowsAsync<ArgumentException>(
-            () => store.SetTokenAsync("shared-agent-secret-42"));
-
-        Assert.Contains("에이전트 토큰과 달라야", error.Message);
-        Assert.False(File.Exists(_overridePath));
-    }
-
-    [Fact]
-    public void AdminTokenStore_LoadOverrideToken_IgnoresAgentTokenCollision()
-    {
-        WriteOverride("shared-agent-secret-42");
-        var store = CreateStore(UpdateAgentConstants.SampleAdminToken, agentToken: "shared-agent-secret-42");
-
-        Assert.Equal(UpdateAgentConstants.SampleAdminToken, store.CurrentToken);
-        Assert.False(store.HasRuntimeOverride);
-    }
-
-    [Fact]
-    public void AdminTokenStore_LoadOverrideToken_IgnoresShortToken()
-    {
-        WriteOverride("short");
-        var store = CreateStore(UpdateAgentConstants.SampleAdminToken);
-
-        Assert.Equal(UpdateAgentConstants.SampleAdminToken, store.CurrentToken);
-        Assert.False(store.HasRuntimeOverride);
-    }
-
-    [Fact]
-    public void AdminTokenStore_RefreshOverride_DetectsSameLengthSameTimestampRewrite()
-    {
-        WriteOverride("override-token-first01");
-        var stamp = File.GetLastWriteTimeUtc(_overridePath);
-        var store = CreateStore(UpdateAgentConstants.SampleAdminToken);
-        Assert.Equal("override-token-first01", store.CurrentToken);
-
-        WriteOverride("override-token-second2");
-        File.SetLastWriteTimeUtc(_overridePath, stamp);
-
-        Assert.Equal("override-token-second2", store.CurrentToken);
-    }
-
-    [Fact]
     public void BrowserLauncher_BuildStartInfo_RejectsUnsafeUrl()
     {
         Assert.Throws<ArgumentException>(() => BrowserLauncher.BuildStartInfo(
@@ -271,49 +208,4 @@ public sealed class GuardsLibraryTests : IDisposable
         Assert.False(BrowserLauncher.OpenDashboard("javascript:alert(1)", 1280, 800));
     }
 
-    private void WriteOverride(string token)
-    {
-        File.WriteAllText(
-            _overridePath,
-            "{\"AdminToken\":\"" + token + "\"}",
-            new UTF8Encoding(false));
-    }
-
-    private AdminTokenStore CreateStore(
-        string configuredToken,
-        string? agentToken = null,
-        bool allowDefaultTokens = false)
-    {
-        var options = new LabManagerOptions
-        {
-            AdminToken = configuredToken,
-            AgentToken = agentToken ?? UpdateAgentConstants.SampleAgentToken,
-            AllowDefaultTokens = allowDefaultTokens,
-        };
-        return new AdminTokenStore(
-            new TestOptionsMonitor(options), _overridePath, NullLogger<AdminTokenStore>.Instance);
-    }
-
-    public void Dispose()
-    {
-        if (Directory.Exists(_testDirectory)) Directory.Delete(_testDirectory, recursive: true);
-    }
-
-    private sealed class TestOptionsMonitor : IOptionsMonitor<LabManagerOptions>
-    {
-        private readonly LabManagerOptions _value;
-
-        public TestOptionsMonitor(LabManagerOptions value) => _value = value;
-
-        public LabManagerOptions CurrentValue => _value;
-
-        public LabManagerOptions Get(string? name) => _value;
-
-        public IDisposable OnChange(Action<LabManagerOptions, string?> listener) => new NoopDisposable();
-
-        private sealed class NoopDisposable : IDisposable
-        {
-            public void Dispose() { }
-        }
-    }
 }

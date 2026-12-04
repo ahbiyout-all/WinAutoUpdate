@@ -10,7 +10,7 @@ namespace UpdateAgent.Tests;
 public sealed class Audit50Round3ScriptsTests
 {
     [Fact]
-    public void TokenFileReaders_UseOnlyTheFirstLine()
+    public void Scripts_HaveNoTokenFileReaders()
     {
         foreach (var relative in new[]
         {
@@ -22,45 +22,27 @@ public sealed class Audit50Round3ScriptsTests
             "scripts/setup-labmanager-lab.ps1",
         })
         {
-            Assert.Contains("-TotalCount 1", Read(relative));
+            var text = Read(relative);
+            Assert.DoesNotContain("AgentTokenFile", text);
+            Assert.DoesNotContain("AdminTokenFile", text);
+            Assert.DoesNotContain("-TotalCount 1", text);
         }
-
-        var msiScript = Read("scripts/install-agent-msi.ps1");
-        Assert.DoesNotContain("Get-Content \".\\agent-token.txt\" -Raw", msiScript);
     }
 
     [Fact]
-    public void ExplicitEmptyTokenFiles_FailClosed()
-    {
-        Assert.Contains("AgentTokenFile was explicitly empty", Read("scripts/install-agent-msi.ps1"));
-        Assert.Contains("AgentTokenFile was supplied but is empty", Read("scripts/configure-agent.ps1"));
-        Assert.Contains("Agent token is required.", Read("scripts/install-service.ps1"));
-        Assert.Contains("Agent token file is empty", Read("scripts/deploy-agents.ps1"));
-        Assert.Contains("token file is empty", Read("scripts/setup-labmanager-lab.ps1"));
-    }
-
-    [Fact]
-    public void TokenValues_AreNotPassedOnInstallOrBuildCommandLines()
+    public void InstallAndBuildScripts_HaveNoTokenArguments()
     {
         var msi = Read("scripts/install-agent-msi.ps1");
-        var msiArgsStart = msi.IndexOf("$msiArguments = @(", StringComparison.Ordinal);
-        var msiArgsEnd = msi.IndexOf(
-            "$process = Start-Process -FilePath \"msiexec.exe\"", msiArgsStart, StringComparison.Ordinal);
-        Assert.True(msiArgsStart >= 0 && msiArgsEnd > msiArgsStart);
-        var msiArgs = msi.Substring(msiArgsStart, msiArgsEnd - msiArgsStart);
-        Assert.DoesNotContain("$resolvedToken", msiArgs);
-        Assert.DoesNotContain("$AgentToken", msiArgs);
+        Assert.DoesNotContain("AgentToken", msi);
+        Assert.DoesNotContain("AdminToken", msi);
 
         var deploy = Read("scripts/deploy-agents.ps1");
-        var setupInvocation = deploy.Split('\n')
-            .Single(line => line.Contains("\"%SETUP%\" /VERYSILENT", StringComparison.Ordinal));
-        Assert.DoesNotContain("%TOKEN%", setupInvocation);
-        Assert.Contains("set \"UPGRADE_FLAG=/AgentTokenFile=\"", deploy);
+        Assert.DoesNotContain("%TOKEN%", deploy);
+        Assert.DoesNotContain("AgentTokenFile", deploy);
 
         var setup = Read("scripts/setup-labmanager-lab.ps1");
-        Assert.Contains("-AdminTokenFile ([IO.Path]::GetFullPath($AdminTokenFile))", setup);
-        Assert.Contains("-AgentTokenFile ([IO.Path]::GetFullPath($AgentTokenFile))", setup);
-        Assert.DoesNotContain("-AdminToken $adminToken", setup);
+        Assert.DoesNotContain("-AdminTokenFile", setup);
+        Assert.DoesNotContain("-AgentTokenFile", setup);
 
         var inno = Read("scripts/build-inno.ps1");
         foreach (var line in inno.Split('\n')
@@ -80,52 +62,35 @@ public sealed class Audit50Round3ScriptsTests
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(new[]
-        {
-            "GITHUB_TOKEN",
-            "UPDATEAGENT_AGENT_TOKEN",
-            "UPDATEAGENT_LABMANAGER_ADMIN_TOKEN",
-            "UPDATEAGENT_LABMANAGER_AGENT_TOKEN",
-        }.OrderBy(name => name, StringComparer.Ordinal), referenced);
-
-        Assert.Contains("UPDATEAGENT_AGENT_TOKEN: ${{ secrets.UPDATEAGENT_AGENT_TOKEN }}", workflow);
-        Assert.Contains("UPDATEAGENT_LABMANAGER_ADMIN_TOKEN: ${{ secrets.UPDATEAGENT_LABMANAGER_ADMIN_TOKEN }}", workflow);
-        Assert.Contains("UPDATEAGENT_LABMANAGER_AGENT_TOKEN: ${{ secrets.UPDATEAGENT_LABMANAGER_AGENT_TOKEN }}", workflow);
+        Assert.Equal(new[] { "GITHUB_TOKEN" }, referenced);
+        Assert.DoesNotContain("UPDATEAGENT_AGENT_TOKEN", workflow);
+        Assert.DoesNotContain("UPDATEAGENT_LABMANAGER_ADMIN_TOKEN", workflow);
+        Assert.DoesNotContain("UPDATEAGENT_LABMANAGER_AGENT_TOKEN", workflow);
     }
 
     [Fact]
-    public void Placeholders_FailClosedInBuildAndConfigureScripts()
+    public void BuildAndConfigureScripts_HaveNoPlaceholderTokenChecks()
     {
-        Assert.Contains(@"change-me-|sample-[^\r\n]*-replace-before-pilot", Read("scripts/build-msi.ps1"));
+        Assert.DoesNotContain(@"change-me-|sample-", Read("scripts/build-msi.ps1"));
 
         var inno = Read("scripts/build-inno.ps1");
-        Assert.Contains("$lower.StartsWith('change-me-')", inno);
-        Assert.Contains("$lower.StartsWith('sample-')", inno);
-        Assert.Contains("$lower.EndsWith('-replace-before-pilot')", inno);
-        Assert.Contains("is still a placeholder", inno);
+        Assert.DoesNotContain("is still a placeholder", inno);
+        Assert.DoesNotContain("Assert-BundledTokenValue", inno);
+        Assert.DoesNotContain("Write-BundledTokenFile", inno);
 
         var install = Read("scripts/install-service.ps1");
-        Assert.Contains("$lowerAgentToken.StartsWith('change-me-')", install);
-        Assert.Contains("$lowerAgentToken.EndsWith('-replace-before-pilot')", install);
+        Assert.DoesNotContain("$lowerAgentToken", install);
 
         var setup = Read("scripts/setup-labmanager-lab.ps1");
-        Assert.Contains("'change-me-admin-token', 'change-me-agent-token'", setup);
-        Assert.Contains("'sample-admin-token-replace-before-pilot', 'sample-agent-token-replace-before-pilot'", setup);
+        Assert.DoesNotContain("change-me-admin-token", setup);
+        Assert.DoesNotContain("sample-admin-token-replace-before-pilot", setup);
     }
 
     [Fact]
-    public void BuildInno_ValidatesSecretsBeforeWritingTokenFilesAndCleansStaging()
+    public void BuildInno_CleansStagingOnFailure()
     {
         var text = Read("scripts/build-inno.ps1");
-        var validate = text.IndexOf("$agentToken = Assert-BundledTokenValue", StringComparison.Ordinal);
-        var writeAgent = text.IndexOf(
-            "Write-BundledTokenFile -Path (Join-Path $agentStage", validate, StringComparison.Ordinal);
-        var writeLab = text.IndexOf(
-            "Write-BundledTokenFile -Path (Join-Path $labManagerStage", validate, StringComparison.Ordinal);
 
-        Assert.True(validate >= 0);
-        Assert.True(writeAgent > validate);
-        Assert.True(writeLab > validate);
         Assert.Contains("trap {", text);
         Assert.Contains("Remove-Item -LiteralPath $StagingRoot -Recurse -Force", text);
     }
@@ -184,12 +149,12 @@ public sealed class Audit50Round3ScriptsTests
         Assert.DoesNotContain("$lines.Add($env:", notesStep);
         Assert.DoesNotContain("$lines.Add(('{0}' -f $env:", notesStep);
 
-        // Release notes must follow the IP-based deployment and embedded-token flow.
+        // Release notes must follow the IP-based deployment flow without token authentication.
         Assert.Contains("$lines.Add('LabManagerUrl=http://<교사-PC-IP>:5080')", notesStep);
         Assert.Contains("-DiscoverLabManager", notesStep);
-        Assert.Contains("위 INI만으로 첫 설치가 가능합니다", notesStep);
+        Assert.Contains("앱에는 토큰 인증이 없으므로", notesStep);
         Assert.DoesNotContain("$lines.Add('LabManagerUrl=http://labmanager:5080')", notesStep);
-        Assert.DoesNotContain("`agent-install.ini`와 토큰 파일을 둡니다", notesStep);
+        Assert.DoesNotContain("내장 토큰", notesStep);
     }
 
     [Fact]
@@ -236,7 +201,7 @@ public sealed class Audit50Round3ScriptsTests
     }
 
     [Fact]
-    public void SampleIni_HasNoBomAndKeepsTokensOutOfTheIni()
+    public void SampleIni_HasNoBomAndOnlyCarriesTheUrl()
     {
         var path = Path.Combine(FindRepoRoot(), "scripts", "agent-install.sample.ini");
         var bytes = File.ReadAllBytes(path);
@@ -245,9 +210,7 @@ public sealed class Audit50Round3ScriptsTests
         var text = Encoding.UTF8.GetString(bytes);
         Assert.Contains("LabManagerUrl=http://<교사-PC-IP>:5080", text);
         Assert.Contains("-DiscoverLabManager (TCP 5080 health check)", text);
-        Assert.Contains("AgentTokenFile=agent-token.txt", text);
-        Assert.Contains("Never put the token value here", text);
-        Assert.Contains("first line is the shared agent token", text);
+        Assert.DoesNotContain("AgentTokenFile", text);
     }
 
     [Fact]

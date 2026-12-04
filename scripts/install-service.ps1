@@ -4,25 +4,22 @@ Installs or updates the UpdateAgent agent on a student PC.
 
 .DESCRIPTION
 Copies the published service and overlay helper into C:\ProgramData\UpdateAgent\app,
-writes the LabManager URL/token into appsettings.json, tightens the config ACL,
+writes the LabManager URL into appsettings.json, tightens the config ACL,
 and registers the service to start automatically as LocalSystem.
 
 Run from an elevated PowerShell prompt (Run as administrator).
 
 .EXAMPLE
-$env:UPDATEAGENT_AGENT_TOKEN = "<agent-token>"
 .\scripts\install-service.ps1 -LabManagerUrl "http://192.168.0.10:5080"
 
 .EXAMPLE
 .\scripts\install-service.ps1 `
   -LabManagerUrl "http://192.168.0.10:5080" `
-  -AgentTokenFile ".\pilot-agent-token.txt" `
   -DryRun
 #>
 [CmdletBinding()]
 param(
     [string]$LabManagerUrl,
-    [string]$AgentTokenFile,
     [string]$ServiceSource,
     [string]$HelperSource,
     [string]$InstallRoot = "C:\ProgramData\UpdateAgent\app",
@@ -41,38 +38,6 @@ function Assert-Administrator {
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw "This script must run from an elevated PowerShell (Run as administrator)."
-    }
-}
-
-function Resolve-Secret {
-    param(
-        [string]$Value,
-        [string]$File,
-        [string]$EnvName,
-        [string]$Prompt
-    )
-
-    if (-not [string]::IsNullOrWhiteSpace($Value)) { return $Value.TrimStart([char]0xFEFF).Trim() }
-
-    if (-not [string]::IsNullOrWhiteSpace($File)) {
-        if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "Secret file not found: $File" }
-        $lines = @(Get-Content -LiteralPath $File -TotalCount 1)
-        if ($lines.Count -eq 0) { return '' }
-        return ([string]$lines[0]).TrimStart([char]0xFEFF).Trim()
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($EnvName)) {
-        $fromEnv = [Environment]::GetEnvironmentVariable($EnvName, "Process")
-        if (-not [string]::IsNullOrWhiteSpace($fromEnv)) { return $fromEnv.TrimStart([char]0xFEFF).Trim() }
-    }
-
-    $secure = Read-Host -AsSecureString $Prompt
-    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try {
-        return [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr).Trim()
-    }
-    finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     }
 }
 
@@ -117,21 +82,6 @@ if (-not [Uri]::TryCreate($LabManagerUrl, [UriKind]::Absolute, [ref]$uri) -or
 }
 if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
     throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to the config.'
-}
-
-$AgentToken = Resolve-Secret `
-    -Value '' `
-    -File $AgentTokenFile `
-    -EnvName "UPDATEAGENT_AGENT_TOKEN" `
-    -Prompt "Agent token (must match LabManager AgentToken)"
-
-if ([string]::IsNullOrWhiteSpace($AgentToken)) {
-    throw "Agent token is required."
-}
-$lowerAgentToken = $AgentToken.ToLowerInvariant()
-if ($lowerAgentToken.StartsWith('change-me-') -or
-    ($lowerAgentToken.StartsWith('sample-') -and $lowerAgentToken.EndsWith('-replace-before-pilot'))) {
-    throw "The agent token is a default/sample placeholder. Generate a real token before rollout."
 }
 
 if ([string]::IsNullOrWhiteSpace($ServiceSource)) {
@@ -219,13 +169,12 @@ if ($null -eq $agent) {
 }
 
 Set-JsonProperty $agent "LabManagerUrl" $LabManagerUrl
-Set-JsonProperty $agent "AgentToken" $AgentToken
 Set-JsonProperty $agent "SessionHelperPath" $SessionHelperPath
 Set-JsonProperty $agent "OverlayEnabled" (-not $DisableOverlay)
 Set-JsonProperty $agent "DryRun" ([bool]$DryRun)
 
 $json = $config | ConvertTo-Json -Depth 12
-# Restrict the temporary file before the token is moved into place.
+# Restrict the temporary file before it is moved into place.
 $configTempPath = "$configPath.tmp"
 if (Test-Path -LiteralPath $configTempPath) { Remove-Item -LiteralPath $configTempPath -Force }
 [IO.File]::WriteAllText($configTempPath, $json, (New-Object System.Text.UTF8Encoding($false)))

@@ -16,19 +16,17 @@
 ;
 ;  무인 설치
 ;    UpdateAgent.Agent-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-;    선택: /LabManagerUrl=http://<teacher-ip>:5080 /AgentTokenFile=<token-file>
+;    선택: /LabManagerUrl=http://<teacher-ip>:5080
 ;    또는 설치 exe와 같은 폴더의 agent-install.ini([Agent] 섹션)를 자동으로 읽는다.
 ;      [Agent]
 ;      LabManagerUrl=http://<교사-PC-IP>:5080
-;      AgentTokenFile=agent-token.txt
 ;    설정 파일의 상대 경로는 설치 exe가 있는 폴더 기준이다. 명령줄 값이 우선한다.
-;    토큰 값은 명령줄/설정 파일에 쓰지 않고 별도 파일로만 전달한다.
 ;
 ;  AppId는 제품 고유 값이며 절대 변경하지 않는다(업그레이드/제거 연결 기준).
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.53"
+  #define AppVersion "0.1.54"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -100,8 +98,6 @@ Source: "{#StageRoot}\SessionHelper\*"; DestDir: "{app}\SessionHelper"; Flags: i
 Source: "{#StageRoot}\Desktop\*"; DestDir: "{app}\Desktop"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageRoot}\Tray\*"; DestDir: "{app}\Tray"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageRoot}\Cli\*"; DestDir: "{app}\Cli"; Flags: ignoreversion recursesubdirs createallsubdirs
-; 첫 설치에서만 읽는 내장 토큰. 설치 폴더에는 복사하지 않는다.
-Source: "{#StageRoot}\agent-token.txt"; Flags: dontcopy
 
 [InstallDelete]
 ; 덮어쓰기 설치에서 이전 버전의 잔여 파일을 남기지 않는다.
@@ -135,15 +131,11 @@ var
   AgentConfigSkipWrite: Boolean;
   AgentConfigUrl: String;
   LastAgentBackupCleanupError: String;
-  AgentConfigToken: String;
   RunHiddenStarted: Boolean;
   ServiceRecoveryDisabled: Boolean;
   StepNoticePage: TOutputProgressWizardPage;
-  TokenChoicePage: TInputOptionWizardPage;
   ServerUrlPage: TInputQueryWizardPage;
   ServerUrlIniPath: String;
-  HasExistingTokenForChoice: Boolean;
-  ReplaceExistingToken: Boolean;
 
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall';
@@ -152,7 +144,6 @@ const
   NoticeSeconds = {#NoticeDelaySeconds};
   InstallConfigFileName = 'agent-install.ini';
   InstallConfigSection = 'Agent';
-  BundledTokenFileName = 'agent-token.txt';
 
 procedure ValidateAgentConfigRequest; forward;
 function IsValidExistingAgentConfig(const Path: String): Boolean; forward;
@@ -180,23 +171,10 @@ var
 begin
   StepNoticePage := CreateOutputProgressPage('UpdateAgent 설치', '단계 안내');
 
-  { 기존 설치가 있을 때만 토큰 처리 방법을 묻는다. 무인 설치에서는 기본값(재사용)을 유지한다. }
-  HasExistingTokenForChoice :=
-    IsValidExistingAgentConfig(ExpandConstant('{commonappdata}\UpdateAgent\agent.json'));
-  TokenChoicePage := CreateInputOptionPage(wpWelcome,
-    '기존 토큰 처리',
-    '기존 에이전트 토큰을 어떻게 할까요?',
-    '기존 토큰을 그대로 재사용하거나, 릴리스에 내장된 새 토큰으로 교체할 수 있습니다. ' +
-      '다른 토큰을 쓰려면 /AgentTokenFile 또는 agent-install.ini의 AgentTokenFile을 지정하세요.',
-    True, False);
-  TokenChoicePage.Add('기존 토큰을 백업해 재사용 (권장)');
-  TokenChoicePage.Add('기존 토큰을 삭제하고 새 토큰 기록');
-  TokenChoicePage.Values[0] := True;
-
   { 설치 exe 옆 INI/명령줄/기존 설정에서 주소를 읽어 화면에 보여 주고 수정할 수 있게 한다. }
   ServerUrlIniPath := ResolveInstallConfigFile;
   IniExists := FileExists(ServerUrlIniPath);
-  HasCmdSettings := CmdParamExists('/LabManagerUrl=') or CmdParamExists('/AgentTokenFile=');
+  HasCmdSettings := CmdParamExists('/LabManagerUrl=');
   InitialUrl := InstallSetting(ServerUrlIniPath, 'LabManagerUrl', '/LabManagerUrl=');
   SourceText := '';
   if CmdParamExists('/LabManagerUrl=') then
@@ -228,7 +206,7 @@ begin
   else
     SubCaption := SourceText + '에서 읽은 주소: ' + InitialUrl + '. 필요하면 수정하세요.';
 
-  ServerUrlPage := CreateInputQueryPage(TokenChoicePage.ID,
+  ServerUrlPage := CreateInputQueryPage(wpWelcome,
     'LabManager 서버 주소',
     '교사 PC 주소를 확인하고 필요하면 수정하세요.',
     SubCaption);
@@ -239,8 +217,6 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if (TokenChoicePage <> nil) and (PageID = TokenChoicePage.ID) then
-    Result := WizardSilent or (not HasExistingTokenForChoice);
   if (ServerUrlPage <> nil) and (PageID = ServerUrlPage.ID) then
     Result := WizardSilent;
 end;
@@ -250,8 +226,7 @@ begin
   if Value then Result := 'true' else Result := 'false';
 end;
 
-{ 명령줄에서 "/AgentTokenFile=\"C:\path with spaces\token.txt\"" 처럼 전달하면
-  값 안에 큰따옴표가 남는다. Windows 경로에는 큰따옴표가 올 수 없으므로 모두 제거한다. }
+{ 명령줄 값에 큰따옴표가 남을 수 있으므로 제거한다. }
 function StripDoubleQuotes(const Value: String): String;
 var
   I: Integer;
@@ -624,25 +599,6 @@ begin
     Result := StripIniComment(GetIniString(InstallConfigSection, Key, '', IniPath));
 end;
 
-{ 상대 경로는 설치 exe가 있는 폴더 기준으로 해석한다. }
-function ResolveInstallTokenFile(const Value: String): String;
-var
-  TokenFile: String;
-begin
-  TokenFile := Trim(StripDoubleQuotes(Value));
-  if Copy(TokenFile, 1, 2) = '.\' then
-    TokenFile := Copy(TokenFile, 3, Length(TokenFile) - 2);
-
-  { //server/share 도 UNC로 취급한다. }
-  if Copy(TokenFile, 1, 2) = '//' then
-    TokenFile := '\\' + Copy(TokenFile, 3, Length(TokenFile) - 2);
-
-  if (Pos(':', TokenFile) = 2) or (Copy(TokenFile, 1, 2) = '\\') then
-    Result := TokenFile
-  else
-    Result := ExpandConstant('{src}\' + TokenFile);
-end;
-
 // 설정 파일 경로도 소스 폴더 상수를 사용해야 한다. ParamStr(0)은 상대 경로/경로 없는 실행에서
 // 빈 문자열이 될 수 있어 현재 작업 폴더를 잘못 읽는다.
 function ResolveInstallConfigFile: String;
@@ -706,23 +662,6 @@ begin
   Result := (Rest <> '') and (Pos(' ', Rest) = 0) and (Copy(Rest, 1, 1) <> '/');
 end;
 
-function IsPlaceholderToken(const Value: String): Boolean;
-var
-  UpperToken: String;
-begin
-  UpperToken := Uppercase(Trim(Value));
-  Result := Copy(UpperToken, 1, 10) = 'CHANGE-ME-';
-  if (not Result) and (Length(UpperToken) >= 21) then
-    Result := (Copy(UpperToken, 1, 7) = 'SAMPLE-') and
-      (Copy(UpperToken, Length(UpperToken) - 20, 21) = '-REPLACE-BEFORE-PILOT');
-end;
-
-{ TokenGuard.MinimumLength 및 deploy-agents.ps1과 같은 최소 길이를 적용한다. }
-function IsTokenLongEnough(const Value: String): Boolean;
-begin
-  Result := Length(Trim(Value)) >= 8;
-end;
-
 { JSON 텍스트에서 문자열 값 하나를 읽는다(이스케이프된 따옴표 처리). }
 function GetJsonStringValue(const Text, Key: String): String;
 var
@@ -749,8 +688,7 @@ begin
   Result := Copy(Text, StartPos, EndPos - StartPos + 1);
 end;
 
-{ 업그레이드에서 기존 agent.json을 유지하기 전에 형태와 토큰을 확인한다.
-  공개된 기본/샘플 토큰이 들어 있는 설정은 재사용하지 않는다. }
+{ 업그레이드에서 기존 agent.json을 유지하기 전에 형태를 확인한다. }
 function IsValidExistingAgentConfig(const Path: String): Boolean;
 var
   Lines: TArrayOfString;
@@ -776,31 +714,7 @@ begin
   Result := (Text[1] = '{') and (Text[Length(Text)] = '}') and
     (Pos('"Agent"', Text) > 0) and
     (Pos('"LabManagerUrl"', Text) > 0) and
-    (Pos('"AgentToken"', Text) > 0) and
-    (Length(Trim(GetJsonStringValue(Text, 'LabManagerUrl'))) > 0) and
-    (Length(Trim(GetJsonStringValue(Text, 'AgentToken'))) > 0) and
-    (not IsPlaceholderToken(GetJsonStringValue(Text, 'AgentToken')));
-end;
-
-{ 업그레이드에서 기존 토큰을 유지할 때 사용한다. 내장 토큰은 읽지 않는다. }
-function ReadExistingAgentToken(const Path: String): String;
-var
-  Lines: TArrayOfString;
-  Text: String;
-  I: Integer;
-begin
-  Result := '';
-  if not FileExists(Path) then Exit;
-  if not LoadStringsFromFile(Path, Lines) then Exit;
-  Text := '';
-  for I := 0 to GetArrayLength(Lines) - 1 do
-  begin
-    if (I = 0) and (Length(Lines[0]) > 0) and (Lines[0][1] = #65279) then
-      Text := Copy(Lines[0], 2, Length(Lines[0]) - 1)
-    else
-      Text := Text + Lines[I];
-  end;
-  Result := GetJsonStringValue(Text, 'AgentToken');
+    (Length(Trim(GetJsonStringValue(Text, 'LabManagerUrl'))) > 0);
 end;
 
 { 설정 파일이나 명령줄에 URL이 없을 때 기존 설치의 URL을 유지한다. }
@@ -1080,40 +994,26 @@ begin
     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ScriptPath + '"');
 end;
 
-{ 기존 설치를 제거하기 전에 모든 입력을 검증한다. 여기서 실패하면 PC를 변경하지 않는다.
-  내장 토큰은 첫 설치 전용이며, 업데이트에서는 명시적 외부 토큰 파일만 사용한다. }
+{ 기존 설치를 제거하기 전에 모든 입력을 검증한다. 여기서 실패하면 PC를 변경하지 않는다. }
 procedure ValidateAgentConfigRequest;
 var
-  IniPath, ExistingConfigPath, Url, WizardUrl, TokenFile, Token, BundledTokenPath: String;
-  TokenLines: TArrayOfString;
+  IniPath, ExistingConfigPath, Url, WizardUrl: String;
   IniLines: TArrayOfString;
-  SettingsFromCmd, HasExternalToken, CanKeepExisting: Boolean;
+  CanKeepExisting: Boolean;
 begin
   AgentConfigWriteFailed := False;
   AgentConfigRequested := False;
   AgentConfigSkipWrite := False;
   AgentConfigError := '';
   AgentConfigUrl := '';
-  AgentConfigToken := '';
 
-  { 명시적으로 빈 값이 오면 INI/내장 값으로 조용히 되돌리지 않고 fail-closed로 중단한다. }
+  { 명시적으로 빈 값이 오면 INI 값으로 조용히 되돌리지 않고 fail-closed로 중단한다. }
   if CmdParamExists('/LabManagerUrl=') and (Trim(CmdParamValue('/LabManagerUrl=')) = '') then
   begin
     AgentConfigWriteFailed := True;
     AgentConfigError := '/LabManagerUrl= 값이 비어 있습니다. URL을 지정하거나 인자를 생략하세요.';
     Exit;
   end;
-  if CmdParamExists('/AgentTokenFile=') and (Trim(CmdParamValue('/AgentTokenFile=')) = '') then
-  begin
-    AgentConfigWriteFailed := True;
-    AgentConfigError := '/AgentTokenFile= 값이 비어 있습니다. 토큰 파일 경로를 지정하거나 인자를 생략하세요.';
-    Exit;
-  end;
-
-  ReplaceExistingToken := False;
-  if (not WizardSilent) and HasExistingTokenForChoice and
-     (TokenChoicePage <> nil) and TokenChoicePage.Values[1] then
-    ReplaceExistingToken := True;
 
   IniPath := ResolveInstallConfigFile;
   if FileExists(IniPath) then
@@ -1126,11 +1026,7 @@ begin
     Exit;
   end;
 
-  { 두 키 중 하나라도 명령줄로 왔으면 재설정 의사로 본다. 부분 overriding도 같다. }
-  SettingsFromCmd := CmdParamExists('/LabManagerUrl=') or CmdParamExists('/AgentTokenFile=');
   Url := InstallSetting(IniPath, 'LabManagerUrl', '/LabManagerUrl=');
-  TokenFile := InstallSetting(IniPath, 'AgentTokenFile', '/AgentTokenFile=');
-  HasExternalToken := TokenFile <> '';
 
   { 대화형 설치에서는 서버 주소 화면에서 확인/수정한 값이 최종 적용된다.
     사용자가 값을 지웠으면 조용히 기본값/기존 값으로 돌아가지 않고 중단한다. }
@@ -1150,62 +1046,32 @@ begin
   ExistingConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
   CanKeepExisting := (not FirstInstall) and IsValidExistingAgentConfig(ExistingConfigPath);
 
-  { 교체를 선택한 업그레이드에서는 외부 토큰 파일이 명시되어 있어도 URL이 비면
-    기존 agent.json의 URL을 유지한다. 명시적 /LabManagerUrl(또는 INI) 값은
-    이미 Url에 반영되어 있으므로 항상 최우선이다. 재사용 경로는 아래 분기를 유지한다. }
-  if (Url = '') and ReplaceExistingToken and CanKeepExisting then
+  if Url = '' then
   begin
-    Url := ReadExistingAgentUrl(ExistingConfigPath);
-    if Url <> '' then
-      Log('Upgrade token replacement: keeping the existing LabManagerUrl.');
-  end;
-
-  if (Url = '') and (not HasExternalToken) then
-  begin
-    { BOM은 위에서 이미 중단했다. 여기서는 BOM이 아닌 경우의 누락된 키를 명확히 알린다. }
     if FileExists(IniPath) and
        LoadStringsFromFile(IniPath, IniLines) and (GetArrayLength(IniLines) > 0) then
     begin
       AgentConfigWriteFailed := True;
-      AgentConfigError := InstallConfigFileName + '에 LabManagerUrl/AgentTokenFile 값이 없습니다. ' +
+      AgentConfigError := InstallConfigFileName + '에 LabManagerUrl 값이 없습니다. ' +
         '[Agent] 섹션과 키 이름을 확인하세요.';
       Exit;
     end;
 
     if CanKeepExisting then
     begin
-      if ReplaceExistingToken then
-      begin
-        { 교체는 선택했지만 새 설정이 없으면 기존 URL을 유지하고 릴리스 내장 토큰으로 교체한다. }
-        Url := ReadExistingAgentUrl(ExistingConfigPath);
-        Log('Upgrade token replacement without new settings: keeping the existing LabManagerUrl.');
-      end
-      else
-      begin
-        Log('No install settings after a previous install; preserving the backed-up existing token.');
-        AgentConfigRequested := True;
-        AgentConfigSkipWrite := True;
-        Exit;
-      end;
-    end
-    else
-    begin
-      AgentConfigWriteFailed := True;
-      if FirstInstall then
-        AgentConfigError := 'LabManagerUrl이 없습니다. ' + InstallConfigFileName + ' 또는 ' +
-          '/LabManagerUrl=http://<교사-PC-IP>:5080 을 지정하세요.'
-      else
-        AgentConfigError := '기존 설치가 감지되었지만 유효한 agent.json과 설치 설정이 없습니다. ' +
-          InstallConfigFileName + ' 또는 명령줄 인자를 확인하세요.';
+      Log('No install settings after a previous install; preserving the existing agent.json.');
+      AgentConfigRequested := True;
+      AgentConfigSkipWrite := True;
       Exit;
     end;
-  end;
 
-  if Url = '' then
-  begin
     AgentConfigWriteFailed := True;
-    AgentConfigError := 'LabManagerUrl이 없습니다. ' + InstallConfigFileName + ' 또는 ' +
-      '/LabManagerUrl=http://<교사-PC-IP>:5080 을 지정하세요.';
+    if FirstInstall then
+      AgentConfigError := 'LabManagerUrl이 없습니다. ' + InstallConfigFileName + ' 또는 ' +
+        '/LabManagerUrl=http://<교사-PC-IP>:5080 을 지정하세요.'
+    else
+      AgentConfigError := '기존 설치가 감지되었지만 유효한 agent.json과 설치 설정이 없습니다. ' +
+        InstallConfigFileName + ' 또는 명령줄 인자를 확인하세요.';
     Exit;
   end;
 
@@ -1224,115 +1090,7 @@ begin
     Exit;
   end;
 
-  { 업데이트에서는 외부 토큰 파일이 명시된 경우에만 설정을 갱신한다.
-    내장 토큰은 첫 설치에서만 사용하고, 업데이트에서는 절대 읽지 않는다. }
-  if ReplaceExistingToken and CanKeepExisting and (not HasExternalToken) then
-    Log('Upgrade: replacing the existing token with the embedded release token.');
-
-  if (not HasExternalToken) and CanKeepExisting and (not ReplaceExistingToken) then
-  begin
-    { 업그레이드에서는 내장 토큰을 절대 사용하지 않고 기존 토큰을 메모리에 백업해 유지한다.
-      INI/명령줄의 URL은 키별 override 규칙에 따라 반드시 반영한다. }
-    AgentConfigToken := ReadExistingAgentToken(ExistingConfigPath);
-    AgentConfigUrl := Url;
-    AgentConfigRequested := True;
-    AgentConfigSkipWrite := False;
-    Log('Upgrade: backed up the existing token in memory and applied the requested URL.');
-    Exit;
-  end;
-
-  if ReplaceExistingToken and CanKeepExisting and HasExternalToken then
-    Log('Upgrade: replacing the existing agent token from the explicit external token file.');
-
-  if not HasExternalToken then
-  begin
-    { 교체를 선택한 업데이트도 여기서 릴리스 내장 토큰 파일을 사용한다. }
-    if (not FirstInstall) and (not (ReplaceExistingToken and CanKeepExisting)) then
-    begin
-      AgentConfigWriteFailed := True;
-      AgentConfigError := '기존 설치가 감지되었지만 agent.json이 유효하지 않습니다. ' +
-        '명령줄 /AgentTokenFile 또는 ' + InstallConfigFileName + '에 토큰 파일을 지정하세요.';
-      Exit;
-    end;
-
-    BundledTokenPath := ExpandConstant('{tmp}\' + BundledTokenFileName);
-    if not FileExists(BundledTokenPath) then
-      ExtractTemporaryFile(BundledTokenFileName);
-    if not FileExists(BundledTokenPath) then
-    begin
-      AgentConfigWriteFailed := True;
-      AgentConfigError := '릴리스 내장 에이전트 토큰 파일을 찾을 수 없습니다. ' +
-        InstallConfigFileName + '에 AgentTokenFile을 지정하세요.';
-      Exit;
-    end;
-    TokenFile := BundledTokenPath;
-    if FirstInstall then
-      Log('Using embedded first-install agent token (value hidden).')
-    else
-      Log('Using embedded release agent token for replacement (value hidden).');
-  end
-  else
-    TokenFile := ResolveInstallTokenFile(TokenFile);
-
-  Log('Agent token file: ' + TokenFile);
-
-  if not FileExists(TokenFile) then
-  begin
-    AgentConfigWriteFailed := True;
-    if HasExternalToken then
-      AgentConfigError := '에이전트 토큰 파일을 읽을 수 없습니다: ' + TokenFile
-    else
-      AgentConfigError := '릴리스 내장 에이전트 토큰 파일을 읽을 수 없습니다.';
-    Exit;
-  end;
-
-  { The token is read from a file only; it is never accepted on the command line. }
-  if (not LoadStringsFromFile(TokenFile, TokenLines)) or (GetArrayLength(TokenLines) = 0) then
-  begin
-    AgentConfigWriteFailed := True;
-    if HasExternalToken then
-      AgentConfigError := '에이전트 토큰 파일이 비어 있습니다: ' + TokenFile
-    else
-      AgentConfigError := '릴리스 내장 에이전트 토큰이 비어 있습니다. ' +
-        'UPDATEAGENT_AGENT_TOKEN secret을 설정해 다시 빌드하거나 ' +
-        InstallConfigFileName + '에 AgentTokenFile을 지정하세요.';
-    Exit;
-  end;
-
-  Token := Trim(TokenLines[0]);
-  if (Length(Token) > 0) and (Token[1] = #65279) then
-    Delete(Token, 1, 1);
-  Token := Trim(Token);
-  if Token = '' then
-  begin
-    AgentConfigWriteFailed := True;
-    if HasExternalToken then
-      AgentConfigError := '에이전트 토큰 파일이 비어 있습니다: ' + TokenFile
-    else
-      AgentConfigError := '릴리스 내장 에이전트 토큰이 비어 있습니다. ' +
-        'UPDATEAGENT_AGENT_TOKEN secret을 설정해 다시 빌드하거나 ' +
-        InstallConfigFileName + '에 AgentTokenFile을 지정하세요.';
-    Exit;
-  end;
-
-  if IsPlaceholderToken(Token) then
-  begin
-    AgentConfigWriteFailed := True;
-    AgentConfigError := '에이전트 토큰 파일에 기본/샘플 토큰이 있습니다. 실제 토큰으로 교체하세요: ' +
-      TokenFile;
-    Exit;
-  end;
-
-  { 서버(TokenGuard)와 배포 스크립트가 거부하는 짧은 토큰도 설치 전에 중단한다. }
-  if not IsTokenLongEnough(Token) then
-  begin
-    AgentConfigWriteFailed := True;
-    AgentConfigError := '에이전트 토큰이 8자 미만입니다. 실제 토큰으로 교체하세요: ' + TokenFile;
-    Exit;
-  end;
-
   AgentConfigUrl := Url;
-  AgentConfigToken := Token;
   AgentConfigRequested := True;
 end;
 
@@ -1498,7 +1256,7 @@ begin
     end;
     if AgentConfigSkipWrite then
     begin
-      { URL/토큰은 유지하고 설치 경로가 바뀐 경우 SessionHelperPath만 갱신한다. }
+      { URL은 유지하고 설치 경로가 바뀐 경우 SessionHelperPath만 갱신한다. }
       if not SetJsonStringValue(ConfigText, 'SessionHelperPath', SessionHelper) then
       begin
         AgentConfigWriteFailed := True;
@@ -1507,7 +1265,6 @@ begin
       end;
     end
     else if (not SetJsonStringValue(ConfigText, 'LabManagerUrl', AgentConfigUrl)) or
-       (not SetJsonStringValue(ConfigText, 'AgentToken', AgentConfigToken)) or
        (not SetJsonStringValue(ConfigText, 'SessionHelperPath', SessionHelper)) then
     begin
       AgentConfigWriteFailed := True;
@@ -1525,13 +1282,12 @@ begin
       AgentConfigError := '기존 에이전트 설정이 없어 SessionHelperPath만 갱신할 수 없습니다: ' + ConfigPath;
       Exit;
     end;
-    SetArrayLength(Lines, 6);
+    SetArrayLength(Lines, 5);
     Lines[0] := '{';
     Lines[1] := '  "Agent": {';
     Lines[2] := '    "LabManagerUrl": "' + JsonEscape(AgentConfigUrl) + '",';
-    Lines[3] := '    "AgentToken": "' + JsonEscape(AgentConfigToken) + '",';
-    Lines[4] := '    "SessionHelperPath": "' + JsonEscape(SessionHelper) + '"';
-    Lines[5] := '  }' + #13#10 + '}';
+    Lines[3] := '    "SessionHelperPath": "' + JsonEscape(SessionHelper) + '"';
+    Lines[4] := '  }' + #13#10 + '}';
   end;
 
   { 원본을 자르지 않는다. 같은 폴더의 임시 파일에 빈 파일 → ACL → 내용 순으로 쓴 뒤에만

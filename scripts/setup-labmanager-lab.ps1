@@ -4,8 +4,8 @@ Prepares the teacher PC to host the UpdateAgent LabManager for a lab deployment.
 
 .DESCRIPTION
 One-shot setup for the hub-and-spoke (~50 PCs) topology:
-  1. Writes real admin/agent tokens and the listen URL into the installed or
-     published appsettings.json. Default and sample tokens are rejected.
+  1. Writes the listen URL into the installed or published appsettings.json.
+     The app has no token authentication.
   2. Opens inbound TCP <Port> on Domain/Private network profiles only.
   3. Registers the headless API server as the UpdateAgentLabManager Windows service.
      Any legacy at-logon scheduled task is removed to avoid duplicate servers.
@@ -14,7 +14,7 @@ One-shot setup for the hub-and-spoke (~50 PCs) topology:
 Run on the teacher PC from an elevated PowerShell.
 
 .EXAMPLE
-.\scripts\setup-labmanager-lab.ps1 -AdminTokenFile "C:\secure\admin-token.txt" -AgentTokenFile "C:\secure\agent-token.txt"
+.\scripts\setup-labmanager-lab.ps1
 
 .EXAMPLE
 .\scripts\setup-labmanager-lab.ps1 -ConfigPath "C:\Program Files\UpdateAgent\LabManager\appsettings.json" -Port 5080 -DryRun
@@ -22,8 +22,6 @@ Run on the teacher PC from an elevated PowerShell.
 [CmdletBinding()]
 param(
     [string]$ConfigPath,
-    [string]$AdminTokenFile,
-    [string]$AgentTokenFile,
     [int]$Port = 5080,
     [string]$HealthUrl,
     # Legacy task name is kept only so older at-logon autostart can be removed.
@@ -40,10 +38,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$placeholderTokens = @(
-    'change-me-admin-token', 'change-me-agent-token',
-    'sample-admin-token-replace-before-pilot', 'sample-agent-token-replace-before-pilot'
-)
 
 function Assert-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -78,29 +72,6 @@ function Resolve-ConfigPath {
         }
     }
     throw 'LabManager appsettings.json not found. Install LabManager, run scripts\publish.ps1, or pass -ConfigPath.'
-}
-
-function Read-TokenFile {
-    param([string]$Path, [string]$Label)
-
-    if ([string]::IsNullOrWhiteSpace($Path)) {
-        throw "The $Label token file is required unless -SkipConfigure is used."
-    }
-    $full = [IO.Path]::GetFullPath($Path)
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
-        throw "$Label token file not found: $full"
-    }
-    # Token files are single-line values; ignore any text after the first line.
-    $lines = @(Get-Content -LiteralPath $full -TotalCount 1)
-    if ($lines.Count -eq 0) { return '' }
-    $value = ([string]$lines[0]).TrimStart([char]0xFEFF).Trim()
-    if ([string]::IsNullOrWhiteSpace($value)) {
-        throw "$Label token file is empty: $full"
-    }
-    if ($placeholderTokens -contains $value) {
-        throw "$Label token is a default/sample placeholder. Generate a real token before configuring the lab."
-    }
-    return $value
 }
 
 function Test-Health {
@@ -154,6 +125,7 @@ function Set-LabManagerSharedDataDirectory {
         [IO.File]::WriteAllText($marker, 'migrated', (New-Object System.Text.UTF8Encoding($false)))
     }
 
+    # Remove a legacy token override left by an older build.
     $legacyOverride = Join-Path $legacyDirectory 'runtime-admin-token.json'
     if (Test-Path -LiteralPath $legacyOverride) {
         Remove-Item -LiteralPath $legacyOverride -Force
@@ -224,27 +196,18 @@ else {
 }
 
 if (-not $SkipConfigure) {
-    $adminToken = Read-TokenFile -Path $AdminTokenFile -Label 'Admin'
-    $agentToken = Read-TokenFile -Path $AgentTokenFile -Label 'Agent'
-    if ($adminToken -eq $agentToken) {
-        throw 'Admin and agent tokens must be different values.'
-    }
-
     if ($DryRun) {
-        Write-Host "[DRY RUN] Would configure $configPath (tokens masked) and listen on http://0.0.0.0:$Port"
+        Write-Host "[DRY RUN] Would configure $configPath and listen on http://0.0.0.0:$Port"
     }
     else {
-        # Pass file paths rather than token values so no secret appears in a process argument list.
         & (Join-Path $PSScriptRoot 'configure-labmanager.ps1') `
             -PublishDir $installDir `
-            -AdminTokenFile ([IO.Path]::GetFullPath($AdminTokenFile)) `
-            -AgentTokenFile ([IO.Path]::GetFullPath($AgentTokenFile)) `
             -ListenUrl "http://0.0.0.0:$Port"
         Write-Host "Configured $configPath" -ForegroundColor Green
     }
 }
 else {
-    Write-Host 'Skipped token configuration (-SkipConfigure).'
+    Write-Host 'Skipped configuration (-SkipConfigure).'
 }
 
 if (-not $SkipFirewall) {
@@ -334,7 +297,7 @@ if ($healthy) {
     Write-Host "Health check OK: $HealthUrl" -ForegroundColor Green
 }
 else {
-    Write-Warning "Health check failed: $HealthUrl. Check $dataDirectory\logs and the configured tokens."
+    Write-Warning "Health check failed: $HealthUrl. Check $dataDirectory\logs and the listen URL."
 }
 
 Write-Host ''

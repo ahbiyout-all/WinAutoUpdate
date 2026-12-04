@@ -104,7 +104,6 @@ public sealed class Release0152IpConnectivityTests
         var options = new AgentOptions
         {
             LabManagerUrl = url,
-            AgentToken = "connectivity-real-token",
         };
 
         Assert.False(new AgentOptionsValidator().Validate(null, options).Succeeded);
@@ -116,7 +115,6 @@ public sealed class Release0152IpConnectivityTests
         var options = new AgentOptions
         {
             LabManagerUrl = "http://192.168.0.10:5080",
-            AgentToken = "connectivity-real-token",
         };
 
         Assert.True(new AgentOptionsValidator().Validate(null, options).Succeeded);

@@ -17,7 +17,7 @@ public sealed class Improvement01LoadRehearsalTests
         Assert.Contains("/api/agents/checkin", text);
         Assert.Contains("[System.Net.Http.HttpMethod]::Post", text);
         Assert.Contains("'application/json'", text);
-        Assert.Contains("$request.Headers.Add('X-Agent-Token', $script:agentToken)", text);
+        Assert.DoesNotContain("X-Agent-Token", text);
         Assert.Contains("agentId = $AgentId", text);
         Assert.Contains("machineName = $MachineName", text);
         Assert.Contains("agentVersion = $AgentVersion", text);
@@ -38,28 +38,24 @@ public sealed class Improvement01LoadRehearsalTests
         Assert.Contains("$healthUrl = $BaseUrl + '/api/health'", text);
         Assert.Contains("if ($statusCode -lt 200 -or $statusCode -ge 300)", text);
         Assert.Contains("Preflight failed", text);
-
-        var tokenValidation = text.IndexOf("$script:agentToken = Get-TokenFromFile", StringComparison.Ordinal);
-        var skipDecision = text.IndexOf("if ($SkipPreflight)", StringComparison.Ordinal);
-        Assert.True(tokenValidation >= 0 && skipDecision > tokenValidation);
+        Assert.Contains("if ($SkipPreflight)", text);
+        Assert.DoesNotContain("Get-TokenFromFile", text);
     }
 
     [Fact]
-    public void TokenFiles_ReadOnlyTheFirstLineAndFailClosed()
+    public void Script_DoesNotReadTokenFiles()
     {
-        var function = ExtractFunction(Read("scripts/load-rehearsal.ps1"), "function Get-TokenFromFile");
+        var text = Read("scripts/load-rehearsal.ps1");
 
-        Assert.Contains("Get-Content -LiteralPath $full -TotalCount 1", function);
-        Assert.DoesNotContain("-Raw", function);
-        Assert.Contains("token file is empty", function);
-        Assert.Contains("StartsWith('change-me-')", function);
-        Assert.Contains("EndsWith('-replace-before-pilot')", function);
-        Assert.Contains("$minTokenLength = 8", Read("scripts/load-rehearsal.ps1"));
-        Assert.Contains("[char]0xFEFF", function);
+        Assert.DoesNotContain("Get-TokenFromFile", text);
+        Assert.DoesNotContain("TokenFile", text);
+        Assert.DoesNotContain("X-Agent-Token", text);
+        Assert.DoesNotContain("X-Admin-Token", text);
+        Assert.Contains("No token authentication is used.", text);
     }
 
     [Fact]
-    public void TokenValues_AreNotCommandLineParametersOrUrlCredentials()
+    public void Parameters_ContainNoTokenValuesAndRejectUrlCredentials()
     {
         var text = Read("scripts/load-rehearsal.ps1");
         var start = text.IndexOf("param(", StringComparison.Ordinal);
@@ -67,9 +63,7 @@ public sealed class Improvement01LoadRehearsalTests
         Assert.True(start >= 0 && end > start);
         var parameters = text.Substring(start, end - start);
 
-        Assert.Contains("[string]$AgentTokenFile", parameters);
-        Assert.Contains("[string]$AdminTokenFile", parameters);
-        Assert.DoesNotMatch(@"-(?:Agent|Admin)Token(?!File)\b", parameters);
+        Assert.DoesNotContain("Token", parameters);
         Assert.DoesNotContain("UPDATEAGENT_AGENT_TOKEN", text);
         Assert.DoesNotContain("UPDATEAGENT_ADMIN_TOKEN", text);
         Assert.Contains("LabManagerUrl must not contain credentials.", text);
@@ -199,7 +193,7 @@ public sealed class Improvement01LoadRehearsalTests
         Assert.Contains("sha256 = $hash", text);
         Assert.Contains("UTF8Encoding($false)", text);
         Assert.Contains("Report SHA-256:", text);
-        Assert.Contains("secretHandling = 'Token values", report);
+        Assert.Contains("secretHandling = 'No token authentication is used.'", report);
         Assert.DoesNotContain("$script:agentToken", report);
         Assert.DoesNotContain("$script:adminToken", report);
         Assert.DoesNotContain("X-Agent-Token", report);
@@ -217,7 +211,7 @@ public sealed class Improvement01LoadRehearsalTests
     {
         var text = Read("scripts/load-rehearsal.ps1");
 
-        Assert.Contains("$request.Headers.Add('X-Admin-Token', $script:adminToken)", text);
+        Assert.DoesNotContain("X-Admin-Token", text);
         Assert.Contains("'/api/admin/jobs/start'", text);
         Assert.Contains("'/api/admin/jobs/' + $jobId + '/cancel'", text);
         Assert.Contains("'/api/admin/live'", text);
@@ -228,13 +222,13 @@ public sealed class Improvement01LoadRehearsalTests
     }
 
     [Fact]
-    public void LiveCheck_SkipsSafelyWithoutAnAdminToken()
+    public void LiveCheck_AlwaysAttemptsWithoutAToken()
     {
         var text = Read("scripts/load-rehearsal.ps1");
         var function = ExtractFunction(text, "function Invoke-LiveChecks");
 
-        Assert.Contains("Admin token file was not supplied; GET /api/admin/live requires X-Admin-Token.", function);
-        Assert.Contains("if ([string]::IsNullOrEmpty($script:adminToken))", function);
+        Assert.DoesNotContain("$script:adminToken", function);
+        Assert.DoesNotContain("X-Admin-Token", function);
         Assert.Contains("reconnectVerified = $false", function);
         Assert.Contains("firstSnapshotSeen", function);
         Assert.Contains("secondSnapshotSeen", function);

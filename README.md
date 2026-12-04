@@ -21,7 +21,7 @@ UpdateAgent.LabManager (Windows 서비스)            - Maestro 마커 검증
   - wwwroot 대시보드 + Minimal API                   - 원격 명령 실행
   - SQLite (작업 원본)                               UpdateAgent.SessionHelper (WPF)
   - Wake-on-LAN                                       전체화면 오버레이 + 진행률
-  - 토큰 인증                                        UpdateAgent.Tray (사용자 세션)
+                                                      UpdateAgent.Tray (사용자 세션)
         │ 로컬 HTTP API                                  - 서비스 상태 아이콘
         ▼                                               - 대시보드/상태 창 열기
 UpdateAgent.Tray (사용자 세션) <─ HTTP 체크인 ───────── 학생 PC 체크인
@@ -30,7 +30,7 @@ UpdateAgent.Tray (사용자 세션) <─ HTTP 체크인 ────────
 
 UpdateAgent.LabManager 예약 전원 API ── 기존 체크인 명령 ── UpdateAgent.Service 예약 전원 워커
   - 규칙/프리셋 배포, 명단 MAC 기반 WOL                       - 업데이트/재부팅 대기 중에는 실행 차단
-  - 관리자 토큰·감사 로그·결과 ACK 재사용                     - shutdown/reboot만 허용, 기존 IRebootManager 사용
+  - 감사 로그·결과 ACK 재사용                                 - shutdown/reboot만 허용, 기존 IRebootManager 사용
 
 WinAutoUpdate.PowerController.Agent/Commander는 와이어 호환 검증용 독립 레퍼런스 도구입니다.
 제품 설치 경로에서는 사용하지 않으며, 포트 9988/9985/9986을 열 필요가 없습니다.
@@ -40,11 +40,11 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 서버가 없으면 같은 폴더의 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
 앱 모드 창을 닫아도 서버는 계속 실행되어 학생 PC 체크인을 유지합니다.
 전용 브라우저 프로필(`%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`)을 사용하므로
-일반 브라우저 창/탭과 섞이지 않으며, 관리자 토큰은 해당 프로필의 localStorage에 저장됩니다.
+일반 브라우저 창/탭과 섞이지 않습니다. 앱에는 토큰 인증이 없습니다.
 
 | 경로 | 설명 |
 |---|---|
-| `src/UpdateAgent.Guards` | 순수 창작 공통 DLL: 토큰·URL·UTC 안전 규칙(외부 패키지 없음) |
+| `src/UpdateAgent.Guards` | 순수 창작 공통 DLL: URL·UTC·입력 안전 규칙(외부 패키지 없음) |
 | `src/UpdateAgent.Shared` | DTO, 정책, 작업 상태, Maestro/오버레이 모델 |
 | `src/UpdateAgent.Core` | WUA 연동, 정책 평가, 사전 점검, SQLite 저장소, 재부팅/재개, Maestro 수동 검증, 오버레이 파이프 |
 | `src/UpdateAgent.Service` | 학생 PC Windows 서비스 (SYSTEM). 체크인/텔레메트리/원격 명령 + 예약 전원 워커 |
@@ -70,7 +70,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 | `docs/MSI.md` | MSI 패키징 설계·구현 상태·검증 매트릭스 |
 | `docs/AI-WORK-INSTRUCTIONS.md` | AI 에이전트용 범용 작업 지시서·자아성찰 검증 게이트 |
 | `docs/PURE-DLL.md` | 순수 창작 Guard DLL의 동작 원리·호출부 연결·기존 DLL 점검 결과 |
-| `docs/NEXT-STAGE-FEATURES.md` | 토큰 수명주기·무인 배포·실시간 모니터링·오프라인 복구 개선 설계 |
+| `docs/NEXT-STAGE-FEATURES.md` | 무인 배포·실시간 모니터링·오프라인 복구 개선 설계 |
 
 ## 지원 범위
 
@@ -99,7 +99,6 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 - Microsoft Edge 또는 Google Chrome (앱 모드 창)
 - TCP 5080 인바운드 허용 (학생 PC → 교사 PC)
 - `UpdateAgentLabManager` 서비스는 `LocalSystem`, 자동 시작으로 등록됩니다.
-- 관리자 토큰은 전용 브라우저 프로필의 localStorage에 저장됩니다.
 - 학생 PC의 MAC 주소 사전 등록 (Wake-on-LAN 사용 시)
 
 ## 빌드 및 테스트
@@ -150,9 +149,9 @@ MSI 패키징 설계와 제약은 [`docs/MSI.md`](docs/MSI.md)에 있습니다.
 | `scripts/publish.ps1` | 개발 PC | LabManager/Service/SessionHelper/Desktop/Tray/CLI + 와이어 호환 참조 도구 게시 (`-AgentOnly`로 학생 PC용만) |
 | `scripts/build-inno.ps1` | 개발 PC | 게시물 스테이징 → Inno Setup 설치 파일 2개 빌드/검증/해시 (`-AgentOnly` 지원, **권장**) |
 | `scripts/build-msi.ps1` | 개발 PC | 게시물 스테이징 → WiX MSI 빌드/ICE 검증/해시 (대안) |
-| `scripts/configure-labmanager.ps1` | 교사 PC | 관리자/에이전트 토큰, 수신 URL 설정 |
+| `scripts/configure-labmanager.ps1` | 교사 PC | 수신 URL 설정 |
 | `scripts/allow-labmanager.ps1` | 교사 PC | TCP 5080 인바운드 방화벽 규칙 (Private/Domain) |
-| `scripts/setup-labmanager-lab.ps1` | 교사 PC | 50대 랩용 토큰·방화벽·헤드리스 자동 시작 구성/검증 |
+| `scripts/setup-labmanager-lab.ps1` | 교사 PC | 50대 랩용 방화벽·헤드리스 자동 시작 구성/검증 |
 | `scripts/deploy-agents.ps1` | 개발 PC | 인벤토리 CSV로 학생 PC별 무인 설치 패키지 생성 |
 | `scripts/agents.sample.csv` | 개발 PC | 학생 PC 인벤토리 CSV 양식 |
 | `scripts/install-agent-msi.ps1` | 학생 PC | MSI 설치 + `agent.json` 설정 + 서비스 시작 (대안) |
@@ -176,15 +175,14 @@ build.bat
 .\scripts\build-msi.ps1          # artifacts\msi\UpdateAgent.Agent-<버전>-x64.msi (대안)
 
 # 교사 PC (관리자 PowerShell)
-.\scripts\configure-labmanager.ps1 -AdminTokenFile <파일> -AgentTokenFile <파일>
+.\scripts\configure-labmanager.ps1
 .\scripts\allow-labmanager.ps1
 
 # 학생 PC (관리자 PowerShell, Inno Setup 권장)
 .\UpdateAgent.Agent-Setup-<버전>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
-  /LabManagerUrl=http://<교사-PC-IP>:5080 /AgentTokenFile=<에이전트-토큰-파일>
+  /LabManagerUrl=http://<교사-PC-IP>:5080
 
 # 학생 PC (관리자 PowerShell, MSI 대안)
-$env:UPDATEAGENT_AGENT_TOKEN = Get-Content <에이전트-토큰-파일> -Raw
 .\scripts\install-agent-msi.ps1 -MsiPath <MSI 경로> -LabManagerUrl "http://<교사-PC-IP>:5080" -ConfirmMaestro
 
 # 학생 PC (레거시 스크립트)
@@ -192,7 +190,6 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content <에이전트-토큰-파일> -Raw
 ```
 
 > `publish.ps1`은 기본적으로 self-contained(`win-x64`)로 게시합니다. .NET 런타임이 설치된 환경에서는 `-FrameworkDependent`로 크기를 줄일 수 있습니다.
-> 토큰은 명령줄 기록에 남지 않도록 환경 변수(`UPDATEAGENT_AGENT_TOKEN`, `UPDATEAGENT_ADMIN_TOKEN`) 또는 파일/프롬프트 입력을 사용하세요.
 > **게시를 다시 실행하면 `appsettings.json`이 기본값으로 돌아갑니다.** 게시 후 configure/install 스크립트를 다시 실행하세요.
 
 게시 결과:
@@ -213,7 +210,7 @@ publish\cli
 
 학생 PC에서는 `publish\agent\desktop\UpdateAgent.Agent.Desktop.exe`로 서비스 상태와 작업 진행 상황을
 창으로 확인할 수 있습니다. 설치 시 시작 메뉴/바탕화면의 **`UpdateAgent 상태 확인`** 바로가기도 이 앱을 실행합니다.
-상태 앱은 토큰을 저장하지 않으며, 메인 화면의 **수동 업데이트 옵션** 버튼으로 옵션 창을 열 수 있습니다.
+상태 앱은 별도 인증 정보를 저장하지 않으며, 메인 화면의 **수동 업데이트 옵션** 버튼으로 옵션 창을 열 수 있습니다.
 기존 **업데이트 시작** 버튼을 눌러도 같은 창이 열립니다. 프리셋(사용자 설정/표준/보안 중심/서버 안전/전체)과 세부 항목
 (업데이트 범위, 오버레이, 자동 재부팅, 최대 재부팅 횟수)을 선택한 뒤 시작하면 서비스에 작업이 요청됩니다.
 업데이트 범위는 하나 이상 선택해야 하고, Maestro 수동 복구 모드 확인도 체크해야 시작할 수 있습니다.
@@ -235,26 +232,20 @@ dotnet run --project src/UpdateAgent.LabManager
 # 기본 주소: http://0.0.0.0:5080, 대시보드: http://localhost:5080
 ```
 
-> 기본 토큰(`change-me-*`)과 샘플 토큰(`sample-*-replace-before-pilot`)으로는 서버가
-> 시작되지 않습니다. 먼저 `configure-labmanager.ps1`을 실행하거나
-> `LabManager__AdminToken` / `LabManager__AgentToken` 환경 변수를 설정하세요.
-> 로컬 개발에서만 `LabManager__AllowDefaultTokens=true`를 사용할 수 있습니다.
+> 앱에는 토큰 인증이 없으므로 별도 토큰 설정 없이 서버가 시작됩니다.
+> 랩 LAN에서만 접근하도록 방화벽/네트워크를 제한하세요.
 
 - 데이터베이스: `%LOCALAPPDATA%\UpdateAgent\LabManager\labmanager.db`
 - 로그: 같은 폴더의 `logs\`
-- 관리자 토큰은 앱 모드 브라우저 프로필의 localStorage에 저장됩니다(첫 실행 시 입력).
-- 대시보드의 **토큰** 창에는 샘플 값이 표시되지 않으므로 실제 관리자 토큰을 직접 입력하세요.
-  같은 창의 **서버 토큰 변경**에서 새 관리자 토큰을 저장하면 재시작 없이 즉시 적용되고 브라우저 토큰도 함께 갱신됩니다.
-  변경된 값은 `%LOCALAPPDATA%\UpdateAgent\LabManager\runtime-admin-token.json`에 저장되어 appsettings.json의 `AdminToken`보다 우선합니다.
-  이전 토큰은 변경 직후부터 거부되므로 새 토큰을 안전한 곳에 기록하세요. 에이전트 토큰은 이 화면에서 바뀌지 않습니다.
+- 대시보드는 인증 없이 열립니다. 랩 LAN 밖에 노출하지 마세요.
 - 앱 모드 창을 닫아도 서버는 계속 실행됩니다.
 
 실제 배포용으로는 파일럿 키트를 사용합니다.
 
 ```powershell
 .\scripts\publish.ps1
-# publish\labmanager\appsettings.json 토큰 설정
-.\scripts\configure-labmanager.ps1 -AdminTokenFile <파일> -AgentTokenFile <파일>
+# publish\labmanager\appsettings.json 수신 URL 설정
+.\scripts\configure-labmanager.ps1
 
 Set-Location .\publish\labmanager
 .\UpdateAgent.LabManager.Desktop.exe
@@ -265,7 +256,7 @@ Set-Location .\publish\labmanager
 #### 실시간 작업 현황 모니터
 
 - 대시보드 우측 상단의 **작업 현황 모니터** 버튼으로 전용 모니터 창(`/monitor.html`)을 별도로 열 수 있습니다.
-  기존 대시보드는 그대로 유지되며, 두 창은 같은 브라우저 프로필을 공유해 관리자 토큰을 다시 입력하지 않습니다.
+  기존 대시보드는 그대로 유지되며, 두 창은 같은 브라우저 프로필을 공유합니다.
 - 모니터는 SSE(`GET /api/admin/live`)로 체크인·작업 시작/제어·Maestro 확인 변경을 즉시 수신합니다.
   변경이 없어도 15초마다 최신 스냅샷을 다시 받아 오프라인 전환도 반영합니다. 대시보드의 5초 폴링은 그대로 동작합니다.
 - 모니터 상단의 **연결 상태**와 **마지막 수신** 시간으로 스트림 상태를 확인하고, **재연결** 버튼으로 즉시 다시 연결할 수 있습니다.
@@ -291,7 +282,7 @@ dotnet run --project src/UpdateAgent.Service
 교사 PC의 TCP 5080 인바운드 규칙(기본/버전 이름)은 LabManager 설치 파일이 등록합니다.
 
 학생 PC 배포는 설치 파일과 **같은 폴더**에 `agent-install.ini`를 두는 방식을 권장합니다.
-토큰 값은 쓰지 않고 토큰 파일 경로만 기록합니다.
+INI에는 LabManager URL만 기록합니다.
 복사용 샘플은 [`scripts/agent-install.sample.ini`](scripts/agent-install.sample.ini)를 사용하세요.
 주소는 교사 PC의 IP를 권장합니다. `scripts\deploy-agents.ps1`이 `-LabManagerUrl` 또는
 `-DiscoverLabManager`로 이 파일을 자동 생성합니다.
@@ -299,7 +290,6 @@ dotnet run --project src/UpdateAgent.Service
 ```ini
 [Agent]
 LabManagerUrl=http://<교사-PC-IP>:5080
-AgentTokenFile=agent-token.txt
 ```
 
 ```powershell
@@ -312,16 +302,11 @@ AgentTokenFile=agent-token.txt
 ```powershell
 .\UpdateAgent.Agent-Setup-<버전>-x64.exe `
   /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
-  /LabManagerUrl=http://<교사-PC-IP>:5080 `
-  /AgentTokenFile=<에이전트-토큰-파일>
+  /LabManagerUrl=http://<교사-PC-IP>:5080
 ```
 
-토큰은 명령줄이나 설정 파일에 직접 쓰지 않고 별도 파일로만 전달합니다.
-릴리스 빌드에 토큰 secret이 설정되어 있으면 설치 exe에 **첫 설치 및 교체용 내장 토큰**이 포함되어 있어
-외부 토큰 파일 없이도 초기 설치가 가능합니다. 명시한 토큰 파일이 있으면 그것이 우선합니다.
-업데이트에서 재사용/무인 설치는 내장 토큰을 무시하고 기존 토큰과 URL을 유지합니다.
-`기존 토큰을 삭제하고 새 토큰 기록`을 선택하면 릴리스 내장 토큰으로 교체하고,
-외부 토큰 파일을 지정하면 그것이 우선합니다. 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
+앱에는 토큰 인증이 없으므로 설치 파일에 토큰을 전달할 필요가 없습니다.
+새 URL을 지정하지 않으면 기존 URL을 유지합니다.
 설치 파일의 전체 옵션과 체크리스트는 [`docs/INSTALLER.md`](docs/INSTALLER.md)를 참고하세요.
 
 MSI는 대안으로 유지됩니다. MSI는 서비스(`C:\Program Files\UpdateAgent\Service`)와 오버레이 헬퍼
@@ -329,7 +314,6 @@ MSI는 대안으로 유지됩니다. MSI는 서비스(`C:\Program Files\UpdateAg
 `Agent:SessionHelperPath`를 포함한 설정을 기록합니다.
 
 ```powershell
-$env:UPDATEAGENT_AGENT_TOKEN = Get-Content <에이전트-토큰-파일> -Raw
 .\scripts\install-agent-msi.ps1 `
   -MsiPath <MSI 경로> `
   -LabManagerUrl "http://<교사-PC-IP>:5080" `
@@ -338,7 +322,7 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content <에이전트-토큰-파일> -Raw
 
 레거시 스크립트 설치는 `install-service.ps1`을 사용하며,
 `C:\ProgramData\UpdateAgent\app` 아래에 배치하고 `appsettings.json`을 수정합니다.
-세 방식 모두 `scripts\configure-agent.ps1`로 URL/토큰/오버레이/DRY RUN을 변경할 수 있습니다.
+세 방식 모두 `scripts\configure-agent.ps1`로 URL/오버레이/DRY RUN을 변경할 수 있습니다.
 
 ### 3. 로컬 CLI
 

@@ -4,12 +4,11 @@ Installs or upgrades the UpdateAgent agent from the MSI and applies machine conf
 
 .DESCRIPTION
 Runs the MSI (minimal UI, or silent with -Quiet), then writes
-%ProgramData%\UpdateAgent\agent.json with the LabManager URL and agent token,
-restricts the file ACL, enables service failure recovery flags and starts the
-service. The token is never passed to msiexec, MSI properties or MSI logs.
+%ProgramData%\UpdateAgent\agent.json with the LabManager URL, restricts the file
+ACL, enables service failure recovery flags and starts the service.
 
 Existing agent.json values are preserved on upgrade unless a parameter overrides
-them. If a legacy script installation exists, its URL/token are reused when the
+them. If a legacy script installation exists, its URL is reused when the
 parameters are omitted.
 
 If an existing UpdateAgent Agent MSI is already registered, the script asks
@@ -19,21 +18,18 @@ to upgrade without prompting.
 Run from an elevated 64-bit PowerShell prompt.
 
 .EXAMPLE
-$env:UPDATEAGENT_AGENT_TOKEN = Get-Content ".\agent-token.txt" -TotalCount 1
 .\scripts\install-agent-msi.ps1 -LabManagerUrl "http://192.168.0.10:5080" -ConfirmMaestro
 
 .EXAMPLE
 .\scripts\install-agent-msi.ps1 `
   -MsiPath ".\artifacts\msi\UpdateAgent.Agent-<version>-x64.msi" `
   -LabManagerUrl "http://192.168.0.10:5080" `
-  -AgentTokenFile ".\pilot-agent-token.txt" `
   -ConfirmMaestro -Quiet
 #>
 [CmdletBinding()]
 param(
     [string]$MsiPath,
     [string]$LabManagerUrl,
-    [string]$AgentTokenFile,
     [switch]$DryRun,
     [switch]$DisableOverlay,
     [switch]$ConfirmMaestro,
@@ -63,49 +59,6 @@ function Assert-64BitProcess {
     }
 }
 
-function Read-FirstTokenLine {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Secret file not found: $Path" }
-    $lines = @(Get-Content -LiteralPath $Path -TotalCount 1)
-    if ($lines.Count -eq 0) { return '' }
-    return ([string]$lines[0]).TrimStart([char]0xFEFF).Trim()
-}
-
-function Resolve-Secret {
-    param(
-        [string]$Value,
-        [string]$File,
-        [string]$Prompt,
-        [string]$EnvName,
-        [switch]$PreferFile
-    )
-
-    if (-not [string]::IsNullOrWhiteSpace($Value)) { return $Value.TrimStart([char]0xFEFF).Trim() }
-
-    # An explicitly supplied file always wins over a stale session/CI environment token.
-    if ($PreferFile -and -not [string]::IsNullOrWhiteSpace($File)) {
-        return Read-FirstTokenLine -Path $File
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($EnvName)) {
-        $fromEnv = [Environment]::GetEnvironmentVariable($EnvName)
-        if (-not [string]::IsNullOrWhiteSpace($fromEnv)) { return $fromEnv.TrimStart([char]0xFEFF).Trim() }
-    }
-
-    if (-not [string]::IsNullOrWhiteSpace($File)) {
-        return Read-FirstTokenLine -Path $File
-    }
-
-    $secure = Read-Host -AsSecureString $Prompt
-    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
-    try {
-        return [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr).Trim()
-    }
-    finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
-    }
-}
-
 function Set-JsonProperty {
     param($Object, [string]$Name, $Value)
     if ($null -eq $Object) { throw "Target JSON object is null." }
@@ -129,7 +82,7 @@ function Write-JsonAtomic {
     $temp = "$Path.tmp"
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force }
     [IO.File]::WriteAllText($temp, $json, (New-Object System.Text.UTF8Encoding($false)))
-    # Restrict the temporary file before the secret exists at the final path.
+    # Restrict the temporary file before it is moved into place.
     Set-SecretAcl -Path $temp -ThrowOnFailure
     Move-Item -LiteralPath $temp -Destination $Path -Force
 }
@@ -137,7 +90,7 @@ function Write-JsonAtomic {
 function Set-SecretAcl {
     param([string]$Path, [switch]$ThrowOnFailure)
 
-    # The agent token is a secret: Administrators full control, SYSTEM read-only.
+    # Keep the configuration readable by Administrators and SYSTEM only.
     & icacls $Path /inheritance:r /grant:r "*S-1-5-32-544:(F)" "*S-1-5-18:(R)" | Out-Null
     if ($LASTEXITCODE -ne 0) {
         if ($ThrowOnFailure) { throw "Could not tighten the ACL on $Path. Installation aborted." }
@@ -358,52 +311,8 @@ if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
     throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to the config.'
 }
 
-if ($PSBoundParameters.ContainsKey('AgentTokenFile') -and
-    [string]::IsNullOrWhiteSpace($AgentTokenFile)) {
-    throw "AgentTokenFile was explicitly empty. Supply a token file path or omit the parameter."
-}
-
-$tokenProvided =
-    -not [string]::IsNullOrWhiteSpace($AgentTokenFile) -or
-    -not [string]::IsNullOrWhiteSpace($env:UPDATEAGENT_AGENT_TOKEN)
-
-if ($tokenProvided) {
-    $resolvedToken = Resolve-Secret `
-        -Value '' `
-        -EnvName 'UPDATEAGENT_AGENT_TOKEN' `
-        -File $AgentTokenFile `
-        -PreferFile:$PSBoundParameters.ContainsKey('AgentTokenFile') `
-        -Prompt "Agent token (must match LabManager AgentToken)"
-}
-elseif ($existing -and -not [string]::IsNullOrWhiteSpace($existing.Agent.AgentToken)) {
-    $resolvedToken = $existing.Agent.AgentToken
-    Write-Host "Reusing the existing agent token from agent.json."
-}
-elseif ($legacy -and -not [string]::IsNullOrWhiteSpace($legacy.Agent.AgentToken)) {
-    $resolvedToken = $legacy.Agent.AgentToken
-    Write-Host "Reusing the agent token from the legacy installation."
-}
-else {
-    $resolvedToken = Resolve-Secret `
-        -Value "" `
-        -EnvName 'UPDATEAGENT_AGENT_TOKEN' `
-        -File "" `
-        -Prompt "Agent token (must match LabManager AgentToken)"
-}
-
-if ([string]::IsNullOrWhiteSpace($resolvedToken)) {
-    throw "Agent token is required."
-}
-$normalizedToken = $resolvedToken.TrimStart([char]0xFEFF).Trim()
-$lowerToken = $normalizedToken.ToLowerInvariant()
-if ($lowerToken.StartsWith('change-me-') -or
-    ($lowerToken.StartsWith('sample-') -and $lowerToken.EndsWith('-replace-before-pilot'))) {
-    throw "Placeholder agent tokens are not allowed. Supply a real token file or UPDATEAGENT_AGENT_TOKEN."
-}
-$resolvedToken = $normalizedToken
-
 # All inputs are now validated: only after this point may an existing installation
-# be removed. Config/legacy tokens were read above so an uninstall cannot lose them.
+# be removed.
 # MSI MajorUpgrade cannot remove an existing Inno installation, so silently remove it first.
 $installedProducts = @(Get-InstalledAgent)
 $innoProducts = @($installedProducts | Where-Object { $_.InstallerType -eq 'Inno' })
@@ -470,7 +379,7 @@ Write-Host ""
 
 if ($legacy) {
     Write-Host "Legacy installation detected: $LegacyInstallRoot" -ForegroundColor Yellow
-    Write-Host "URL/token were reused when available. Remove the legacy folder only after verification." -ForegroundColor Yellow
+    Write-Host "URL was reused when available. Remove the legacy folder only after verification." -ForegroundColor Yellow
     Write-Host ""
 }
 
@@ -504,7 +413,6 @@ if ($null -eq $agent) {
 }
 
 Set-JsonProperty $agent "LabManagerUrl" $LabManagerUrl
-Set-JsonProperty $agent "AgentToken" $resolvedToken.Trim()
 Set-JsonProperty $agent "SessionHelperPath" $sessionHelperPath
 
 if (-not (Test-Path -LiteralPath $sessionHelperPath)) {
@@ -562,7 +470,7 @@ Write-Host ""
 Write-Host "Installation complete." -ForegroundColor Green
 Write-Host "  Service exe : $serviceDirectory\UpdateAgent.Service.exe"
 Write-Host "  Helper exe  : $sessionHelperPath"
-Write-Host "  Config      : $configPath (token hidden by ACL)"
+Write-Host "  Config      : $configPath"
 Write-Host "  Agent data  : $DataRoot"
 Write-Host "  Service log : $DataRoot\logs\service-*.log"
 Write-Host "  MSI log     : $LogPath"

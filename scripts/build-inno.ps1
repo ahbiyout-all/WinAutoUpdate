@@ -13,11 +13,9 @@ compiles the installers with Inno Setup 6:
 With -AgentOnly only the student-PC installer is staged and compiled.
 
 Each installer installs individual (unpacked, multi-file) application folders.
-LabManager URL is never embedded. When the UPDATEAGENT_* token environment
-variables are set, the setup files include a first-install-only token file:
-  agent-token.txt      single line, used by the Agent installer on first install
-  labmanager-token.txt two lines (AdminToken, AgentToken), first install only
-Updates ignore these embedded files and keep the existing configuration.
+The LabManager URL is configured after installation by the setup wizard or by
+scripts\configure-agent.ps1. The app has no token authentication, so no secret
+is embedded in either installer.
 
 Run from a normal PowerShell prompt. Inno Setup 6 must be installed.
 
@@ -79,7 +77,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
-# Shared runtime-layout checks; no tokens, URLs or config secrets are inspected.
+# Shared runtime-layout checks; no URLs or config secrets are inspected.
 . (Join-Path $PSScriptRoot "package-layout.ps1")
 
 if ([string]::IsNullOrWhiteSpace($PublishRoot)) { $PublishRoot = Join-Path $repoRoot "publish" }
@@ -96,8 +94,8 @@ if ($Sign) {
     $signingContext = New-SigningContext -Sign -CertificateThumbprint $CertificateThumbprint -TimestampUrl $TimestampUrl
 }
 
-# Any terminating failure removes the staging tree so embedded token files never
-# remain on disk. -KeepStaging explicitly opts out for debugging.
+# Any terminating failure removes the staging tree so partial output never
+# remains on disk. -KeepStaging explicitly opts out for debugging.
 trap {
     if (-not $KeepStaging -and (Test-Path -LiteralPath $StagingRoot)) {
         Remove-Item -LiteralPath $StagingRoot -Recurse -Force -ErrorAction SilentlyContinue
@@ -110,10 +108,6 @@ $agentIss = Join-Path $innoDir "UpdateAgent.Agent.iss"
 $labManagerIss = Join-Path $innoDir "UpdateAgent.LabManager.iss"
 $noticeRtf = Join-Path $repoRoot "installer\UpdateAgent.Agent.Installer\payload\notice.ko.rtf"
 $payloadAppSettings = Join-Path $repoRoot "installer\UpdateAgent.Agent.Installer\payload\appsettings.json"
-
-$bundledAgentTokenName = 'agent-token.txt'
-$bundledLabManagerTokenName = 'labmanager-token.txt'
-$allowedBundledTokenNames = @($bundledAgentTokenName, $bundledLabManagerTokenName)
 
 function Get-VersionFromBuildProps {
     param([string]$Path)
@@ -140,48 +134,6 @@ function ConvertTo-ThreePartVersion {
     $parts = @($Value.Split('.'))
     while ($parts.Count -lt 3) { $parts += '0' }
     return ($parts[0..2] -join '.')
-}
-
-function Get-FirstLine {
-    param([string]$Value)
-
-    if ($null -eq $Value) { return '' }
-    $lines = @($Value -split '[\r\n]+')
-    if ($lines.Count -eq 0) { return '' }
-    # TokenGuard.Normalize in the server trims whitespace and a leading BOM in
-    # that order. PowerShell 7 (the release runner) does not treat U+FEFF as
-    # whitespace, so strip it explicitly before checking placeholders/length.
-    return ([string]$lines[0]).Trim().TrimStart([char]0xFEFF).Trim()
-}
-
-function Assert-BundledTokenValue {
-    param([string]$Value, [string]$Name)
-
-    $token = Get-FirstLine $Value
-    if ([string]::IsNullOrWhiteSpace($token)) {
-        throw "$Name is empty. Set a real token before building a release installer."
-    }
-    $lower = $token.ToLowerInvariant()
-    if ($lower.StartsWith('change-me-') -or
-        ($lower.StartsWith('sample-') -and $lower.EndsWith('-replace-before-pilot'))) {
-        throw "$Name is still a placeholder. Set a real token before building a release installer."
-    }
-    # 8 mirrors TokenGuard.MinimumLength; the server rejects shorter tokens.
-    $minimumTokenLength = 8
-    if ($token.Length -lt $minimumTokenLength) {
-        throw "$Name is too short (minimum $minimumTokenLength characters). Set a real token before building a release installer."
-    }
-    return $token
-}
-
-function Write-BundledTokenFile {
-    param([string]$Path, [string[]]$Lines)
-
-    $content = ''
-    if ($Lines.Count -gt 0) {
-        $content = ($Lines -join "`r`n") + "`r`n"
-    }
-    [IO.File]::WriteAllText($Path, $content, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Assert-PublishFolder {
@@ -277,11 +229,9 @@ function Get-BlockedEntries {
                 Where-Object { $blockedFolders -contains $_.ToLowerInvariant() })
         }
 
-        $isBundledToken = $allowedBundledTokenNames -contains $_.Name.ToLowerInvariant()
-        if (-not $isBundledToken -and
-            ($inBlockedFolder -or
-             $blockedNames -contains $_.Name.ToLowerInvariant() -or
-             $blockedExtensions -contains $_.Extension.ToLowerInvariant())) {
+        if ($inBlockedFolder -or
+            $blockedNames -contains $_.Name.ToLowerInvariant() -or
+            $blockedExtensions -contains $_.Extension.ToLowerInvariant()) {
             $blocked.Add($relative)
         }
     }
@@ -478,69 +428,6 @@ if ($FrameworkDependent) {
     }
 }
 
-# 첫 설치 전용 토큰 파일은 정리 이후에 스테이징한다(.txt는 기본 제외 대상).
-# ISCC가 항상 같은 파일 목록을 컴파일하도록 값이 없어도 빈 파일을 넣는다.
-# 첫 설치 인스톨러는 빈/플레이스홀더 토큰을 만나면 fail-closed로 중단한다.
-# 업데이트 경로는 이 파일을 읽지 않으므로 토큰이 없어도 정상 동작한다.
-$agentTokenFromEnv = $env:UPDATEAGENT_AGENT_TOKEN
-$labAgentTokenFromEnv = $env:UPDATEAGENT_LABMANAGER_AGENT_TOKEN
-$agentTokenLines = @()
-$labManagerTokenLines = @()
-
-# Validate every secret before writing any token file into staging. A failed
-# validation must never leave real token values on the build machine.
-$agentToken = ''
-if (-not [string]::IsNullOrWhiteSpace($agentTokenFromEnv)) {
-    $agentToken = Assert-BundledTokenValue -Value $agentTokenFromEnv -Name 'UPDATEAGENT_AGENT_TOKEN'
-}
-
-$adminToken = ''
-$labAgentToken = ''
-if (-not $AgentOnly) {
-    $adminTokenFromEnv = $env:UPDATEAGENT_LABMANAGER_ADMIN_TOKEN
-    $hasAdminToken = -not [string]::IsNullOrWhiteSpace($adminTokenFromEnv)
-    $hasLabAgentToken = -not [string]::IsNullOrWhiteSpace($labAgentTokenFromEnv)
-    if ($hasAdminToken -ne $hasLabAgentToken) {
-        throw 'Set both UPDATEAGENT_LABMANAGER_ADMIN_TOKEN and UPDATEAGENT_LABMANAGER_AGENT_TOKEN, or neither.'
-    }
-    # Both variables name the same student-facing token. A mismatch would ship a
-    # LabManager installer whose embedded token the server rejects (401).
-    if ((-not [string]::IsNullOrWhiteSpace($agentTokenFromEnv)) -and $hasLabAgentToken) {
-        $normalizedAgentToken = $agentToken.TrimStart([char]0xFEFF).Trim()
-        $normalizedLabAgentToken = (Get-FirstLine $labAgentTokenFromEnv).TrimStart([char]0xFEFF).Trim()
-        if ($normalizedAgentToken -cne $normalizedLabAgentToken) {
-            throw 'UPDATEAGENT_AGENT_TOKEN and UPDATEAGENT_LABMANAGER_AGENT_TOKEN must match when both are set.'
-        }
-    }
-    if ($hasAdminToken) {
-        $adminToken = Assert-BundledTokenValue -Value $adminTokenFromEnv -Name 'UPDATEAGENT_LABMANAGER_ADMIN_TOKEN'
-        $labAgentToken = Assert-BundledTokenValue -Value $labAgentTokenFromEnv -Name 'UPDATEAGENT_LABMANAGER_AGENT_TOKEN'
-        # The server and the LabManager installer reject equal admin/agent tokens.
-        # Fail at build time instead of shipping an installer that cannot start.
-        if ($adminToken -ceq $labAgentToken) {
-            throw 'UPDATEAGENT_LABMANAGER_ADMIN_TOKEN and UPDATEAGENT_LABMANAGER_AGENT_TOKEN must be different values.'
-        }
-    }
-}
-
-if ($agentToken -ne '') {
-    $agentTokenLines = @($agentToken)
-    Write-Host 'Embedded first-install agent token file (value hidden).'
-}
-Write-BundledTokenFile -Path (Join-Path $agentStage $bundledAgentTokenName) -Lines $agentTokenLines
-
-if (-not $AgentOnly) {
-    if ($adminToken -ne '') {
-        $labManagerTokenLines = @($adminToken, $labAgentToken)
-        Write-Host 'Embedded first-install LabManager token file (values hidden).'
-    }
-    Write-BundledTokenFile -Path (Join-Path $labManagerStage $bundledLabManagerTokenName) -Lines $labManagerTokenLines
-}
-
-# 빌드 메타데이터에 실제 시크릿 내장 여부를 정확히 기록한다.
-$containsSecrets = ($agentTokenLines.Count -gt 0) -or
-    ((-not $AgentOnly) -and ($labManagerTokenLines.Count -gt 0))
-
 Write-Host ""
 Write-Host "Checking the included file set..." -ForegroundColor Cyan
 if (-not $SkipValidation) {
@@ -552,8 +439,7 @@ if (-not $SkipValidation) {
         "Desktop\UpdateAgent.Agent.Desktop.exe",
         "Tray\UpdateAgent.Tray.exe",
         "Tray\UpdateAgent.Agent.ico",
-        "Cli\UpdateAgent.Cli.exe",
-        $bundledAgentTokenName
+        "Cli\UpdateAgent.Cli.exe"
     )
     if (-not $AgentOnly) {
         Assert-IncludedFileSet -Root $labManagerStage -Label "LabManager" -RequiredFiles @(
@@ -563,8 +449,7 @@ if (-not $SkipValidation) {
             "Tray\UpdateAgent.LabManager.ico",
             "UpdateAgent.Guards.dll",
             "wwwroot\index.html",
-            "appsettings.json",
-            $bundledLabManagerTokenName
+            "appsettings.json"
         )
     }
 }
@@ -668,7 +553,7 @@ $buildInfo = [pscustomobject]@{
     gitCommit           = "$gitCommit".Trim()
     builtAtUtc          = (Get-Date).ToUniversalTime().ToString("o")
     setupFiles          = $results
-    containsSecrets     = [bool]$containsSecrets
+    containsSecrets     = $false
 }
 if ($Sign) {
     $buildInfo | Add-Member -NotePropertyName signed -NotePropertyValue $true

@@ -37,11 +37,10 @@ public sealed class Audit50Round2BuildScriptTests
     }
 
     [Fact]
-    public void LabManagerInstaller_HonorsSilentTokenFileAndCleansBackups()
+    public void LabManagerInstaller_CleansBackupsAndStopsBeforeFirewall()
     {
         var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
 
-        Assert.Contains("(Trim(CmdParamValue(ExternalTokenSwitch)) <> '')", text);
         Assert.Contains("function RemoveLabManagerConfigBackup", text);
         Assert.Contains("function FailWithLabManagerBackupCleanup", text);
         Assert.Contains("if not RemoveLabManagerConfigBackup(LabManagerConfigBackup)", text);
@@ -58,34 +57,40 @@ public sealed class Audit50Round2BuildScriptTests
     }
 
     [Fact]
-    public void BuildInno_ValidatesSecretsBeforeWritingStagingFiles()
+    public void LabManagerInstaller_HasNoTokenAuthenticationFlow()
+    {
+        var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
+
+        Assert.DoesNotContain("LabManagerTokenFile", text);
+        Assert.DoesNotContain("AdminToken", text);
+        Assert.DoesNotContain("AgentToken", text);
+        Assert.DoesNotContain("ValidateBundledLabManagerTokens", text);
+        Assert.DoesNotContain("ApplyReplacementLabManagerTokens", text);
+    }
+
+    [Fact]
+    public void BuildInno_CleansStagingAndBuildsBothInstallers()
     {
         var text = Read("scripts/build-inno.ps1");
 
-        var validate = text.IndexOf(
-            "$agentToken = Assert-BundledTokenValue", StringComparison.Ordinal);
-        var writeAgent = text.IndexOf(
-            "Write-BundledTokenFile -Path (Join-Path $agentStage", StringComparison.Ordinal);
-        var writeLab = text.IndexOf(
-            "Write-BundledTokenFile -Path (Join-Path $labManagerStage", StringComparison.Ordinal);
-
-        Assert.True(validate >= 0);
-        Assert.True(writeAgent > validate);
-        Assert.True(writeLab > validate);
         Assert.Contains("Remove-Item -LiteralPath $StagingRoot -Recurse -Force", text);
         Assert.Contains("if (-not $AgentOnly) {", text);
+        Assert.DoesNotContain("Assert-BundledTokenValue", text);
+        Assert.DoesNotContain("Write-BundledTokenFile", text);
     }
 
     [Fact]
-    public void BuildMsi_RejectsBothPlaceholderFamilies()
+    public void BuildMsi_HasNoTokenPlaceholderChecks()
     {
         var text = Read("scripts/build-msi.ps1");
 
-        Assert.Contains("change-me-|sample-[^\\r\\n]*-replace-before-pilot", text);
+        Assert.DoesNotContain("change-me-|sample-", text);
+        Assert.DoesNotContain("AdminToken", text);
+        Assert.DoesNotContain("AgentToken", text);
     }
 
     [Fact]
-    public void TokenFileScripts_ReadOnlyFirstLine()
+    public void ConfigureScripts_HaveNoTokenFileFlow()
     {
         foreach (var relative in new[]
         {
@@ -95,16 +100,11 @@ public sealed class Audit50Round2BuildScriptTests
             "scripts/install-agent-msi.ps1",
         })
         {
-            Assert.Contains("-TotalCount 1", Read(relative));
+            var text = Read(relative);
+            Assert.DoesNotContain("AgentTokenFile", text);
+            Assert.DoesNotContain("AdminTokenFile", text);
+            Assert.DoesNotContain("-TotalCount 1", text);
         }
-    }
-
-    [Fact]
-    public void InstallAgentMsi_ExplicitEmptyTokenFileFailsClosed()
-    {
-        var text = Read("scripts/install-agent-msi.ps1");
-
-        Assert.Contains("AgentTokenFile was explicitly empty", text);
     }
 
     [Fact]

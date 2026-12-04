@@ -1,10 +1,8 @@
-const STORAGE_KEY = 'ua_admin_token';
 const HEARTBEAT_SECONDS = 15;
 const STALE_SECONDS = 90;
 const ABSENT = '없음';
 const UNKNOWN = '확인 불가';
 
-let adminToken = localStorage.getItem(STORAGE_KEY) || '';
 let snapshot = null;
 let filterText = '';
 let stateFilter = 'all';
@@ -15,7 +13,7 @@ let reconnectAttempts = 0;
 let lastSuccessAt = null;
 const MAX_BACKOFF_MS = 30000;
 
-// 필터는 URL/클립보드/창 간 메시지에만 실을 수 있다. 토큰·비밀 값은 어디에도 직렬화하지 않는다.
+// 필터는 URL/클립보드/창 간 메시지에만 실을 수 있다. 비밀 값은 어디에도 직렬화하지 않는다.
 const FILTER_VALUE_MAX = 64;
 const FILTER_PAYLOAD_MAX = 512;
 const FILTER_DEBOUNCE_MS = 250;
@@ -264,10 +262,6 @@ function setError(message) {
   box.textContent = message;
 }
 
-function showTokenBanner(show) {
-  $('#token-banner').classList.toggle('hidden', !show);
-}
-
 function matchesFilter(value) {
   if (!filterText) return true;
   return String(value ?? '').toLowerCase().includes(filterText);
@@ -313,7 +307,6 @@ function safeFilterParams(search) {
     if (SENSITIVE_KEY_PATTERN.test(key)) continue;
     if (SENSITIVE_KEY_PATTERN.test(value)) continue;
     if (value.length > FILTER_VALUE_MAX * 4) continue;
-    if (adminToken && value === adminToken) continue;
     safe.append(key, value);
   }
   return safe;
@@ -651,30 +644,15 @@ async function connect() {
   }
   if (controller) controller.abort();
 
-  if (!adminToken) {
-    setConnectionState('disconnected', '토큰 필요');
-    setError('');
-    showTokenBanner(true);
-    return;
-  }
-
-  showTokenBanner(false);
   setConnectionState('connecting', '연결 중');
 
   controller = new AbortController();
   try {
     const response = await fetch('/api/admin/live', {
-      headers: { 'X-Admin-Token': adminToken },
       cache: 'no-store',
       signal: controller.signal,
     });
 
-    if (response.status === 401) {
-      setConnectionState('disconnected', '인증 실패');
-      setError('관리자 토큰이 올바르지 않습니다. 아래에서 토큰을 다시 저장하세요.');
-      showTokenBanner(true);
-      return;
-    }
     if (!response.ok || !response.body) {
       throw new Error(`스트림 연결 실패 (${response.status})`);
     }
@@ -710,7 +688,6 @@ async function connect() {
     setError(`실시간 스트림 오류: ${error.message}. 재연결합니다.`);
   }
 
-  // 401(인증 실패)과 토큰 누락은 위에서 조기 반환하므로 여기까지 오지 않는다.
   setConnectionState('connecting', '재연결 중');
   scheduleReconnect();
 }
@@ -752,31 +729,13 @@ function wireEvents() {
     try {
       const response = await fetch(
         `/api/admin/agents/${encodeURIComponent(button.dataset.baselineAgentId)}/integrity/baseline`,
-        { method: 'POST', headers: { 'X-Admin-Token': adminToken } });
-      if (response.status === 401) {
-        setConnectionState('disconnected', '인증 실패');
-        setError('관리자 토큰이 올바르지 않습니다. 아래에서 토큰을 다시 저장하세요.');
-        showTokenBanner(true);
-        return;
-      }
+        { method: 'POST' });
       if (!response.ok) throw new Error(`기준 재설정 실패 (${response.status})`);
       setError('');
       connect();
     } catch (error) {
       setError(`기준 재설정 오류: ${error.message}`);
     }
-  });
-  $('#token-save').addEventListener('click', () => {
-    const value = $('#token-input').value.trim();
-    if (!value) return;
-    adminToken = value;
-    localStorage.setItem(STORAGE_KEY, value);
-    $('#token-input').value = '';
-    setError('');
-    connect();
-  });
-  $('#token-input').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') $('#token-save').click();
   });
   $('#active-jobs-body').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-job-id]');
