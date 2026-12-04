@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="UpdateAgent 상태"
-        Height="560" Width="760"
-        MinHeight="420" MinWidth="640"
+        Height="600" Width="760"
+        MinHeight="460" MinWidth="640"
         WindowStartupLocation="CenterScreen">
 
     <Grid Margin="20">
@@ -35,6 +35,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Grid.Row="0" Grid.Column="0" Text="서비스:" FontWeight="SemiBold" Margin="0,0,12,6" />
@@ -44,8 +45,19 @@
 
                 <TextBlock Grid.Row="1" Grid.Column="0" Text="에이전트 ID:" FontWeight="SemiBold" Margin="0,0,12,0" />
                 <TextBlock x:Name="AgentIdText" Grid.Row="1" Grid.Column="1" Text="-" Margin="0,0,16,0" />
-                <TextBlock Grid.Row="1" Grid.Column="2" Text="LabManager:" FontWeight="SemiBold" Margin="0,0,12,0" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Text="LabManager 주소:" FontWeight="SemiBold" Margin="0,0,12,0" />
                 <TextBlock x:Name="UrlText" Grid.Row="1" Grid.Column="3" Text="-" TextTrimming="CharacterEllipsis" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="서버 연결:" FontWeight="SemiBold" Margin="0,8,12,0" />
+                <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,8,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="ConnectionDot" Width="10" Height="10" Fill="#9AA0A6"
+                                 VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock x:Name="ConnectionText" Text="확인 중..." FontWeight="SemiBold" Foreground="#666666" />
+                    </StackPanel>
+                    <TextBlock x:Name="ConnectionDetailText" Text="" Foreground="#666666"
+                               TextWrapping="Wrap" Margin="16,2,0,0" />
+                </StackPanel>
             </Grid>
         </GroupBox>
 

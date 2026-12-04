@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Drawing;
 using System.ServiceProcess;
 using System.Windows.Forms;
+using UpdateAgent.Core.Comms;
 using UpdateAgent.Shared;
+using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Tray;
 
@@ -18,7 +20,12 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly NotifyIcon _icon;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _connectionItem;
     private readonly ToolStripMenuItem _openItem;
+    private string _serviceLabel = "확인 중";
+    private string _connectionLabel = "확인 중";
+    private bool _connectionRefreshInFlight;
+    private bool _disposed;
 
     public TrayApplication(TrayMode mode)
     {
@@ -31,11 +38,14 @@ internal sealed class TrayApplication : ApplicationContext
             : "UpdateAgent LabManager";
 
         _statusItem = new ToolStripMenuItem("상태: 확인 중") { Enabled = false };
+        _connectionItem = new ToolStripMenuItem("서버 연결: 확인 중") { Enabled = false };
         _openItem = new ToolStripMenuItem(mode == TrayMode.Agent ? "상태 창 열기" : "대시보드 열기");
         _openItem.Click += (_, _) => OpenTarget();
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
+        // LabManager 트레이는 서버 자신이므로 서버 연결 항목을 표시하지 않는다.
+        if (mode == TrayMode.Agent) menu.Items.Add(_connectionItem);
         menu.Items.Add(_openItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("새로고침", null, (_, _) => RefreshStatus()));
@@ -100,9 +110,90 @@ internal sealed class TrayApplication : ApplicationContext
             _ => ("확인 불가", SystemIcons.Question)
         };
 
+        _serviceLabel = label;
         _statusItem.Text = $"상태: {label}";
-        _icon.Text = $"{_title} — {label}";
         _icon.Icon = icon;
+
+        if (_mode != TrayMode.Agent)
+        {
+            RefreshConnectionText();
+            return;
+        }
+
+        if (status == ServiceControllerStatus.Running)
+        {
+            _ = RefreshConnectionAsync();
+        }
+        else
+        {
+            _connectionLabel = status is null ? "확인 불가" : "서비스 중지";
+            RefreshConnectionText();
+        }
+    }
+
+    /// <summary>
+    /// 서비스의 로컬 제어 파이프에서 LabManager 연결 상태를 읽어 트레이 메뉴/도움말에 표시한다.
+    /// 서비스가 중지됐거나 응답이 없으면 추측하지 않고 "확인 불가"로 둔다.
+    /// </summary>
+    private async Task RefreshConnectionAsync()
+    {
+        if (_connectionRefreshInFlight || _disposed) return;
+        _connectionRefreshInFlight = true;
+        try
+        {
+            var response = await new LocalControlPipeClient().SendAsync(
+                new LocalControlRequest { Action = LocalControlActions.GetStatus }).ConfigureAwait(true);
+            if (_disposed) return;
+
+            _connectionLabel = response.Success && response.Connection is { } connection
+                ? DescribeConnection(connection)
+                : "확인 불가";
+            RefreshConnectionText();
+        }
+        catch
+        {
+            if (!_disposed)
+            {
+                _connectionLabel = "확인 불가";
+                RefreshConnectionText();
+            }
+        }
+        finally
+        {
+            _connectionRefreshInFlight = false;
+        }
+    }
+
+    internal static string DescribeConnection(LabManagerConnectionStatus connection) =>
+        connection.State switch
+        {
+            LabManagerConnectionState.Connected => "연결됨",
+            LabManagerConnectionState.Offline => connection.ConsecutiveFailures > 0
+                ? $"오프라인({connection.ConsecutiveFailures}회 실패)"
+                : "오프라인",
+            LabManagerConnectionState.Waiting => "대기 중",
+            LabManagerConnectionState.LocalOnly => "로컬 모드",
+            _ => "확인 불가",
+        };
+
+    private void RefreshConnectionText()
+    {
+        if (_disposed) return;
+
+        if (_mode == TrayMode.Agent)
+        {
+            _connectionItem.Text = "서버 연결: " + _connectionLabel;
+        }
+
+        _icon.Text = BuildTooltip();
+    }
+
+    private string BuildTooltip()
+    {
+        var text = $"{_title} — {_serviceLabel}";
+        if (_mode == TrayMode.Agent) text += $" · 서버 {_connectionLabel}";
+        // NotifyIcon.Text 는 63자 제한이 있어 넘치면 안전하게 자른다.
+        return text.Length <= 63 ? text : text[..63];
     }
 
     private void OpenTarget()
@@ -144,6 +235,7 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (disposing)
         {
+            _disposed = true;
             _timer.Dispose();
             _icon.Visible = false;
             _icon.Dispose();

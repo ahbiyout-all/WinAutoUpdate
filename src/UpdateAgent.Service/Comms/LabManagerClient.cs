@@ -47,6 +47,33 @@ public sealed class LabManagerClient
     /// </summary>
     public TimeSpan ServerTimeOffset { get; private set; }
 
+    /// <summary>
+    /// 상태 앱/트레이에 표시할 현재 연결 상태를 만든다. 체크인 루프가 갱신하는
+    /// 메모리 상태만 읽으므로 추가 네트워크 호출을 하지 않는다.
+    /// </summary>
+    public LabManagerConnectionStatus GetConnectionStatus()
+    {
+        var options = _options.CurrentValue;
+        var hasConfiguredUrl = !string.IsNullOrWhiteSpace(options.LabManagerUrl);
+        var hasValidUrl = TryCreateBaseAddress(options.LabManagerUrl, out var baseAddress) && baseAddress is not null;
+
+        return new LabManagerConnectionStatus
+        {
+            State = LabManagerConnectionResolver.Resolve(
+                options.CheckInEnabled,
+                hasConfiguredUrl,
+                hasValidUrl,
+                LastSuccess,
+                ConsecutiveFailures),
+            CheckInEnabled = options.CheckInEnabled,
+            LabManagerUrl = hasValidUrl ? SafeEndpoint(baseAddress!) : null,
+            LastSuccess = LastSuccess,
+            LastFailureAt = LastFailureAt,
+            ConsecutiveFailures = ConsecutiveFailures,
+            LastError = LastError,
+        };
+    }
+
     /// <summary>서버 응답 시각과 현재 로컬 시각의 차이를 계산한다.</summary>
     public static TimeSpan ComputeServerTimeOffset(
         DateTimeOffset serverTime,

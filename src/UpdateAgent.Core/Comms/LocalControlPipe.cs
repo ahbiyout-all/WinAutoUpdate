@@ -131,7 +131,9 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
                     : await _handler(request, timeout.Token).ConfigureAwait(false);
 
                 // 작업이 저장된 뒤 응답 쓰기가 취소되더라도 즉시 체크인 알림은 보낸다.
-                if (response.Success)
+                // 상태 조회는 작업을 바꾸지 않으므로 체크인을 앞당기지 않는다.
+                var isReadOnlyRequest = request is not null && LocalControlActions.IsReadOnly(request.Action);
+                if (response.Success && !isReadOnlyRequest)
                 {
                     try { RequestSucceeded?.Invoke(); }
                     catch { /* 구독자 오류는 파이프 응답에 영향을 주지 않는다. */ }
@@ -209,11 +211,13 @@ public sealed class LocalControlPipeClient
             await pipe.ConnectAsync(3000, cancellationToken).ConfigureAwait(false);
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            // 시작은 느린 WUA 점검을 끝까지 기다리고, 긴급 중단은 오버레이가 즉시 사라지도록 짧게 기다린다.
-            var responseTimeout = string.Equals(
-                request.Action, LocalControlActions.CancelUpdate, StringComparison.OrdinalIgnoreCase)
-                ? TimeSpan.FromSeconds(10)
-                : LocalControlPipeServer.ResponseTimeout;
+            // 시작은 느린 WUA 점검을 끝까지 기다리고, 상태 조회와 긴급 중단은 즉시 응답한다.
+            var responseTimeout =
+                string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase)
+                    ? TimeSpan.FromSeconds(3)
+                    : string.Equals(request.Action, LocalControlActions.CancelUpdate, StringComparison.OrdinalIgnoreCase)
+                        ? TimeSpan.FromSeconds(10)
+                        : LocalControlPipeServer.ResponseTimeout;
             timeout.CancelAfter(responseTimeout);
 
             await PipeLines.WriteLineAsync(

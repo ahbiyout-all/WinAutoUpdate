@@ -17,6 +17,7 @@ using UpdateAgent.Service.Overlay;
 using UpdateAgent.Service.Scheduling;
 using UpdateAgent.Service.Sessions;
 using UpdateAgent.Shared;
+using UpdateAgent.Shared.Models;
 
 var dataDirectory = UpdateAgentConstants.DataDirectory;
 Directory.CreateDirectory(dataDirectory);
@@ -124,7 +125,20 @@ try
             sp.GetRequiredService<ILogger<LocalUpdateTrigger>>(),
             (force, ct) => runner.CancelAsync(force, ct),
             (notice, jobId, ct) => overlay.HideAsync(notice, jobId, ct));
-        return new LocalControlPipeServer(trigger.HandleAsync);
+        return new LocalControlPipeServer((request, ct) =>
+        {
+            if (string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new LocalControlResponse
+                {
+                    Success = true,
+                    Message = "서버 연결 상태",
+                    Connection = sp.GetRequiredService<LabManagerClient>().GetConnectionStatus(),
+                });
+            }
+
+            return trigger.HandleAsync(request, ct);
+        });
     });
 
     builder.Services.AddHostedService<Worker>();

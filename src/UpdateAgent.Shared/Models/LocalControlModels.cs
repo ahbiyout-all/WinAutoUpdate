@@ -7,6 +7,57 @@ public static class LocalControlActions
 
     /// <summary>오버레이 긴급 중단 단축키가 서비스에 보내는 요청.</summary>
     public const string CancelUpdate = "cancel-update";
+
+    /// <summary>상태 앱/트레이가 LabManager 연결 상태를 조회하는 읽기 전용 요청.</summary>
+    public const string GetStatus = "get-status";
+
+    /// <summary>작업 상태를 바꾸지 않는 읽기 전용 요청인지 확인한다(불필요한 즉시 체크인 방지).</summary>
+    public static bool IsReadOnly(string action) =>
+        string.Equals(action, GetStatus, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>LabManager 체크인 연결 상태 종류.</summary>
+public enum LabManagerConnectionState
+{
+    Unknown,
+    /// <summary>체크인이 꺼져 있거나 URL이 없어 서버와 통신하지 않는다.</summary>
+    LocalOnly,
+    /// <summary>URL은 있지만 아직 첫 체크인 성공 전이다.</summary>
+    Waiting,
+    /// <summary>최근 체크인이 성공했다.</summary>
+    Connected,
+    /// <summary>최근 체크인이 실패했거나 URL이 올바르지 않다.</summary>
+    Offline,
+}
+
+/// <summary>서비스가 보고하는 LabManager 연결 상태 스냅샷.</summary>
+public sealed record LabManagerConnectionStatus
+{
+    public LabManagerConnectionState State { get; init; } = LabManagerConnectionState.Unknown;
+    public bool CheckInEnabled { get; init; }
+    public string? LabManagerUrl { get; init; }
+    public DateTimeOffset? LastSuccess { get; init; }
+    public DateTimeOffset? LastFailureAt { get; init; }
+    public int ConsecutiveFailures { get; init; }
+    public string? LastError { get; init; }
+}
+
+/// <summary>연결 상태 판정 규칙. OS/네트워크에 의존하지 않아 테스트에서 같은 결과를 낸다.</summary>
+public static class LabManagerConnectionResolver
+{
+    public static LabManagerConnectionState Resolve(
+        bool checkInEnabled,
+        bool hasConfiguredUrl,
+        bool hasValidUrl,
+        DateTimeOffset? lastSuccess,
+        int consecutiveFailures)
+    {
+        if (!checkInEnabled || !hasConfiguredUrl) return LabManagerConnectionState.LocalOnly;
+        if (!hasValidUrl || consecutiveFailures > 0) return LabManagerConnectionState.Offline;
+        return lastSuccess is null
+            ? LabManagerConnectionState.Waiting
+            : LabManagerConnectionState.Connected;
+    }
 }
 
 /// <summary>학생용 상태 앱 → 서비스 로컬 제어 요청.</summary>
@@ -29,4 +80,7 @@ public sealed record LocalControlResponse
     public bool Success { get; init; }
     public string Message { get; init; } = "";
     public string? JobId { get; init; }
+
+    /// <summary>GetStatus 응답에서만 채워지는 LabManager 연결 상태.</summary>
+    public LabManagerConnectionStatus? Connection { get; init; }
 }

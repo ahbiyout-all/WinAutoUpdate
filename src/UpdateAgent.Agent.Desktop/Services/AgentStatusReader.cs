@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using UpdateAgent.Core.Comms;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Shared.Models;
@@ -12,6 +13,7 @@ namespace UpdateAgent.Agent.Desktop.Services;
 public sealed record AgentStatusSnapshot(
     string ServiceStatus,
     string LabManagerUrl,
+    LabManagerConnectionStatus? Connection,
     string AgentId,
     string MachineName,
     JobSummary? ActiveJob,
@@ -23,6 +25,8 @@ public sealed record AgentStatusSnapshot(
 /// </summary>
 public sealed class AgentStatusReader
 {
+    private const string RunningLabel = "실행 중";
+
     // sc.exe 출력의 STATE 줄만 읽는다. WIN32_EXIT_CODE 같은 다른 숫자 필드의 값을
     // 상태 코드로 오인하지 않도록 상태 문구(RUNNING/STOPPED 등)가 붙은 줄만 매칭한다.
     private static readonly Regex ServiceStateLinePattern = new(
@@ -35,6 +39,11 @@ public sealed class AgentStatusReader
         IReadOnlyList<JobSummary> recent = [];
         string? error = null;
         var agentId = "unknown";
+        var serviceStatus = ReadServiceStatus();
+        // 서비스가 멈춰 있으면 파이프 연결을 시도하지 않는다(불필요한 3초 대기 방지).
+        var connection = serviceStatus == RunningLabel
+            ? await ReadConnectionAsync(cancellationToken).ConfigureAwait(false)
+            : null;
 
         try
         {
@@ -52,13 +61,38 @@ public sealed class AgentStatusReader
         }
 
         return new AgentStatusSnapshot(
-            ReadServiceStatus(),
+            serviceStatus,
             ReadLabManagerUrl(),
+            connection,
             agentId,
             Environment.MachineName,
             active,
             recent,
             error);
+    }
+
+    /// <summary>
+    /// 서비스의 로컬 제어 파이프에서 실시간 연결 상태를 읽는다. 서비스가 중지됐거나
+    /// 응답이 없으면 예외를 올리지 않고 null을 반환해 화면이 "확인 불가"로 표시하게 한다.
+    /// </summary>
+    private static async Task<LabManagerConnectionStatus?> ReadConnectionAsync(
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await new LocalControlPipeClient().SendAsync(
+                new LocalControlRequest { Action = LocalControlActions.GetStatus },
+                cancellationToken).ConfigureAwait(false);
+            return response.Success ? response.Connection : null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string ReadServiceStatus()
@@ -101,7 +135,7 @@ public sealed class AgentStatusReader
 
         return match.Groups["state"].Value switch
         {
-            "4" => "실행 중",
+            "4" => RunningLabel,
             "1" => "중지됨",
             _ => "상태 확인 필요",
         };

@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
 using UpdateAgent.Agent.Desktop.Services;
 using UpdateAgent.Shared.Models;
 
@@ -8,18 +10,33 @@ namespace UpdateAgent.Agent.Desktop;
 
 public partial class MainWindow : Window
 {
+    private static readonly Brush ConnectedBrush = CreateBrush(0x10, 0x7C, 0x10);
+    private static readonly Brush OfflineBrush = CreateBrush(0xC0, 0x00, 0x00);
+    private static readonly Brush WaitingBrush = CreateBrush(0x9A, 0x67, 0x00);
+    private static readonly Brush NeutralBrush = CreateBrush(0x66, 0x66, 0x66);
+
     private readonly AgentStatusReader _reader = new();
     private readonly LocalPolicyReader _policyReader = new();
     private readonly LocalUpdateClient _updateClient = new();
+    private readonly DispatcherTimer _autoRefresh = new() { Interval = TimeSpan.FromSeconds(10) };
     private CancellationTokenSource? _startCts;
     private int _refreshGeneration;
+    private bool _refreshInFlight;
     private bool _startRequestInFlight;
     private bool _closing;
 
     public MainWindow()
     {
         InitializeComponent();
-        Loaded += (_, _) => _ = RefreshAsync();
+        _autoRefresh.Tick += (_, _) =>
+        {
+            if (!_startRequestInFlight && !_closing) _ = RefreshAsync();
+        };
+        Loaded += (_, _) =>
+        {
+            _autoRefresh.Start();
+            _ = RefreshAsync();
+        };
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -28,23 +45,38 @@ public partial class MainWindow : Window
         if (e.Cancel) return;
         // 창이 실제로 닫힐 때만 진행 중인 파이프 요청을 취소하고 결과 창을 생략한다.
         _closing = true;
+        _autoRefresh.Stop();
         _startCts?.Cancel();
+    }
+
+    private static Brush CreateBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>동시에 여러 조회가 돌아도 마지막 요청만 화면에 반영한다.</summary>
     private async Task RefreshAsync()
     {
+        // 자동 새로고침과 수동 새로고침이 겹쳐도 파이프 요청을 중복하지 않는다.
+        if (_refreshInFlight) return;
+        _refreshInFlight = true;
         var generation = ++_refreshGeneration;
         RefreshButton.IsEnabled = false;
         try
         {
             var status = await _reader.ReadAsync().ConfigureAwait(true);
-            if (generation != _refreshGeneration) return;
+            if (_closing || generation != _refreshGeneration) return;
 
             ServiceText.Text = status.ServiceStatus;
             MachineText.Text = status.MachineName;
             AgentIdText.Text = status.AgentId;
-            UrlText.Text = status.LabManagerUrl;
+            UrlText.Text = status.LabManagerUrl == "확인 불가" &&
+                           !string.IsNullOrWhiteSpace(status.Connection?.LabManagerUrl)
+                ? status.Connection!.LabManagerUrl!
+                : status.LabManagerUrl;
+            ApplyConnection(status.ServiceStatus, status.Connection);
 
             var hasError = !string.IsNullOrWhiteSpace(status.Error);
             ErrorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
@@ -73,7 +105,7 @@ public partial class MainWindow : Window
 
             RecentList.ItemsSource = status.RecentJobs;
             EmptyText.Visibility = status.RecentJobs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            UpdatedText.Text = "마지막 새로고침: " + DateTime.Now.ToString("HH:mm:ss");
+            UpdatedText.Text = "자동 10초 · 마지막 새로고침: " + DateTime.Now.ToString("HH:mm:ss");
         }
         catch (Exception ex)
         {
@@ -89,10 +121,77 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _refreshInFlight = false;
             // 시작 요청 중이거나 더 최신 조회가 있으면 버튼 상태를 바꾸지 않는다.
             if (generation == _refreshGeneration && !_startRequestInFlight && !_closing)
                 RefreshButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// 서비스가 보고한 LabManager 연결 상태를 색상 점과 함께 표시한다.
+    /// 서비스가 중지됐거나 상태를 받지 못하면 추측하지 않고 확인 불가로 표시한다.
+    /// </summary>
+    private void ApplyConnection(string serviceStatus, LabManagerConnectionStatus? connection)
+    {
+        if (connection is null)
+        {
+            var (text, detail) = serviceStatus switch
+            {
+                "실행 중" => ("확인 불가", "서비스에서 연결 상태를 받지 못했습니다. 잠시 후 다시 시도합니다."),
+                "중지됨" => ("서비스 중지", "서비스가 실행 중일 때 서버 연결 상태를 확인할 수 있습니다."),
+                _ => ("확인 불가", "서비스 상태를 확인할 수 없어 서버 연결도 확인하지 못했습니다."),
+            };
+            SetConnectionVisual(text, NeutralBrush, detail);
+            return;
+        }
+
+        var (label, brush) = connection.State switch
+        {
+            LabManagerConnectionState.Connected => ("연결됨", ConnectedBrush),
+            LabManagerConnectionState.Offline => ("오프라인", OfflineBrush),
+            LabManagerConnectionState.Waiting => ("연결 대기 중", WaitingBrush),
+            LabManagerConnectionState.LocalOnly => ("로컬 모드", NeutralBrush),
+            _ => ("확인 불가", NeutralBrush),
+        };
+
+        SetConnectionVisual(label, brush, DescribeConnection(connection));
+    }
+
+    private void SetConnectionVisual(string label, Brush brush, string detail)
+    {
+        ConnectionText.Text = label;
+        ConnectionText.Foreground = brush;
+        ConnectionDot.Fill = brush;
+        ConnectionDetailText.Text = detail;
+    }
+
+    private static string DescribeConnection(LabManagerConnectionStatus connection)
+    {
+        if (connection.State == LabManagerConnectionState.LocalOnly)
+        {
+            return connection.CheckInEnabled
+                ? "LabManager 주소가 설정되지 않아 서버와 통신하지 않습니다."
+                : "체크인이 꺼져 있어 서버와 통신하지 않습니다.";
+        }
+
+        var parts = new List<string>();
+        if (connection.LastSuccess is { } success)
+            parts.Add($"마지막 연결 {success.LocalDateTime:MM-dd HH:mm:ss}");
+        else
+            parts.Add("아직 서버에 연결된 기록이 없습니다.");
+
+        // 연결이 정상일 때는 복구 안내 문구를 오류처럼 보여주지 않는다.
+        if (connection.State != LabManagerConnectionState.Connected)
+        {
+            if (connection.ConsecutiveFailures > 0)
+                parts.Add($"연속 실패 {connection.ConsecutiveFailures}회");
+
+            if (!string.IsNullOrWhiteSpace(connection.LastError))
+                parts.Add(connection.LastError!);
+        }
+
+        return string.Join(" · ", parts);
     }
 
     private async Task StartUpdateAsync()
