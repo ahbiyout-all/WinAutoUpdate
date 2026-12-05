@@ -38,6 +38,7 @@ public sealed class LocalControlTests
                 PresetId = UpdatePolicyPresets.SecurityOnly,
                 IncludeImportant = false,
                 IncludeOptional = true,
+                IncludeFeatureUpdates = true,
                 PreventAutomaticReboot = true,
                 MaxRebootCount = 4,
                 OverlayEnabled = false,
@@ -55,6 +56,7 @@ public sealed class LocalControlTests
         Assert.True(parsed.Options.IncludeOptional);
         Assert.False(parsed.Options.IncludeDrivers);
         Assert.False(parsed.Options.IncludeDefinitionUpdates);
+        Assert.True(parsed.Options.IncludeFeatureUpdates);
         Assert.True(parsed.Options.PreventAutomaticReboot);
         Assert.Equal(4, parsed.Options.MaxRebootCount);
         Assert.False(parsed.Options.OverlayEnabled);
@@ -90,10 +92,10 @@ public sealed class LocalControlTests
     }
 
     [Fact]
-    public void UpdatePolicy_HasAnyUpdateCategory_IgnoresFeatureUpdates()
+    public void UpdatePolicy_HasAnyUpdateCategory_CountsFeatureUpdates()
     {
         Assert.True(UpdatePolicy.Default.HasAnyUpdateCategory);
-        Assert.False(new UpdatePolicy
+        Assert.True(new UpdatePolicy
         {
             IncludeSecurity = false,
             IncludeCritical = false,
@@ -126,6 +128,7 @@ public sealed class LocalControlTests
             IncludeOptional = true,
             IncludeDrivers = true,
             IncludeDefinitionUpdates = true,
+            IncludeFeatureUpdates = true,
             MaxRebootCount = 99,
             OverlayEnabled = true,
         };
@@ -141,8 +144,8 @@ public sealed class LocalControlTests
         Assert.False(applied.RequireMaestroManualConfirmation);
         Assert.True(applied.PauseOnUserLogon);
         Assert.True(applied.ShutdownAfterComplete);
-        Assert.False(applied.IncludeFeatureUpdates);
-        Assert.Null(applied.ApprovedFeatureRelease);
+        Assert.True(applied.IncludeFeatureUpdates);
+        Assert.Equal("26H2", applied.ApprovedFeatureRelease);
     }
 
     [Fact]
@@ -290,14 +293,13 @@ public sealed class LocalControlTests
     }
 
     [Fact]
-    public async Task LocalUpdateTrigger_AppliesStudentOptionsAndDisablesFeatureUpdates()
+    public async Task LocalUpdateTrigger_AppliesStudentOptionsAndFeatureUpdates()
     {
         UpdatePolicy? usedPolicy = null;
         var cachedPolicy = new UpdatePolicy
         {
             IncludeOptional = true,
-            IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
+            IncludeFeatureUpdates = false,
         };
         var trigger = CreateTrigger((p, _, _, _) =>
         {
@@ -313,6 +315,7 @@ public sealed class LocalControlTests
             {
                 PresetId = UpdatePolicyPresets.Custom,
                 IncludeOptional = true,
+                IncludeFeatureUpdates = true,
                 PreventAutomaticReboot = true,
                 MaxRebootCount = 99,
                 OverlayEnabled = false,
@@ -325,7 +328,7 @@ public sealed class LocalControlTests
         Assert.Equal(RebootPolicy.Never, usedPolicy.RebootPolicy);
         Assert.Equal(5, usedPolicy.MaxRebootCount);
         Assert.False(usedPolicy.OverlayEnabled);
-        Assert.False(usedPolicy.IncludeFeatureUpdates);
+        Assert.True(usedPolicy.IncludeFeatureUpdates);
         Assert.Null(usedPolicy.ApprovedFeatureRelease);
     }
 

@@ -40,8 +40,9 @@
                         <CheckBox x:Name="OptionalCheck" Content="선택적 업데이트" Margin="0,0,12,6" />
                         <CheckBox x:Name="DriversCheck" Content="드라이버 (기본 제외)" Margin="0,0,12,6" />
                         <CheckBox x:Name="DefinitionsCheck" Content="Defender 정의 업데이트" Margin="0,0,12,6" />
-                        <CheckBox x:Name="FeatureCheck" Content="기능 업데이트 (2차 승인 전용)"
-                                  IsChecked="False" IsEnabled="False" Margin="0,0,12,6" />
+                        <CheckBox x:Name="FeatureCheck" Content="기능 업데이트 (OS 업그레이드)"
+                                  IsChecked="False" Margin="0,0,12,6"
+                                  ToolTip="OS 업그레이드가 포함됩니다. 긴 설치 시간과 여러 번의 재부팅이 발생할 수 있습니다." />
                     </WrapPanel>
                 </GroupBox>
 

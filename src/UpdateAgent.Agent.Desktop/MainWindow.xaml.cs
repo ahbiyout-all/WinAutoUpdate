@@ -275,6 +275,7 @@ public partial class MainWindow : Window
         if (options.IncludeOptional) categories.Add("선택");
         if (options.IncludeDrivers) categories.Add("드라이버");
         if (options.IncludeDefinitionUpdates) categories.Add("정의 업데이트");
+        if (options.IncludeFeatureUpdates) categories.Add("기능 업데이트");
 
         var reboot = options.PreventAutomaticReboot
             ? "자동 재부팅 끔"

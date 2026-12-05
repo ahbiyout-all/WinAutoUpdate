@@ -244,7 +244,7 @@ public sealed class Worker : BackgroundService
                 try
                 {
                     var os = _runner.Os ?? WindowsOsInfoProvider.GetCurrent();
-                    var effective = serverPolicy.SanitizeFor(os).WithoutFeatureUpdates();
+                    var effective = serverPolicy.SanitizeFor(os);
                     await _store.SetSettingAsync(
                         ServerPolicyProvider.SettingKey,
                         UpdateAgentJson.Serialize(effective),

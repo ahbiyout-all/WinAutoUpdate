@@ -131,10 +131,11 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
 
         if (os.IsWindows10)
             return PreflightCheck.Warn("운영체제",
-                $"{os.SupportSummary}. Windows 10은 ESU 라이선스가 필요하며 기능 업데이트는 지원하지 않습니다.");
+                $"{os.SupportSummary}. Windows 10은 ESU 라이선스가 필요합니다.");
 
         if (os.IsLtsc)
-            return PreflightCheck.Warn("운영체제", $"{os.SupportSummary}. 품질/보안 업데이트만 처리합니다.");
+            return PreflightCheck.Warn("운영체제",
+                $"{os.SupportSummary}. Windows Update가 제공하는 LTSC 업데이트만 설치됩니다.");
 
         return PreflightCheck.Pass("운영체제", os.SupportSummary);
     }

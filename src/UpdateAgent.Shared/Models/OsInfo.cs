@@ -57,10 +57,10 @@ public sealed record OsInfo
             : $"{ProductName} {DisplayVersion}";
 
     /// <summary>
-    /// 기능 업데이트(OS 업그레이드)를 이 앱에서 다룰 수 있는지.
-    /// 감지 실패/unknown은 클라이언트 Windows로 추정하지 않고 fail closed한다.
+    /// 기능 업데이트(OS 업그레이드) 선택 가능 여부. v0.1.56부터 모든 OS에서 허용한다.
+    /// OS 그룹 표시는 계속 유지하지만 옵션을 자동으로 끄는 데 사용하지 않는다.
     /// </summary>
-    public bool SupportsFeatureUpdates => GroupId == "windows-11";
+    public bool SupportsFeatureUpdates => true;
 
     /// <summary>
     /// 세션 오버레이를 표시할 수 있는지. Server Core(헤드리스)와 미확인 OS는 제외한다.
@@ -73,8 +73,8 @@ public sealed record OsInfo
         get
         {
             if (IsServerCore) return "Server Core (헤드리스)";
-            if (IsLtsc) return $"{ShortName} (LTSC, 기능 업데이트 제외)";
-            if (IsWindows10) return $"{ShortName} (ESU 필요, 기능 업데이트 제외)";
+            if (IsLtsc) return $"{ShortName} (LTSC, 기능 업데이트 선택 가능)";
+            if (IsWindows10) return $"{ShortName} (ESU 필요, 기능 업데이트 선택 가능)";
             return ShortName;
         }
     }

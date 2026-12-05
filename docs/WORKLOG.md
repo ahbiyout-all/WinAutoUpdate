@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-05 v0.1.56 — 기능 업데이트(OS 업그레이드) 제한 해제
+
+### 변경 내용
+
+- `UpdatePolicy.ForExecution`/`SanitizeFor`, 서버 기본·PC별 정책, 에이전트 체크인 캐시에서 기능 업데이트 강제 제거를 제거했습니다.
+- `OsInfo.SupportsFeatureUpdates`는 모든 OS에서 선택 가능하게 했습니다. Windows 10/LTSC/Server에서도 명시 선택 시 WU 항목을 평가합니다.
+- `UpdatePolicyEvaluator`는 `Upgrade`/`FeaturePack`/기능 업데이트 항목을 `IncludeFeatureUpdates`로만 판정합니다. 이전 `ApprovedFeatureRelease` 일치 조건은 선택에 사용하지 않습니다.
+- 관리자 대시보드(`p-feature`/`ap-feature`)와 학생용 수동 옵션 창의 기능 업데이트 체크박스를 활성화했습니다. 학생은 이번 작업에서 명시적으로 선택하면 적용됩니다.
+- CLI `--feature-updates`(별칭 `--feature-update`)를 추가했습니다.
+- ISO 기반 업그레이드와 `TargetReleaseVersion` 정책 우회는 지원하지 않으며, WU가 배포한 항목만 설치합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release --no-build`: **622개 통과**, 실패 0, 건너뜀 0.
+- 실제 OS 업그레이드 설치·재부팅·다중 PC 네트워크 환경은 이 환경에서 검증하지 못했습니다.
+
+---
+
 ## 2026-12-04 v0.1.55 — 에이전트 상태 창/트레이 서버 연결 표시 개선
 
 ### 변경 내용

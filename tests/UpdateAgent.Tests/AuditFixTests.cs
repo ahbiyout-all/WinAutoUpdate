@@ -30,7 +30,7 @@ public sealed class AuditFixTests
     }
 
     [Fact]
-    public void FeatureUpdate_WithoutSecondApproval_IsExcluded()
+    public void FeatureUpdate_WithoutApprovedRelease_IsSelectedWhenEnabled()
     {
         var update = new UpdateItemInfo
         {
@@ -43,8 +43,8 @@ public sealed class AuditFixTests
 
         var (selected, reason) = UpdatePolicyEvaluator.IsSelected(update, policy, Windows11Pro);
 
-        Assert.False(selected);
-        Assert.Contains("2차 승인", reason);
+        Assert.True(selected);
+        Assert.Contains("기능 업데이트 선택됨", reason);
     }
 
     [Fact]

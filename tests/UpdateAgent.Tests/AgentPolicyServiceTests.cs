@@ -42,7 +42,8 @@ public sealed class AgentPolicyServiceTests
             var reloaded = await service.GetEffectiveAsync("pc-1", core);
 
             Assert.True(saved.HasOverride);
-            Assert.False(saved.Policy.IncludeFeatureUpdates);
+            Assert.True(saved.Policy.IncludeFeatureUpdates);
+            Assert.Equal("26H2", saved.Policy.ApprovedFeatureRelease);
             Assert.False(saved.Policy.OverlayEnabled);
             Assert.Equal(saved.Policy, reloaded.Policy);
             Assert.True(reloaded.HasOverride);
@@ -129,9 +130,9 @@ public sealed class AgentPolicyServiceTests
             var (policy, warnings) = await service.ResolveForStartAsync(
                 "pc-1", core, requested, saveAsPolicy: true, machineName: "PC-01");
 
-            Assert.False(policy.IncludeFeatureUpdates);
+            Assert.True(policy.IncludeFeatureUpdates);
             Assert.False(policy.OverlayEnabled);
-            Assert.Equal(2, warnings.Count);
+            Assert.Single(warnings);
             Assert.All(warnings, w => Assert.StartsWith("PC-01:", w));
 
             var saved = await service.GetEffectiveAsync("pc-1", core);

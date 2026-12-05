@@ -46,6 +46,14 @@ public sealed class Audit50Round2RuntimeTests
         Assert.IsType<InvalidOperationException>(ex.InnerException);
     }
 
+    [Fact]
+    public void CliFeatureUpdateFlag_EnablesFeatureUpdates()
+    {
+        Assert.False(BuildCliPolicy().IncludeFeatureUpdates);
+        Assert.True(BuildCliPolicy("feature-updates").IncludeFeatureUpdates);
+        Assert.True(BuildCliPolicy("feature-update").IncludeFeatureUpdates);
+    }
+
     // 2. 오버레이: 정체된 클라이언트가 다른 클라이언트 수신/제거를 막지 않는다.
     [Fact]
     public async Task Broadcast_TimedOutClientIsRemovedAndHealthyClientStillReceives()
@@ -187,8 +195,8 @@ public sealed class Audit50Round2RuntimeTests
         Assert.True(Assert.Single(executor.SnapshotResults()).Success);
         Assert.NotNull(runner.Current);
         Assert.True(runner.Current!.Policy.RequireMaestroManualConfirmation);
-        Assert.False(runner.Current.Policy.IncludeFeatureUpdates);
-        Assert.Null(runner.Current.Policy.ApprovedFeatureRelease);
+        Assert.True(runner.Current.Policy.IncludeFeatureUpdates);
+        Assert.Equal("26H2", runner.Current.Policy.ApprovedFeatureRelease);
     }
 
     private static KeyValuePair<Guid, TClient> Pair<TClient>(Guid id, TClient client) => new(id, client);
@@ -220,7 +228,13 @@ public sealed class Audit50Round2RuntimeTests
         if (loaded is not null) return loaded;
 
         var root = FindRepositoryRoot();
-        foreach (var configuration in new[] { "Debug", "Release" })
+        var isReleaseTestRun = AppContext.BaseDirectory
+            .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .Any(segment => string.Equals(segment, "Release", StringComparison.OrdinalIgnoreCase));
+        var configurations = isReleaseTestRun
+            ? new[] { "Release", "Debug" }
+            : new[] { "Debug", "Release" };
+        foreach (var configuration in configurations)
         {
             var path = Path.Combine(
                 root, "src", projectFolder, "bin", configuration, "net10.0-windows", fileName);

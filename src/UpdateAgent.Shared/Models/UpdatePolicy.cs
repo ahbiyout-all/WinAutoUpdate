@@ -19,15 +19,20 @@ public sealed record UpdatePolicy
     /// <summary>정의 업데이트(Defender 등) 포함 여부. 기본 제외.</summary>
     public bool IncludeDefinitionUpdates { get; init; }
 
-    /// <summary>수동 업데이트에서 의미 있는 범위가 하나 이상인지. 기능 업데이트는 제외한다.</summary>
+    /// <summary>수동 업데이트에서 의미 있는 범위가 하나 이상인지(기능 업데이트 포함).</summary>
     public bool HasAnyUpdateCategory =>
         IncludeSecurity || IncludeCritical || IncludeImportant ||
-        IncludeOptional || IncludeDrivers || IncludeDefinitionUpdates;
+        IncludeOptional || IncludeDrivers || IncludeDefinitionUpdates ||
+        IncludeFeatureUpdates;
 
-    /// <summary>기능 업데이트 포함 여부. MVP 기본 제외, 2차 승인 워크플로에서 사용.</summary>
+    /// <summary>
+    /// 기능 업데이트(OS 업그레이드) 포함 여부. 기본은 꺼져 있지만 관리자/학생이 명시적으로 켤 수 있다.
+    /// </summary>
     public bool IncludeFeatureUpdates { get; init; }
 
-    /// <summary>승인된 기능 업데이트 대상 버전 (예: "26H2"). 비어 있으면 미승인.</summary>
+    /// <summary>
+    /// 이전 2차 승인 워크플로에서 쓰던 대상 버전(예: "26H2"). v0.1.56부터 선택 조건에 사용하지 않는다.
+    /// </summary>
     public string? ApprovedFeatureRelease { get; init; }
 
     /// <summary>최대 자동 재부팅 횟수.</summary>
@@ -96,30 +101,20 @@ public sealed record UpdatePolicy
     public string? MaintenanceWindowEnd { get; init; }
 
     /// <summary>
-    /// 기능 업데이트 2차 승인 워크플로가 구현되기 전까지 서버/에이전트 어느 경로에서도
-    /// 기능 업데이트가 선택되지 않도록 강제한다. API가 직접 정책을 보내도 적용된다.
+    /// 기능 업데이트 옵션을 명시적으로 끄는 헬퍼. v0.1.56부터 자동 정규화 경로에서는 호출하지 않으며,
+    /// 이전 정책 데이터를 안전하게 정리할 때만 사용한다.
     /// </summary>
     public UpdatePolicy WithoutFeatureUpdates() =>
         IncludeFeatureUpdates || !string.IsNullOrWhiteSpace(ApprovedFeatureRelease)
             ? this with { IncludeFeatureUpdates = false, ApprovedFeatureRelease = null }
             : this;
 
-    /// <summary>OS가 지원하지 않는 옵션을 자동으로 끈 정책을 반환한다.</summary>
+    /// <summary>OS가 지원하지 않는 옵션(헤드리스 오버레이)만 조정한다. 기능 업데이트는 제한하지 않는다.</summary>
     public UpdatePolicy SanitizeFor(OsInfo? os)
     {
         if (os is null) return this;
 
         var sanitized = this;
-        if (!os.SupportsFeatureUpdates &&
-            (IncludeFeatureUpdates || !string.IsNullOrWhiteSpace(ApprovedFeatureRelease)))
-        {
-            sanitized = sanitized with
-            {
-                IncludeFeatureUpdates = false,
-                ApprovedFeatureRelease = null,
-            };
-        }
-
         if (!os.SupportsOverlay && OverlayEnabled)
         {
             sanitized = sanitized with { OverlayEnabled = false };
@@ -129,10 +124,10 @@ public sealed record UpdatePolicy
     }
 
     /// <summary>
-    /// 실행/캐시 직전에 반드시 적용하는 정규화. OS 안전 규칙과 기능 업데이트 2차 승인 규칙을
-    /// 함께 강제하므로 원격 StartJob 페이로드처럼 신뢰하지 않는 입력에도 안전하다.
+    /// 실행/캐시 직전에 적용하는 정규화. 헤드리스 OS의 오버레이만 조정하고,
+    /// 기능 업데이트는 사용자가 켠 값을 그대로 유지한다.
     /// </summary>
-    public UpdatePolicy ForExecution(OsInfo? os) => SanitizeFor(os).WithoutFeatureUpdates();
+    public UpdatePolicy ForExecution(OsInfo? os) => SanitizeFor(os);
 
     /// <summary>SanitizeFor가 변경한 내용을 교사에게 보여줄 설명.</summary>
     public IReadOnlyList<string> SanitizationNotes(OsInfo? os)
@@ -140,12 +135,6 @@ public sealed record UpdatePolicy
         if (os is null) return [];
 
         var notes = new List<string>();
-        if (!os.SupportsFeatureUpdates &&
-            (IncludeFeatureUpdates || !string.IsNullOrWhiteSpace(ApprovedFeatureRelease)))
-        {
-            notes.Add($"{os.SupportSummary}: 기능 업데이트를 지원하지 않아 해당 옵션을 제외했습니다.");
-        }
-
         if (!os.SupportsOverlay && OverlayEnabled)
         {
             notes.Add($"{os.SupportSummary}: GUI가 없어 전체화면 오버레이를 비활성화했습니다.");

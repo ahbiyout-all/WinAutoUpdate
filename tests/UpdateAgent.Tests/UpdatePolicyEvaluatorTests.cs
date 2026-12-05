@@ -126,7 +126,7 @@ public sealed class UpdatePolicyEvaluatorTests
     }
 
     [Fact]
-    public void FeatureUpdate_IsExcludedOnUnsupportedOs()
+    public void FeatureUpdate_IsSelectedOnLtsc_WhenExplicitlyEnabled()
     {
         var ltsc = WindowsOsInfoProvider.Create(
             "Windows 11 Enterprise LTSC", "EnterpriseS", "24H2", 26100);
@@ -135,12 +135,12 @@ public sealed class UpdatePolicyEvaluatorTests
 
         var result = UpdatePolicyEvaluator.IsSelected(feature, policy, ltsc);
 
-        Assert.False(result.Selected);
-        Assert.Contains("지원하지 않습니다", result.Reason);
+        Assert.True(result.Selected);
+        Assert.Contains("기능 업데이트 선택됨", result.Reason);
     }
 
     [Fact]
-    public void FeatureUpdate_RequiresApprovedReleaseMatch()
+    public void FeatureUpdate_IgnoresApprovedReleaseMismatch()
     {
         var feature = Item("feature", UpdateCategory.Upgrade, isFeatureUpdate: true, title: "Windows 11, version 26H2");
         var policy = UpdatePolicy.Default with
@@ -156,7 +156,7 @@ public sealed class UpdatePolicyEvaluatorTests
             IncludeFeatureUpdates = true,
             ApprovedFeatureRelease = "27H2",
         };
-        Assert.False(UpdatePolicyEvaluator.IsSelected(feature, wrongRelease, Windows11Pro).Selected);
+        Assert.True(UpdatePolicyEvaluator.IsSelected(feature, wrongRelease, Windows11Pro).Selected);
     }
 
     [Fact]

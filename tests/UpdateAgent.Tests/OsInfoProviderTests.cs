@@ -22,14 +22,14 @@ public sealed class OsInfoProviderTests
     }
 
     [Fact]
-    public void Windows10_22H2_IsDetected_AndFeatureUpdatesAreExcluded()
+    public void Windows10_22H2_IsDetected_AndFeatureUpdatesAreAllowed()
     {
         var os = WindowsOsInfoProvider.Create(
             "Windows 10 Pro", "Professional", "22H2", 19045);
 
         Assert.Equal("Windows 10 Pro", os.ProductName);
         Assert.True(os.IsWindows10);
-        Assert.False(os.SupportsFeatureUpdates);
+        Assert.True(os.SupportsFeatureUpdates);
         Assert.True(os.SupportsOverlay);
     }
 
@@ -41,7 +41,7 @@ public sealed class OsInfoProviderTests
         var os = WindowsOsInfoProvider.Create(productName, editionId, "24H2", 26100);
 
         Assert.True(os.IsLtsc);
-        Assert.False(os.SupportsFeatureUpdates);
+        Assert.True(os.SupportsFeatureUpdates);
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public sealed class OsInfoProviderTests
 
         Assert.True(os.IsServer);
         Assert.False(os.IsServerCore);
-        Assert.False(os.SupportsFeatureUpdates);
+        Assert.True(os.SupportsFeatureUpdates);
         Assert.True(os.SupportsOverlay);
     }
 

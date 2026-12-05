@@ -50,7 +50,7 @@ public partial class ManualUpdateOptionsWindow : Window
         foreach (var check in new[]
                  {
                      SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
-                     DriversCheck, DefinitionsCheck, OverlayCheck, NoRebootCheck,
+                     DriversCheck, DefinitionsCheck, FeatureCheck, OverlayCheck, NoRebootCheck,
                  })
         {
             check.Checked += DetailChanged;
@@ -126,6 +126,7 @@ public partial class ManualUpdateOptionsWindow : Window
         OptionalCheck.IsChecked = options.IncludeOptional;
         DriversCheck.IsChecked = options.IncludeDrivers;
         DefinitionsCheck.IsChecked = options.IncludeDefinitionUpdates;
+        FeatureCheck.IsChecked = options.IncludeFeatureUpdates;
         OverlayCheck.IsChecked = options.OverlayEnabled && _os.SupportsOverlay;
         NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
         MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
@@ -135,7 +136,7 @@ public partial class ManualUpdateOptionsWindow : Window
     private void UpdatePresetHint(string presetId)
     {
         PresetHintText.Text = presetId == UpdatePolicyPresets.Custom
-            ? "선택한 항목을 직접 조정합니다. 기능 업데이트는 2차 승인 전까지 선택할 수 없습니다."
+            ? "선택한 항목을 직접 조정합니다. 기능 업데이트는 OS 업그레이드이므로 필요할 때만 선택하세요."
             : UpdatePolicyPresets.All.FirstOrDefault(p => p.Id == presetId)?.Description ?? "";
     }
 
@@ -156,6 +157,7 @@ public partial class ManualUpdateOptionsWindow : Window
             IncludeOptional = OptionalCheck.IsChecked == true,
             IncludeDrivers = DriversCheck.IsChecked == true,
             IncludeDefinitionUpdates = DefinitionsCheck.IsChecked == true,
+            IncludeFeatureUpdates = FeatureCheck.IsChecked == true,
             OverlayEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay,
             PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
             MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,

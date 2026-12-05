@@ -322,8 +322,6 @@ function capabilitiesFor(records) {
   const groups = new Map();
   let supportsOverlayAny = false;
   let supportsOverlayAll = true;
-  let supportsFeatureAny = false;
-  let supportsFeatureAll = true;
   for (const record of records) {
     const os = record.agent.os || {};
     const group = osGroup(os);
@@ -331,20 +329,15 @@ function capabilitiesFor(records) {
     const overlay = os.supportsOverlay ?? !os.isServerCore;
     if (overlay) supportsOverlayAny = true;
     else supportsOverlayAll = false;
-    const feature = os.supportsFeatureUpdates ?? (!os.isServer && !os.isLtsc && !os.isWindows10);
-    if (feature) supportsFeatureAny = true;
-    else supportsFeatureAll = false;
   }
   if (records.length === 0) {
     supportsOverlayAny = false;
-    supportsFeatureAny = false;
-    supportsFeatureAll = false;
   }
   // supportsOverlay: 적어도 한 대라면 UI에서 선택 가능(서버가 OS별로 자동 조정).
+  // 기능 업데이트는 모든 OS에서 선택 가능하다.
   return {
     count: records.length, groups,
     supportsOverlay: supportsOverlayAny, supportsOverlayAll,
-    supportsFeature: supportsFeatureAll, supportsFeatureAny,
   };
 }
 
@@ -357,12 +350,6 @@ function renderOsMix(selector, capability) {
   });
   if (!capability.supportsOverlayAll) {
     parts.push('<div class="muted small">Server Core: 전체화면 오버레이가 OS별로 자동 비활성화됩니다.</div>');
-  }
-  if (!capability.supportsFeature) {
-    const text = capability.supportsFeatureAny
-      ? '선택된 OS 중 일부는 기능 업데이트를 지원하지 않습니다.'
-      : '선택된 OS는 기능 업데이트를 지원하지 않습니다.';
-    parts.push(`<div class="muted small">${text}</div>`);
   }
   host.innerHTML = parts.join(' ');
 }
@@ -379,8 +366,7 @@ function readPolicyForm(prefix) {
     includeOptional: checked('optional'),
     includeDrivers: checked('drivers'),
     includeDefinitionUpdates: checked('definitions'),
-    // 기능 업데이트는 2차 승인 워크플로에서만 사용한다.
-    includeFeatureUpdates: false,
+    includeFeatureUpdates: checked('feature'),
     maxRebootCount: Number($(fieldSel(prefix, 'maxReboots'))?.value) || 5,
     maxRuntimeHours: 12,
     pauseOnUserLogon: checked('pauseUser'),
@@ -415,7 +401,6 @@ function writePolicyForm(prefix, policy) {
 function applyPolicyCapabilities(prefix, capability) {
   capability = capability || {
     supportsOverlay: true, supportsOverlayAll: true,
-    supportsFeature: true, supportsFeatureAny: true,
   };
   const overlay = $(fieldSel(prefix, 'overlay'));
   if (overlay) {
@@ -424,13 +409,8 @@ function applyPolicyCapabilities(prefix, capability) {
   }
   const feature = $(fieldSel(prefix, 'feature'));
   if (feature) {
-    feature.disabled = true;
-    feature.checked = false;
-    feature.parentElement.title = capability.supportsFeature
-      ? '기능 업데이트는 2차 승인 워크플로에서만 사용합니다.'
-      : (capability.supportsFeatureAny
-        ? '선택된 OS 중 일부는 기능 업데이트를 지원하지 않습니다.'
-        : '선택된 OS는 기능 업데이트를 지원하지 않습니다.');
+    feature.disabled = false;
+    feature.parentElement.title = '기능 업데이트(OS 업그레이드)는 필요할 때만 선택하세요. 기본값은 꺼짐입니다.';
   }
 }
 
@@ -439,7 +419,7 @@ function updatePresetHint(prefix, id, capability) {
   if (!hint) return;
   const preset = POLICY_PRESETS[id] || POLICY_PRESETS.custom;
   let text = preset.hint;
-  if (capability && (!capability.supportsOverlayAll || !capability.supportsFeature)) {
+  if (capability && !capability.supportsOverlayAll) {
     text = `${preset.hint} · 선택된 OS에서 지원되지 않는 옵션은 OS별로 자동 조정됩니다.`;
   }
   hint.textContent = text;

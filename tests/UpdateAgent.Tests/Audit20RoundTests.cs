@@ -15,9 +15,9 @@ public sealed class Audit20RoundTests
     private static readonly OsInfo Windows11 =
         WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
 
-    // 1회차: 원격 StartJob 페이로드가 기능 업데이트를 강제로 끄는지.
+    // 1회차: v0.1.56부터 실행 정규화도 명시한 기능 업데이트를 유지한다.
     [Fact]
-    public void ForExecution_StripsFeatureUpdatesEvenOnWindows11()
+    public void ForExecution_PreservesFeatureUpdatesEvenOnWindows11()
     {
         var payload = UpdatePolicy.Default with
         {
@@ -25,22 +25,21 @@ public sealed class Audit20RoundTests
             ApprovedFeatureRelease = "26H2",
         };
 
-        // SanitizeFor만으로는 Windows 11에서 기능 업데이트가 남는다.
         Assert.True(payload.SanitizeFor(Windows11).IncludeFeatureUpdates);
 
         var executed = payload.ForExecution(Windows11);
-        Assert.False(executed.IncludeFeatureUpdates);
-        Assert.Null(executed.ApprovedFeatureRelease);
+        Assert.True(executed.IncludeFeatureUpdates);
+        Assert.Equal("26H2", executed.ApprovedFeatureRelease);
     }
 
-    // 2회차: 감지 실패/unknown OS는 클라이언트 기능을 추정하지 않는다.
+    // 2회차: unknown OS에서도 기능 업데이트는 허용하되 헤드리스 오버레이는 끈다.
     [Fact]
-    public void UnknownOs_FailsClosedForFeatureUpdatesAndOverlay()
+    public void UnknownOs_AllowsFeatureUpdatesButDisablesOverlay()
     {
         var unknown = new OsInfo();
 
         Assert.Equal("unknown", unknown.GroupId);
-        Assert.False(unknown.SupportsFeatureUpdates);
+        Assert.True(unknown.SupportsFeatureUpdates);
         Assert.False(unknown.SupportsOverlay);
 
         var policy = UpdatePolicy.Default with
@@ -50,8 +49,8 @@ public sealed class Audit20RoundTests
         };
         var sanitized = policy.ForExecution(unknown);
 
-        Assert.False(sanitized.IncludeFeatureUpdates);
-        Assert.Null(sanitized.ApprovedFeatureRelease);
+        Assert.True(sanitized.IncludeFeatureUpdates);
+        Assert.Equal("26H2", sanitized.ApprovedFeatureRelease);
         Assert.False(sanitized.OverlayEnabled);
     }
 
@@ -139,11 +138,12 @@ public sealed class Audit20RoundTests
                 "pc-1", Windows11, requested, saveAsPolicy: false, machineName: "PC-01");
 
             Assert.True(resolved.RequireMaestroManualConfirmation);
-            Assert.False(resolved.IncludeFeatureUpdates);
+            Assert.True(resolved.IncludeFeatureUpdates);
 
             await policies.SaveAsync("pc-1", requested, Windows11);
             var effective = await policies.GetEffectiveAsync("pc-1", Windows11);
             Assert.True(effective.Policy.RequireMaestroManualConfirmation);
+            Assert.True(effective.Policy.IncludeFeatureUpdates);
         });
     }
 

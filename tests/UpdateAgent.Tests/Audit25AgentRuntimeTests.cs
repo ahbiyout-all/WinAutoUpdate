@@ -185,8 +185,8 @@ public sealed class Audit25AgentRuntimeTests
             var cached = UpdateAgentJson.Deserialize<UpdatePolicy>(json!);
             Assert.NotNull(cached);
             Assert.True(cached!.RequireMaestroManualConfirmation);
-            Assert.False(cached.IncludeFeatureUpdates);
-            Assert.Null(cached.ApprovedFeatureRelease);
+            Assert.True(cached.IncludeFeatureUpdates);
+            Assert.Equal("26H2", cached.ApprovedFeatureRelease);
         });
     }
 

@@ -881,7 +881,7 @@ app.MapPut("/api/admin/policy", async (
         });
     }
 
-    var stored = policy.WithoutFeatureUpdates();
+    var stored = policy;
     await labStore.SetSettingAsync(
         AgentPolicyService.DefaultSettingKey, UpdateAgentJson.Serialize(stored), cancellationToken);
     await labStore.AddAuditAsync(

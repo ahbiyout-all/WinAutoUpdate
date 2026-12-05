@@ -39,7 +39,7 @@
 |---|---|
 | LabManager MSI | 교사 PC는 Inno Setup 설치와 `setup-labmanager-lab.ps1` 런북으로 충분하여 별도 MSI를 만들지 않음 (아래) |
 | MSI 제작 UI | 래퍼가 대화형 설치를 담당. MSI는 무인 전용 |
-| 기능 업데이트 / ISO 캐시 | Phase 2 |
+| ISO 캐시 기반 업그레이드 | Phase 2 (WU 기능 업데이트는 선택 시 설치 가능) |
 | Maestro 자동 설정 | 앱은 Maestro 설정을 변경하지 않는다는 원칙 유지 |
 | 원격 일괄 배포 자동화 | 1차는 USB/공유 폴더 + 래퍼. GPO/Intune은 2차 |
 | 코드 서명 인증서 발급 | 인증서가 없으면 파일럿은 미서명으로 진행하고 경고 표시 |

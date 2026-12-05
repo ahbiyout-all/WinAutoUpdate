@@ -2,8 +2,8 @@ namespace UpdateAgent.Shared.Models;
 
 /// <summary>
 /// 학생용 상태 앱에서 수동 업데이트를 시작하기 전 선택하는 옵션.
-/// 서비스는 이 값 중 허용된 필드만 캐시된 정책에 덮어쓰며, 기능 업데이트·Maestro 확인 요구·
-/// 로그온 일시중지 등 교사/2차 승인이 필요한 항목은 학생 요청으로 바꿀 수 없다.
+/// 서비스는 이 값 중 허용된 필드만 캐시된 정책에 덮어쓴다. v0.1.56부터 기능 업데이트도
+/// 학생이 명시적으로 선택할 수 있다(기본 꺼짐). Maestro 확인 요구·로그온 일시중지는 계속 보호한다.
 /// </summary>
 public sealed record ManualUpdateOptions
 {
@@ -17,6 +17,9 @@ public sealed record ManualUpdateOptions
     public bool IncludeDrivers { get; init; }
     public bool IncludeDefinitionUpdates { get; init; }
 
+    /// <summary>기능 업데이트(OS 업그레이드) 포함 여부. 학생이 명시적으로 켜야 적용된다.</summary>
+    public bool IncludeFeatureUpdates { get; init; }
+
     /// <summary>전체화면 진행 오버레이 사용 여부. Server Core에서는 강제로 꺼진다.</summary>
     public bool OverlayEnabled { get; init; } = true;
 
@@ -29,7 +32,8 @@ public sealed record ManualUpdateOptions
     /// <summary>하나 이상의 업데이트 범위가 선택되었는지. 아무것도 고르지 않은 작업은 시작하지 않는다.</summary>
     public bool HasAnyUpdateCategory =>
         IncludeSecurity || IncludeCritical || IncludeImportant ||
-        IncludeOptional || IncludeDrivers || IncludeDefinitionUpdates;
+        IncludeOptional || IncludeDrivers || IncludeDefinitionUpdates ||
+        IncludeFeatureUpdates;
 
     /// <summary>프리셋 ID에 해당하는 옵션을 반환한다. 알 수 없는 ID는 표준값을 사용한다.</summary>
     public static ManualUpdateOptions FromPreset(string? presetId, OsInfo? os = null)
@@ -54,6 +58,7 @@ public sealed record ManualUpdateOptions
             IncludeOptional = sanitized.IncludeOptional,
             IncludeDrivers = sanitized.IncludeDrivers,
             IncludeDefinitionUpdates = sanitized.IncludeDefinitionUpdates,
+            IncludeFeatureUpdates = sanitized.IncludeFeatureUpdates,
             OverlayEnabled = sanitized.OverlayEnabled,
             PreventAutomaticReboot = sanitized.RebootPolicy == RebootPolicy.Never,
             MaxRebootCount = Clamp(sanitized.MaxRebootCount),
@@ -62,8 +67,8 @@ public sealed record ManualUpdateOptions
 
     /// <summary>
     /// 캐시된 교사 정책에 학생 선택 옵션을 반영한다. 학생은 교사 정책이 허용한 범위에서
-    /// 항목을 줄이거나 자동 재부팅을 꺼 갈 수 있지만, 교사가 금지한 항목·재부팅·오버레이는
-    /// 다시 켤 수 없다. 기능 업데이트는 2차 승인 전까지 항상 꺼 둔다.
+    /// 항목을 줄이거나 자동 재부팅을 꺼 갈 수 있다. 기능 업데이트는 v0.1.56부터 학생이
+    /// 명시적으로 선택하면 적용되며, Maestro 확인 요구·오버레이는 계속 보호한다.
     /// </summary>
     public UpdatePolicy ApplyTo(UpdatePolicy basePolicy, OsInfo? os = null)
     {
@@ -77,11 +82,10 @@ public sealed record ManualUpdateOptions
             IncludeOptional = limited.IncludeOptional,
             IncludeDrivers = limited.IncludeDrivers,
             IncludeDefinitionUpdates = limited.IncludeDefinitionUpdates,
+            IncludeFeatureUpdates = limited.IncludeFeatureUpdates,
             RebootPolicy = limited.PreventAutomaticReboot ? RebootPolicy.Never : RebootPolicy.Auto,
             MaxRebootCount = limited.MaxRebootCount,
             OverlayEnabled = limited.OverlayEnabled,
-            IncludeFeatureUpdates = false,
-            ApprovedFeatureRelease = null,
         };
     }
 
@@ -98,6 +102,8 @@ public sealed record ManualUpdateOptions
             IncludeOptional = allowed.IncludeOptional && IncludeOptional,
             IncludeDrivers = allowed.IncludeDrivers && IncludeDrivers,
             IncludeDefinitionUpdates = allowed.IncludeDefinitionUpdates && IncludeDefinitionUpdates,
+            // 기능 업데이트는 교사 정책의 기본값과 무관하게 학생이 이번 작업에서 명시적으로 선택하면 적용한다.
+            IncludeFeatureUpdates = IncludeFeatureUpdates,
             OverlayEnabled = allowed.OverlayEnabled && OverlayEnabled,
             PreventAutomaticReboot = allowed.RebootPolicy == RebootPolicy.Never || PreventAutomaticReboot,
             MaxRebootCount = Math.Min(Clamp(allowed.MaxRebootCount), Clamp(MaxRebootCount)),

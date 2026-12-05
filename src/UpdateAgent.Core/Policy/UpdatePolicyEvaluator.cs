@@ -9,7 +9,7 @@ public sealed record PolicyEvaluationResult
     public IReadOnlyList<UpdateItemInfo> Excluded { get; init; } = [];
 }
 
-/// <summary>OS/중요도/기능 업데이트 승인 여부에 따라 업데이트를 선택한다.</summary>
+/// <summary>옵션/중요도에 따라 업데이트를 선택한다. 기능 업데이트는 명시적 선택만으로 허용된다.</summary>
 public static class UpdatePolicyEvaluator
 {
     public static PolicyEvaluationResult Evaluate(
@@ -44,25 +44,13 @@ public static class UpdatePolicyEvaluator
                 : (false, "드라이버 업데이트 제외 정책");
         }
 
-        if (update.IsFeatureUpdate || update.Category == UpdateCategory.Upgrade)
+        // Feature Pack도 OS 업그레이드와 같은 기능 업데이트로 취급한다(선택 옵션에 흡수되지 않게).
+        if (update.IsFeatureUpdate ||
+            update.Category is UpdateCategory.Upgrade or UpdateCategory.FeaturePack)
         {
-            if (!policy.IncludeFeatureUpdates)
-                return (false, "기능 업데이트 제외 정책 (2차 승인 대상)");
-
-            if (!os.SupportsFeatureUpdates)
-                return (false, $"이 OS는 기능 업데이트를 지원하지 않습니다: {os.SupportSummary}");
-
-            // 기능 업데이트는 포함 옵션만으로 충분하지 않다. 별도의 2차 승인 릴리스가
-            // 명시되어야만 선택된다. 비어 있으면 승인되지 않은 것으로 취급한다.
-            if (string.IsNullOrWhiteSpace(policy.ApprovedFeatureRelease))
-                return (false, "기능 업데이트 2차 승인 릴리스가 지정되지 않았습니다");
-
-            if (!update.Title.Contains(policy.ApprovedFeatureRelease, StringComparison.OrdinalIgnoreCase))
-            {
-                return (false, $"승인된 릴리스({policy.ApprovedFeatureRelease})가 아닙니다");
-            }
-
-            return (true, "기능 업데이트 승인됨");
+            return policy.IncludeFeatureUpdates
+                ? (true, "기능 업데이트 선택됨")
+                : (false, "기능 업데이트 제외 정책");
         }
 
         if (update.Category == UpdateCategory.Definition)
@@ -84,7 +72,6 @@ public static class UpdatePolicyEvaluator
             UpdateCategory.Moderate => policy.IncludeOptional,
             UpdateCategory.Low => policy.IncludeOptional,
             UpdateCategory.Unspecified => policy.IncludeOptional,
-            UpdateCategory.FeaturePack => policy.IncludeOptional,
             UpdateCategory.ServicePack => policy.IncludeImportant,
             _ => policy.IncludeOptional,
         };

@@ -346,6 +346,9 @@ internal static class Program
         if (options.ContainsKey("drivers"))
             policy = policy with { IncludeDrivers = true };
 
+        if (options.ContainsKey("feature-updates") || options.ContainsKey("feature-update"))
+            policy = policy with { IncludeFeatureUpdates = true };
+
         if (noUserPause)
         {
             policy = policy with { PauseOnUserLogon = false };
@@ -457,10 +460,10 @@ internal static class Program
             UpdateAgent CLI
 
             사용법:
-              UpdateAgent.Cli scan       [--drivers] [--optional] [--json]
+              UpdateAgent.Cli scan       [--drivers] [--optional] [--feature-updates] [--json]
               UpdateAgent.Cli preflight  [--confirm-maestro]
               UpdateAgent.Cli run        [--confirm-maestro] [--max-reboots 5] [--dry-run]
-                                         [--optional] [--drivers] [--pause-on-user]
+                                         [--optional] [--drivers] [--feature-updates] [--pause-on-user]
                                          [--no-user-pause] [--no-overlay] [--reboot-never] [--shutdown]
               UpdateAgent.Cli resume
               UpdateAgent.Cli status
@@ -474,6 +477,7 @@ internal static class Program
               - run은 재부팅이 예약되면 종료됩니다. 부팅 후 서비스 또는 resume으로 이어집니다.
               - --pause-on-user는 사용자 로그온 시 작업을 일시중지하고, --no-user-pause는 기본값(일시중지 안 함)을 명시합니다.
               - 두 플래그는 함께 지정할 수 없습니다.
+              - --feature-updates는 OS 업그레이드(기능 업데이트)를 포함합니다. 긴 설치 시간과 여러 번의 재부팅이 발생할 수 있습니다.
             """);
         return 0;
     }

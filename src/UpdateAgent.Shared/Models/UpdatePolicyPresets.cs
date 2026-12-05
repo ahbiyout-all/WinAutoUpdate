@@ -53,7 +53,7 @@ public static class UpdatePolicyPresets
             _ => null,
         };
 
-        // 기능 업데이트는 승인 워크플로가 별도이므로 어떤 프리셋에서도 켜지 않는다.
+        // 기능 업데이트는 OS 업그레이드이므로 프리셋 기본값에서는 끄고, 필요하면 체크박스로 켠다.
         return policy?.SanitizeFor(os);
     }
 

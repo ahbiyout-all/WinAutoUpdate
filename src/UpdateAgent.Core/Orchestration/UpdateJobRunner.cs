@@ -114,7 +114,6 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         EnsureInitialized();
         var scanner = new UpdateScanner(_wua, _os);
         // 검색 결과와 실제 실행이 같은 정책 규칙을 사용해야 한다.
-        // 기능 업데이트 2차 승인 전에는 검색 단계에서도 선택되지 않도록 ForExecution을 적용한다.
         return await scanner.ScanAsync(policy.ForExecution(_os), cancellationToken);
     }
 
@@ -127,7 +126,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     {
         EnsureInitialized();
         // 서버가 정책을 잘못 전달하거나 구버전 에이전트 캐시가 남아 있어도
-        // 실행 직전에 OS 안전 규칙과 기능 업데이트 2차 승인 규칙을 한 번 더 강제한다.
+        // 실행 직전에 OS 안전 규칙을 한 번 더 적용한다.
         // 원격 StartJob 페이로드는 이 지점을 반드시 통과한다.
         policy = policy.ForExecution(_os);
         await _control.WaitAsync(cancellationToken);
@@ -239,7 +238,6 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
             var context = JobContext.FromDetail(detail);
             // 캐시된 정책이 오래된/OS 안전 규칙을 어기는 상태로 남아 있어도 재개 시 다시 정규화한다.
-            // 기능 업데이트 2차 승인이 없는 정책이 재부팅 후 되살아나지 않도록 StartAsync와 같은 규칙을 적용한다.
             context.Policy = context.Policy.ForExecution(_os);
             context.MaxRebootCount = context.Policy.MaxRebootCount;
             _current = detail;

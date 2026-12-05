@@ -117,7 +117,7 @@ public sealed class Audit50CoreTests
     }
 
     [Fact]
-    public async Task Resume_NormalizesCachedPolicyBeforeRunning()
+    public async Task Resume_PreservesEnabledFeatureUpdatesBeforeRunning()
     {
         var wua = new FakeWua
         {
@@ -151,9 +151,9 @@ public sealed class Audit50CoreTests
         await runner.ResumeIfNeededAsync();
         await WaitUntilAsync(() => runner.Current?.Summary.IsTerminal == true);
 
-        Assert.False(runner.Current!.Policy.IncludeFeatureUpdates);
-        Assert.Null(runner.Current.Policy.ApprovedFeatureRelease);
-        Assert.Equal(0, runner.Current.Summary.InstalledItems);
+        Assert.True(runner.Current!.Policy.IncludeFeatureUpdates);
+        Assert.Equal("26H2", runner.Current.Policy.ApprovedFeatureRelease);
+        Assert.Equal(1, runner.Current.Summary.InstalledItems);
     }
 
     [Fact]
@@ -270,7 +270,7 @@ public sealed class Audit50CoreTests
     }
 
     [Fact]
-    public async Task Scanner_DoesNotSelectUnapprovedFeatureUpdates()
+    public async Task Scanner_SelectsFeatureUpdates_WhenExplicitlyEnabled()
     {
         var wua = new FakeWua
         {
@@ -294,13 +294,13 @@ public sealed class Audit50CoreTests
         var policy = UpdatePolicy.Default with
         {
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
+            ApprovedFeatureRelease = "27H2",
         };
 
         var report = await new UpdateScanner(wua, Windows11).ScanAsync(policy);
 
-        Assert.Empty(report.Selected);
-        Assert.Single(report.Excluded);
+        Assert.Single(report.Selected);
+        Assert.Empty(report.Excluded);
     }
 
     private static JobDetail Detail(

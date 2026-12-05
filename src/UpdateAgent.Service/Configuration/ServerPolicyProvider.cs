@@ -42,6 +42,6 @@ public sealed class ServerPolicyProvider
             // 일시적인 DB 오류에서 정책을 관대한 기본값으로 되돌리면 교사 제한이 풀린다.
         }
 
-        return (_lastKnownGood ?? UpdatePolicy.Default).WithoutFeatureUpdates();
+        return _lastKnownGood ?? UpdatePolicy.Default;
     }
 }

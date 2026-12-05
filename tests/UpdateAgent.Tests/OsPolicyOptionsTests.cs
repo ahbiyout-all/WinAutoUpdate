@@ -38,7 +38,7 @@ public sealed class OsPolicyOptionsTests
     }
 
     [Fact]
-    public void SanitizeFor_RemovesFeatureUpdatesOnUnsupportedOs()
+    public void SanitizeFor_KeepsFeatureUpdatesOnAllOs()
     {
         var windows10 = WindowsOsInfoProvider.Create("Windows 10 Pro", "Professional", "22H2", 19045);
         var server = WindowsOsInfoProvider.Create(
@@ -53,11 +53,11 @@ public sealed class OsPolicyOptionsTests
         var windows10Policy = policy.SanitizeFor(windows10);
         var serverPolicy = policy.SanitizeFor(server);
 
-        Assert.False(windows10Policy.IncludeFeatureUpdates);
-        Assert.Null(windows10Policy.ApprovedFeatureRelease);
-        Assert.False(serverPolicy.IncludeFeatureUpdates);
-        Assert.Null(serverPolicy.ApprovedFeatureRelease);
-        Assert.Contains("기능 업데이트", policy.SanitizationNotes(windows10).Single());
+        Assert.True(windows10Policy.IncludeFeatureUpdates);
+        Assert.Equal("26H2", windows10Policy.ApprovedFeatureRelease);
+        Assert.True(serverPolicy.IncludeFeatureUpdates);
+        Assert.Equal("26H2", serverPolicy.ApprovedFeatureRelease);
+        Assert.Empty(policy.SanitizationNotes(windows10));
     }
 
     [Fact]
