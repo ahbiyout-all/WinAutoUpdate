@@ -9,6 +9,7 @@
 - 작업 중에는 선택적으로 전체화면 입력 잠금 오버레이와 진행률을 표시합니다.
 - Maestro Network 7은 **수동 모드**로만 연동합니다. 앱이 Maestro 설정을 변경하지 않습니다.
 - 기능 업데이트(OS 업그레이드)는 기본 꺼짐이며, 관리자/학생이 명시적으로 선택할 때만 Windows Update 항목으로 설치합니다.
+- 교사 대시보드에서 선택한 학생 PC의 에이전트를 최신 GitHub 릴리스 설치 파일로 원격 업데이트할 수 있습니다(지원 목록을 보고하는 에이전트만).
 
 ## 아키텍처
 
@@ -512,7 +513,8 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | GET/PUT | `/api/admin/policy` | 서버 기본 업데이트 정책 조회/변경 |
 | GET/POST | `/api/admin/token` | 관리자 토큰 상태/변경(토큰 값은 응답에 포함되지 않음) |
 | GET | `/api/admin/audit` | 감사 로그 |
-| GET | `/api/admin/update` | GitHub Releases 최신 버전 확인 (`force=true`로 캐시 무시) |
+| GET | `/api/admin/update` | GitHub Releases 최신 버전 확인 (`force=true`로 캐시 무시, `product=agent|labmanager`) |
+| POST | `/api/admin/agents/update` | 선택한 에이전트에 원격 업데이트 명령 발급(`agentIds`) |
 | GET | `/api/admin/live` | 모니터용 SSE 스트림 (`text/event-stream`, 변경 시 즉시 + 15초 하트비트) |
 | POST | `/api/admin/agents/{agentId}/integrity/baseline` | 에이전트 구성 지문 기준선 저장/재설정 |
 | POST | `/api/admin/agents/{agentId}/power-schedule` | 예약 전원 규칙 배포(`rules`, `overwrite`) |
@@ -526,7 +528,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 
 - 기능 업데이트(OS 업그레이드)는 WU가 배포한 항목만 설치합니다. ISO 기반 업그레이드와 `TargetReleaseVersion` 정책 우회는 지원하지 않습니다.
 - Maestro 연동은 수동 체크리스트 + 마커 검증만 지원합니다. 벤더 API/UI 자동화는 2단계입니다.
-- MSI 설치 프로그램은 제공되지만, 상승된 VM/실 PC에서 설치·업그레이드·제거 검증이 아직 필요합니다. 랩 일괄 원격 배포는 2단계입니다.
+- MSI 설치 프로그램은 제공되지만, 상승된 VM/실 PC에서 설치·업그레이드·제거 검증이 아직 필요합니다. 에이전트 원격 업데이트는 Inno Setup 설치 파일을 사용합니다.
 - 다중 랩 통합 대시보드와 외부 원격 접속은 범위 밖입니다.
 - 드라이버 업데이트는 기본 제외입니다.
 

@@ -656,6 +656,7 @@ function renderAgents() {
     actionCell.appendChild(actionButton('WoL', () => wakeAgent(agent), !online));
     actionCell.appendChild(actionButton('옵션', () => openAgentPolicyDialog(agent)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
+    actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
     actionCell.appendChild(actionButton('해제', () => unlockAgent(agent)));
     actionCell.appendChild(actionButton('재부팅', () => rebootAgent(agent)));
     actionCell.appendChild(actionButton('종료', () => shutdownAgent(agent)));
@@ -834,6 +835,43 @@ async function wakeAgent(agent) {
   });
   const sent = (result.results || []).filter((r) => r.sent).length;
   toast(sent > 0 ? `${agent.machineName}: WoL 패킷 ${sent}건 전송` : '전송할 MAC 주소가 없거나 실패했습니다.', sent > 0 ? 'success' : 'error');
+}
+
+async function updateAgents(agentIds) {
+  if (!agentIds || agentIds.length === 0) {
+    toast('먼저 대상 PC를 선택하세요.', 'error');
+    return;
+  }
+
+  const info = await api('/api/admin/update?product=agent&force=true');
+  if (!info?.checkSucceeded || !info.assetUrl || !info.assetName) {
+    toast(`최신 에이전트 설치 파일을 확인할 수 없습니다.${info?.error ? ` ${info.error}` : ''}`, 'error');
+    return;
+  }
+
+  if (!confirm(
+    `선택한 ${agentIds.length}대의 에이전트를 ${info.latestVersion}으로 원격 업데이트할까요?\n\n` +
+    `설치 파일: ${info.assetName}\n` +
+    '각 PC는 다음 체크인 때 다운로드 후 설치하며 서비스가 재시작됩니다. PC는 재부팅되지 않습니다.')) {
+    return;
+  }
+
+  const result = await api('/api/admin/agents/update', {
+    method: 'POST',
+    body: JSON.stringify({ agentIds }),
+  });
+  const queued = (result.results || []).filter((r) => r.status === 'queued').length;
+  const skipped = (result.results || []).filter((r) => r.status !== 'queued');
+  if (queued > 0) {
+    toast(`${queued}대에 업데이트 명령을 보냈습니다. (${info.latestVersion})`, 'success');
+  }
+  for (const item of skipped) {
+    toast(`${item.machineName || item.agentId}: ${item.message || '건너뜀'}`, 'error');
+  }
+  if (queued === 0 && skipped.length === 0) {
+    toast('업데이트할 PC가 없습니다.', 'error');
+  }
+  await refresh();
 }
 
 async function unlockAgent(agent) {
@@ -1360,6 +1398,13 @@ function wireEvents() {
     renderAgents();
   });
   $('#start-button').addEventListener('click', () => openStartDialog([]));
+  $('#agent-update-button')?.addEventListener('click', async () => {
+    try {
+      await updateAgents([...selected]);
+    } catch (error) {
+      toast(error.message || '에이전트 업데이트 중 오류가 발생했습니다.', 'error');
+    }
+  });
   $('#monitor-button').addEventListener('click', () => window.open('/monitor.html', '_blank'));
   $('#start-close').addEventListener('click', () => $('#start-modal').classList.add('hidden'));
   $('#start-cancel').addEventListener('click', () => $('#start-modal').classList.add('hidden'));

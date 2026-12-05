@@ -256,3 +256,19 @@ public sealed record ShutdownCommandPayload
     public int DelaySeconds { get; init; } = 60;
     public string Reason { get; init; } = "교사 요청에 의한 종료";
 }
+
+/// <summary>서버가 최신 에이전트 설치 파일 설치를 지시하는 원격 업데이트 payload.</summary>
+public sealed record AgentUpdateCommandPayload
+{
+    /// <summary>적용할 에이전트 버전(v 접두사 없음).</summary>
+    public required string Version { get; init; }
+
+    /// <summary>GitHub 릴리스 에이전트 Setup 설치 파일 다운로드 주소.</summary>
+    public required string DownloadUrl { get; init; }
+
+    /// <summary>설치 파일 SHA-256(16진수). 서버가 릴리스 자산을 아는 경우에만 보낸다.</summary>
+    public string? Sha256 { get; init; }
+
+    /// <summary>설치 파일 크기(바이트). 있으면 다운로드 후 검증한다.</summary>
+    public long? SizeBytes { get; init; }
+}

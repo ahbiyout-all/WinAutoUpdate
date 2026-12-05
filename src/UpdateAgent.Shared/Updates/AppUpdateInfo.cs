@@ -33,6 +33,9 @@ public sealed record AppUpdateInfo
 
     public long? AssetSizeBytes { get; init; }
 
+    /// <summary>릴리스 자산의 SHA-256 다이제스트(16진수). API가 제공하지 않으면 null이다.</summary>
+    public string? AssetDigest { get; init; }
+
     public DateTimeOffset CheckedAt { get; init; } = UpdateAgent.Guards.UtcClock.Now;
 
     /// <summary>조회 실패 사유. 성공 시 null.</summary>

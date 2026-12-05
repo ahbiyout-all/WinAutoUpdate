@@ -11,10 +11,12 @@ using UpdateAgent.LabManager.Models;
 using UpdateAgent.LabManager.Observability;
 using UpdateAgent.LabManager.Services;
 using UpdateAgent.LabManager.Storage;
+using UpdateAgent.Guards;
 using UpdateAgent.Shared;
 using UpdateAgent.Shared.Compatibility;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
+using UpdateAgent.Shared.Updates;
 using WinAutoUpdate.PowerController.Core.Data;
 using WinAutoUpdate.PowerController.Core.Models;
 
@@ -141,10 +143,22 @@ app.MapGet("/api/health", () => Results.Ok(new
 
 app.MapGet("/api/admin/update", async (
     bool? force,
+    string? product,
     UpdateCheckService updateCheck,
     CancellationToken cancellationToken) =>
 {
-    var info = await updateCheck.GetAsync(force == true, cancellationToken);
+    var parsedProduct = string.IsNullOrWhiteSpace(product) ||
+                        product.Equals("labmanager", StringComparison.OrdinalIgnoreCase)
+        ? UpdateProduct.LabManager
+        : product.Equals("agent", StringComparison.OrdinalIgnoreCase)
+            ? UpdateProduct.Agent
+            : (UpdateProduct?)null;
+    if (parsedProduct is null)
+    {
+        return Results.BadRequest(new { error = "제품은 agent 또는 labmanager여야 합니다." });
+    }
+
+    var info = await updateCheck.GetAsync(parsedProduct.Value, force == true, cancellationToken);
     return Results.Ok(info);
 });
 
@@ -685,6 +699,119 @@ app.MapPost("/api/admin/agents/{agentId}/unlock", async (
         "teacher", "unlock", agent.Agent.MachineName, "입력 잠금 해제", cancellationToken);
 
     return Results.Ok(command);
+});
+
+// 서버에서 최신 에이전트 설치 파일을 골라 선택한 PC에 원격 업데이트 명령을 발급한다.
+// 구버전 에이전트(지원 목록 없음)는 명령을 받을 수 없어 건너뜀으로 응답한다.
+app.MapPost("/api/admin/agents/update", async (
+    AgentUpdateRequest request,
+    LabStore labStore,
+    UpdateCheckService updateCheck,
+    CancellationToken cancellationToken) =>
+{
+    var agentIds = (request.AgentIds ?? [])
+        .Where(id => !string.IsNullOrWhiteSpace(id))
+        .Select(id => id.Trim())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+    if (agentIds.Count == 0)
+    {
+        return Results.BadRequest(new { error = "업데이트할 PC를 한 대 이상 선택하세요." });
+    }
+
+    if (agentIds.Count > 500)
+    {
+        return Results.BadRequest(new { error = "한 번에 최대 500대까지 업데이트할 수 있습니다." });
+    }
+
+    var info = await updateCheck.GetAsync(UpdateProduct.Agent, false, cancellationToken);
+    if (!info.CheckSucceeded)
+    {
+        return Results.BadRequest(new { error = $"최신 릴리스를 확인할 수 없습니다: {info.Error}" });
+    }
+
+    if (string.IsNullOrWhiteSpace(info.AssetUrl) ||
+        string.IsNullOrWhiteSpace(info.AssetName) ||
+        !info.AssetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+        !info.AssetName.Contains("Setup", StringComparison.OrdinalIgnoreCase))
+    {
+        return Results.Conflict(new { error = "릴리스에 에이전트 Setup 설치 파일이 없습니다." });
+    }
+
+    var payload = UpdateAgentJson.Serialize(new AgentUpdateCommandPayload
+    {
+        Version = info.LatestVersion,
+        DownloadUrl = info.AssetUrl,
+        Sha256 = info.AssetDigest,
+        SizeBytes = info.AssetSizeBytes,
+    });
+
+    var results = new List<AgentUpdateResult>();
+    foreach (var agentId in agentIds)
+    {
+        var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+        if (agent is null)
+        {
+            results.Add(new AgentUpdateResult
+            {
+                AgentId = agentId,
+                Status = "skipped",
+                Message = "등록되지 않은 PC입니다.",
+            });
+            continue;
+        }
+
+        var canonicalId = agent.Agent.AgentId;
+        if (!CommandCapabilities.Supports(agent.Agent, CommandType.UpdateAgent))
+        {
+            results.Add(new AgentUpdateResult
+            {
+                AgentId = canonicalId,
+                MachineName = agent.Agent.MachineName,
+                Status = "skipped",
+                Message = "이 에이전트는 원격 업데이트를 지원하지 않습니다. 설치 파일로 직접 업데이트하세요.",
+            });
+            continue;
+        }
+
+        if (!VersionGuard.IsNewer(info.LatestVersion, agent.Agent.AgentVersion))
+        {
+            results.Add(new AgentUpdateResult
+            {
+                AgentId = canonicalId,
+                MachineName = agent.Agent.MachineName,
+                Status = "skipped",
+                Message = $"이미 최신 버전입니다 ({agent.Agent.AgentVersion}).",
+            });
+            continue;
+        }
+
+        await labStore.RejectPendingCommandsAsync(
+            canonicalId,
+            [CommandType.UpdateAgent],
+            "새 에이전트 업데이트 명령으로 대체됨",
+            cancellationToken);
+        var command = NewCommand(canonicalId, CommandType.UpdateAgent, payload);
+        await labStore.AddCommandAsync(command, cancellationToken);
+        await labStore.AddAuditAsync(
+            "teacher", "agent-update", agent.Agent.MachineName,
+            $"에이전트 업데이트 명령 발급 ({info.LatestVersion})", cancellationToken);
+        results.Add(new AgentUpdateResult
+        {
+            AgentId = canonicalId,
+            MachineName = agent.Agent.MachineName,
+            Status = "queued",
+            Message = $"다음 체크인 때 {info.LatestVersion} 설치를 시작합니다.",
+            CommandId = command.CommandId,
+        });
+    }
+
+    return Results.Ok(new AgentUpdateResponse
+    {
+        LatestVersion = info.LatestVersion,
+        AssetName = info.AssetName,
+        Results = results,
+    });
 });
 
 // ---------------- 작업 ----------------

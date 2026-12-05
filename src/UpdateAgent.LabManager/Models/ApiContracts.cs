@@ -126,6 +126,31 @@ public sealed record WakeResponse
     public required IReadOnlyList<Services.WakeResult> Results { get; init; }
 }
 
+/// <summary>선택한 에이전트에 원격 업데이트를 지시하는 요청.</summary>
+public sealed record AgentUpdateRequest
+{
+    public IReadOnlyList<string> AgentIds { get; init; } = [];
+}
+
+/// <summary>에이전트 원격 업데이트 발급 결과.</summary>
+public sealed record AgentUpdateResponse
+{
+    public string LatestVersion { get; init; } = "";
+    public string? AssetName { get; init; }
+    public IReadOnlyList<AgentUpdateResult> Results { get; init; } = [];
+}
+
+/// <summary>PC 한 대의 원격 업데이트 발급 결과.</summary>
+public sealed record AgentUpdateResult
+{
+    public required string AgentId { get; init; }
+    public string? MachineName { get; init; }
+    /// <summary>queued(발급됨) 또는 skipped(건너뜀).</summary>
+    public required string Status { get; init; }
+    public string Message { get; init; } = "";
+    public string? CommandId { get; init; }
+}
+
 /// <summary>선택된 학생 PC에 예약 전원 규칙을 배포한다.</summary>
 public sealed record PowerScheduleRequest
 {

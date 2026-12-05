@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-05 v0.1.59 — 서버에서 에이전트 원격 업데이트
+
+### 변경 내용
+
+- `CommandType.UpdateAgent=14`를 추가하고 지원 목록 게이팅에 등록했습니다. 이 기능을 모르는 구버전 에이전트에는 발급하지 않습니다.
+- 서버 `POST /api/admin/agents/update`가 GitHub 최신 릴리스의 에이전트 Setup 자산을 골라 선택한 PC에 업데이트 명령을 발급합니다. 이미 최신이거나 지원하지 않는 PC는 건너뜀 사유와 함께 응답합니다.
+- `GET /api/admin/update?product=agent|labmanager`로 제품별 확인을 지원하고, 릴리스 자산 다이제스트(SHA-256)를 payload에 포함합니다.
+- 에이전트는 GitHub 릴리스 Setup EXE, 버전 우위, 크기/해시를 검증한 뒤 `%ProgramData%\UpdateAgent\updates`에 내려받아 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`로 설치합니다. 현재 LabManager 주소는 보존하고, 업데이트 작업 중이거나 DryRun이면 설치를 시작하지 않습니다.
+- 대시보드 상단과 행별 동작에 에이전트 업데이트 버튼을 추가했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release --no-build`: **634개 통과**, 실패 0, 건너뜀 0.
+- 실제 설치 파일을 내려받아 서비스를 교체하는 과정과 다중 PC 동시 업데이트는 이 환경에서 검증하지 못했습니다. 이 기능을 처음 지원하는 에이전트부터 원격 업데이트가 가능하며, 그 이전 버전은 설치 파일로 한 번 수동 설치해야 합니다.
+
+---
+
 ## 2026-12-05 v0.1.58 — 가짜·임시·죽은 코드 정리
 
 ### 변경 내용

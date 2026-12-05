@@ -128,6 +128,7 @@ public sealed class GitHubReleaseChecker
                     ? null
                     : SanitizeUrl(asset.BrowserDownloadUrl, UpdateAgentConstants.GitHubReleasesUrl),
                 AssetSizeBytes = asset?.Size,
+                AssetDigest = NormalizeDigest(asset?.Digest),
                 CheckedAt = UpdateAgent.Guards.UtcClock.Now,
             };
         }
@@ -148,6 +149,18 @@ public sealed class GitHubReleaseChecker
     /// <summary>candidate가 current보다 새 버전인지 판단한다.</summary>
     public static bool IsNewer(string candidate, string current) =>
         UpdateAgent.Guards.VersionGuard.IsNewer(candidate, current);
+
+    /// <summary>GitHub 자산 다이제스트("sha256:...")를 16진수만 남긴 소문자로 정규화한다.</summary>
+    private static string? NormalizeDigest(string? digest)
+    {
+        if (string.IsNullOrWhiteSpace(digest)) return null;
+        var value = digest.Trim();
+        if (value.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            value = value["sha256:".Length..];
+        return value.Length == 64 && value.All(Uri.IsHexDigit)
+            ? value.ToLowerInvariant()
+            : null;
+    }
 
     private sealed class GitHubRelease
     {
@@ -180,5 +193,8 @@ public sealed class GitHubReleaseChecker
 
         [JsonPropertyName("size")]
         public long? Size { get; init; }
+
+        [JsonPropertyName("digest")]
+        public string? Digest { get; init; }
     }
 }

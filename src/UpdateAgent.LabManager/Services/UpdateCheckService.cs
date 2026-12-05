@@ -13,8 +13,7 @@ public sealed class UpdateCheckService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<UpdateCheckService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
-
-    private volatile AppUpdateInfo? _cached;
+    private readonly Dictionary<UpdateProduct, AppUpdateInfo> _cached = [];
 
     public UpdateCheckService(
         IHttpClientFactory httpClientFactory,
@@ -24,13 +23,20 @@ public sealed class UpdateCheckService
         _logger = logger;
     }
 
-    public async Task<AppUpdateInfo> GetAsync(bool force, CancellationToken cancellationToken)
+    /// <summary>LabManager 자체 버전 확인(기존 호출부 호환).</summary>
+    public Task<AppUpdateInfo> GetAsync(bool force, CancellationToken cancellationToken) =>
+        GetAsync(UpdateProduct.LabManager, force, cancellationToken);
+
+    public async Task<AppUpdateInfo> GetAsync(
+        UpdateProduct product,
+        bool force,
+        CancellationToken cancellationToken)
     {
         // force 요청도 게이트를 통과해야 동시에 여러 번 GitHub를 호출하지 않는다.
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!force && TryGetCached(out var cached))
+            if (!force && TryGetCached(product, out var cached))
             {
                 return cached;
             }
@@ -38,21 +44,29 @@ public sealed class UpdateCheckService
             // 대시보드가 링크를 열므로 GitHub 이외의 호스트/스킴은 저장소 상수로 되돌린다.
             var checker = new GitHubReleaseChecker(
                 _httpClientFactory.CreateClient("github"), strictUrlValidation: true);
-            var result = await checker.CheckAsync(UpdateProduct.LabManager, cancellationToken).ConfigureAwait(false);
+            var result = await checker.CheckAsync(product, cancellationToken).ConfigureAwait(false);
             // 실패 결과를 10분간 캐시하면 네트워크 복구 후에도 계속 실패가 표시된다.
-            _cached = result.CheckSucceeded ? result : null;
+            if (result.CheckSucceeded)
+            {
+                _cached[product] = result;
+            }
+            else
+            {
+                _cached.Remove(product);
+            }
 
             if (result.CheckSucceeded)
             {
                 _logger.LogInformation(
-                    "업데이트 확인: 현재 {CurrentVersion}, 최신 {LatestVersion}, 새 버전 {Available}",
+                    "업데이트 확인({Product}): 현재 {CurrentVersion}, 최신 {LatestVersion}, 새 버전 {Available}",
+                    product,
                     result.CurrentVersion,
                     result.LatestVersion,
                     result.UpdateAvailable);
             }
             else
             {
-                _logger.LogWarning("업데이트 확인 실패: {Error}", result.Error);
+                _logger.LogWarning("업데이트 확인 실패({Product}): {Error}", product, result.Error);
             }
 
             return result;
@@ -63,9 +77,11 @@ public sealed class UpdateCheckService
         }
     }
 
-    private bool TryGetCached(out AppUpdateInfo result)
+    private bool TryGetCached(UpdateProduct product, out AppUpdateInfo result)
     {
-        if (_cached is { CheckSucceeded: true } cached && UtcTimestamps.Now - cached.CheckedAt < CacheDuration)
+        if (_cached.TryGetValue(product, out var cached) &&
+            cached.CheckSucceeded &&
+            UtcTimestamps.Now - cached.CheckedAt < CacheDuration)
         {
             result = cached;
             return true;

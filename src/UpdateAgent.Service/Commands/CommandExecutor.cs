@@ -1,11 +1,14 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Service.Comms;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Service.Overlay;
 using UpdateAgent.Service.Scheduling;
+using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 
@@ -25,6 +28,7 @@ public sealed class CommandExecutor
     private readonly IJobStore _store;
     private readonly ServerPolicyProvider _policies;
     private readonly PowerScheduleStore? _schedules;
+    private readonly IOptionsMonitor<AgentOptions>? _options;
     private readonly ILogger<CommandExecutor> _logger;
     private readonly List<CommandResult> _pendingResults = new();
     private readonly LinkedList<string> _processed = new();
@@ -39,7 +43,8 @@ public sealed class CommandExecutor
         IJobStore store,
         ServerPolicyProvider policies,
         ILogger<CommandExecutor> logger,
-        PowerScheduleStore? schedules = null)
+        PowerScheduleStore? schedules = null,
+        IOptionsMonitor<AgentOptions>? options = null)
     {
         _runner = runner;
         _reboot = reboot;
@@ -48,6 +53,7 @@ public sealed class CommandExecutor
         _policies = policies;
         _logger = logger;
         _schedules = schedules;
+        _options = options;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -371,6 +377,56 @@ public sealed class CommandExecutor
                 if (!_schedules.Clear())
                     return Fail(command, "예약 규칙 디스크 저장에 실패했습니다.");
                 return Ok(command, "예약 규칙을 모두 삭제했습니다.");
+            }
+
+            case CommandType.UpdateAgent:
+            {
+                if (!TryDeserialize(command.PayloadJson, out AgentUpdateCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new AgentUpdateCommandPayload { Version = "", DownloadUrl = "" };
+
+                if (_runner?.Current is { Summary.IsTerminal: false })
+                {
+                    return Fail(command, "업데이트 작업 중에는 에이전트 업데이트를 할 수 없습니다.");
+                }
+
+                if (!AgentUpdateInstaller.TryValidate(payload, UpdateAgentConstants.AgentVersion, out var validationError))
+                {
+                    return Fail(command, validationError);
+                }
+
+                var options = _options?.CurrentValue;
+                if (options?.DryRun == true)
+                {
+                    return Ok(command, $"DRY RUN: 에이전트 업데이트를 시뮬레이션했습니다 ({payload.Version}).");
+                }
+
+                try
+                {
+                    var directory = Path.Combine(UpdateAgentConstants.DataDirectory, "updates");
+                    Directory.CreateDirectory(directory);
+                    using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true })
+                    {
+                        Timeout = Timeout.InfiniteTimeSpan,
+                    };
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    timeout.CancelAfter(TimeSpan.FromMinutes(15));
+                    var installerPath = await AgentUpdateInstaller.DownloadAndVerifyAsync(
+                        http, payload, directory, timeout.Token);
+                    using var installer = AgentUpdateInstaller.StartInstaller(installerPath, options?.LabManagerUrl);
+                    _logger.LogInformation(
+                        "에이전트 업데이트 설치 시작: {Version} ({Path})", payload.Version, installerPath);
+                    return Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "에이전트 업데이트 실패: {Version}", payload.Version);
+                    return Fail(command, $"에이전트 업데이트 실패: {ex.Message}");
+                }
             }
 
             default:

@@ -63,6 +63,7 @@ public enum CommandType
     // 아래 값은 기존 숫자 값을 바꾸지 않고 뒤에 추가한다(DB commands.type 호환).
     ApplyPowerSchedule = 12,
     ClearPowerSchedule = 13,
+    UpdateAgent = 14,
 }
 
 public enum CommandStatus
