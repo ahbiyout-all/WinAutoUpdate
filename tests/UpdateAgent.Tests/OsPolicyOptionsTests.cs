@@ -57,6 +57,40 @@ public sealed class OsPolicyOptionsTests
         Assert.Empty(policy.SanitizationNotes(windows10));
     }
 
+    [Theory]
+    [InlineData(35, "Windows 11 Pro", "Professional", "25H2", 26200, "Client")]
+    [InlineData(35, "Windows 10 Pro", "Professional", "22H2", 19045, "Client")]
+    [InlineData(30, "Windows 11 Enterprise LTSC", "EnterpriseS", "24H2", 26100, "Client")]
+    [InlineData(30, "Windows Server 2025 Standard", "ServerStandard", "24H2", 26100, "Server")]
+    [InlineData(30, "Windows Server 2025 Standard", "ServerStandard", "24H2", 26100, "Server Core")]
+    public void OsMaxPauseDays_MapsWindowsVersions(
+        int expectedDays,
+        string productName,
+        string editionId,
+        string displayVersion,
+        int build,
+        string installationType)
+    {
+        var os = WindowsOsInfoProvider.Create(
+            productName, editionId, displayVersion, build, installationType: installationType);
+
+        Assert.Equal(expectedDays, os.MaxPauseDays);
+        Assert.Equal(expectedDays * 24, os.MaxPauseHours);
+    }
+
+    [Fact]
+    public void SanitizeFor_UsesOsMaxPauseWhenUnsetAndClampsExcess()
+    {
+        var windows11 = WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
+
+        Assert.Equal(35 * 24, UpdatePolicy.Default.SanitizeFor(windows11).MaxPauseHours);
+        Assert.Equal(12, (UpdatePolicy.Default with { MaxPauseHours = 12 }).SanitizeFor(windows11).MaxPauseHours);
+
+        var excessive = UpdatePolicy.Default with { MaxPauseHours = 9999 };
+        Assert.Equal(35 * 24, excessive.SanitizeFor(windows11).MaxPauseHours);
+        Assert.Contains("최대 기간(35일)", excessive.SanitizationNotes(windows11).Single());
+    }
+
     [Fact]
     public void SanitizeFor_DisablesOverlayOnServerCore()
     {
@@ -80,6 +114,7 @@ public sealed class OsPolicyOptionsTests
             IncludeOptional = true,
             IncludeDefinitionUpdates = true,
             OverlayEnabled = true,
+            MaxPauseHours = 12,
         };
 
         Assert.Equal(policy, policy.SanitizeFor(windows11));

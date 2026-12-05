@@ -42,8 +42,11 @@ public sealed record UpdatePolicy
     /// </summary>
     public bool PauseOnUserLogon { get; init; } = false;
 
-    /// <summary>일시중지가 유지되는 최대 시간(시간). 초과 시 재개.</summary>
-    public int MaxPauseHours { get; init; } = 12;
+    /// <summary>
+    /// 일시중지가 유지되는 최대 시간(시간). 초과 시 재개.
+    /// 0이면 실행 OS별 최대 일시중지 일수(OsInfo.MaxPauseDays)를 사용한다.
+    /// </summary>
+    public int MaxPauseHours { get; init; }
 
     /// <summary>재부팅 방식. MVP는 Auto(자동) 또는 Never(수동)만 지원.</summary>
     public RebootPolicy RebootPolicy { get; init; } = RebootPolicy.Auto;
@@ -95,12 +98,22 @@ public sealed record UpdatePolicy
     /// </summary>
     public string? MaintenanceWindowEnd { get; init; }
 
-    /// <summary>OS가 지원하지 않는 옵션(헤드리스 오버레이)만 조정한다. 기능 업데이트는 제한하지 않는다.</summary>
+    /// <summary>
+    /// OS가 지원하지 않는 옵션을 조정한다. 헤드리스 오버레이를 끄고,
+    /// 일시중지 상한은 OS별 최대 일수로 정규화한다(0이면 최대값 사용).
+    /// 기능 업데이트는 제한하지 않는다.
+    /// </summary>
     public UpdatePolicy SanitizeFor(OsInfo? os)
     {
         if (os is null) return this;
 
         var sanitized = this;
+        var effectiveMaxPauseHours = EffectiveMaxPauseHoursFor(os);
+        if (effectiveMaxPauseHours != MaxPauseHours)
+        {
+            sanitized = sanitized with { MaxPauseHours = effectiveMaxPauseHours };
+        }
+
         if (!os.SupportsOverlay && OverlayEnabled)
         {
             sanitized = sanitized with { OverlayEnabled = false };
@@ -108,6 +121,10 @@ public sealed record UpdatePolicy
 
         return sanitized;
     }
+
+    /// <summary>이 정책을 적용할 OS의 최대 일시중지 시간(시간). 양수면 OS 상한으로 제한한다.</summary>
+    public int EffectiveMaxPauseHoursFor(OsInfo os) =>
+        MaxPauseHours <= 0 ? os.MaxPauseHours : Math.Min(MaxPauseHours, os.MaxPauseHours);
 
     /// <summary>
     /// 실행/캐시 직전에 적용하는 정규화. 헤드리스 OS의 오버레이만 조정하고,
@@ -121,6 +138,11 @@ public sealed record UpdatePolicy
         if (os is null) return [];
 
         var notes = new List<string>();
+        if (MaxPauseHours > os.MaxPauseHours)
+        {
+            notes.Add($"{os.SupportSummary}: 일시중지 상한이 OS별 최대 기간({os.MaxPauseDays}일)을 초과해 조정했습니다.");
+        }
+
         if (!os.SupportsOverlay && OverlayEnabled)
         {
             notes.Add($"{os.SupportSummary}: GUI가 없어 전체화면 오버레이를 비활성화했습니다.");

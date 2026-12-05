@@ -74,6 +74,30 @@ public sealed class Audit50Round3CoreTests
         Assert.InRange(actual, pauseUntil.AddMinutes(-1), pauseUntil.AddMinutes(1));
     }
 
+    [Fact]
+    public async Task ManualPause_AutoResumesAfterMaxPauseExpiry()
+    {
+        var store = new FakeStore
+        {
+            Detail = Detail(
+                state: UpdateJobState.Paused,
+                pauseReason: PauseReason.Manual,
+                pauseUntil: UtcClock.Now.AddMinutes(-1),
+                policy: UpdatePolicy.Default with
+                {
+                    RequireMaestroManualConfirmation = false,
+                    MaxPauseHours = 1,
+                }),
+        };
+        await using var runner = CreateRunner(store, dryRun: true);
+        await runner.InitializeAsync();
+
+        await runner.ResumeIfNeededAsync();
+
+        await WaitUntilAsync(() => runner.Current?.Summary.State != UpdateJobState.Paused);
+        Assert.NotEqual(PauseReason.Manual, runner.Current!.Summary.PauseReason);
+    }
+
     private static UpdateJobRunner CreateRunner(
         IJobStore store,
         IUserSessionProbe? sessions = null,

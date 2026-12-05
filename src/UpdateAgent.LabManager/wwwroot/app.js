@@ -908,8 +908,10 @@ async function jobCommand(job, action) {
       '  작업 상태는 체크인에서 취소됨으로 표시됩니다.'
     );
     if (!ok) return;
+  } else if (action === 'pause') {
+    if (!confirm(`${target} 작업을 일시중지할까요?\nOS별 최대 일시중지 기간이 지나면 자동으로 재개됩니다.`)) return;
   } else {
-    const label = action === 'pause' ? '일시중지' : action === 'resume' ? '재개' : '취소';
+    const label = action === 'resume' ? '재개' : '취소';
     if (!confirm(`${target} 작업을 ${label}할까요?`)) return;
   }
   await api(`/api/admin/jobs/${encodeURIComponent(job.jobId)}/${action}`, { method: 'POST' });

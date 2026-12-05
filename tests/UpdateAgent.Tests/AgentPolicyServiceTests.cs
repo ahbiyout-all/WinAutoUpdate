@@ -106,7 +106,7 @@ public sealed class AgentPolicyServiceTests
             var (policy, warnings) = await service.ResolveForStartAsync(
                 "pc-1", windows11, requested: null, saveAsPolicy: false, machineName: "PC-01");
 
-            Assert.Equal(saved, policy);
+            Assert.Equal(saved.SanitizeFor(windows11), policy);
             Assert.Empty(warnings);
         });
     }

@@ -335,6 +335,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 {
                     _activeContext.State = UpdateJobState.Paused;
                     _activeContext.Phase = "일시중지";
+                    _activeContext.PauseUntil = PauseDeadline(_activeContext.Policy);
                     await PersistAsync(_activeContext, cancellationToken);
                 }
             }
@@ -348,6 +349,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     context.Phase = "일시중지";
                     context.PauseReason = reason;
                     context.Message = "교사가 작업을 일시중지했습니다.";
+                    context.PauseUntil = PauseDeadline(context.Policy);
                     await PersistAsync(context, cancellationToken);
                     _current = context.ToDetail();
                 }
@@ -506,15 +508,14 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         _isRunning = true;
         _cancelRequested = false;
         _forceCancelled = false;
-        // 서비스 재시작 후 복원된 수동 일시정지는 유지한다. 자동 재개 대상이 아니므로
-        // 교사가 명시적으로 ResumeJob를 보내기 전까지 대기한다.
+        // 서비스 재시작 후 복원된 수동 일시정지도 PauseUntil이 지나면 자동 재개한다.
         var resumePaused = context.State == UpdateJobState.Paused;
         _pauseReason = resumePaused ? context.PauseReason : PauseReason.None;
         // PauseUntil은 마감 시각이지 일시중지 시작 시각이 아니다. 저장된 마감을 그대로
         // _pausedSince로 쓰면 재시작할 때마다 최대 일시중지 시간이 다시 더해진다.
         _pausedSince = resumePaused
-            ? context.PauseUntil.HasValue && context.Policy.MaxPauseHours > 0
-                ? SubtractHoursSafely(context.PauseUntil.Value, context.Policy.MaxPauseHours)
+            ? context.PauseUntil.HasValue && EffectiveMaxPauseHours(context.Policy) > 0
+                ? SubtractHoursSafely(context.PauseUntil.Value, EffectiveMaxPauseHours(context.Policy))
                 : UtcClock.Now
             : null;
         _manualPause = resumePaused && context.PauseReason == PauseReason.Manual;
@@ -823,6 +824,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     private async Task WaitForResumeAsync(JobContext context, CancellationToken cancellationToken)
     {
         var policy = context.Policy;
+        var maxPauseHours = EffectiveMaxPauseHours(policy);
 
         if (!_manualPause && _pauseReason == PauseReason.None && policy.PauseOnUserLogon)
         {
@@ -857,8 +859,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             ? "사용자 로그온으로 일시중지"
             : "교사 일시중지";
         context.PauseReason = _pauseReason;
-        context.PauseUntil = policy.MaxPauseHours > 0 && _pausedSince.HasValue
-            ? AddHoursSafely(_pausedSince.Value, policy.MaxPauseHours)
+        context.PauseUntil = maxPauseHours > 0 && _pausedSince.HasValue
+            ? AddHoursSafely(_pausedSince.Value, maxPauseHours)
             : null;
         context.Message = _pauseReason switch
         {
@@ -881,6 +883,20 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (_cancelRequested) throw new OperationCanceledException(cancellationToken);
 
+            // 수동/로그온 일시중지 모두 OS별 최대 기간이 지나면 자동 재개한다.
+            // TimeSpan.FromHours(int.MaxValue)는 오버플로하므로 double 비교를 유지한다.
+            if ((_manualPause || _pauseReason == PauseReason.UserLoggedOn) &&
+                maxPauseHours > 0 &&
+                _pausedSince.HasValue &&
+                (UtcClock.Now - _pausedSince.Value).TotalHours > maxPauseHours)
+            {
+                _logger.LogWarning(
+                    "{Reason} 일시중지가 최대 시간({Hours}시간)을 초과하여 작업을 재개합니다.",
+                    _pauseReason,
+                    maxPauseHours);
+                break;
+            }
+
             if (_manualPause)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
@@ -895,18 +911,6 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 var probe = _sessions.Probe();
                 // 조회 실패는 "사용자 없음"이 아니므로 계속 대기한다(fail closed).
                 if (!probe.ProbeFailed && probe.Sessions.Count == 0) break;
-
-                // TimeSpan.FromHours(int.MaxValue)는 오버플로한다. double 비교로
-                // 매우 큰 값도 안전하게 "아직 만료되지 않음"으로 처리한다.
-                if (policy.MaxPauseHours > 0
-                    && _pausedSince.HasValue
-                    && (UtcClock.Now - _pausedSince.Value).TotalHours > policy.MaxPauseHours)
-                {
-                    _logger.LogWarning(
-                        "사용자 로그온 일시중지가 최대 시간({Hours}시간)을 초과하여 작업을 재개합니다.",
-                        policy.MaxPauseHours);
-                    break;
-                }
 
                 await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
                 continue;
@@ -1126,6 +1130,19 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         {
             context.Message = $"{item.KbArticleIds}은(는) {failureCount}회 실패하여 제외했습니다.";
         }
+    }
+
+    /// <summary>정책/OS를 합친 실제 최대 일시중지 시간(시간). OS를 모르면 정책값을 그대로 쓴다.</summary>
+    private int EffectiveMaxPauseHours(UpdatePolicy policy) =>
+        _os is not null ? policy.EffectiveMaxPauseHoursFor(_os) : policy.MaxPauseHours;
+
+    /// <summary>현재 일시중지 시작 시각 기준 마감 시각. 시작 시각이 없으면 null이다.</summary>
+    private DateTimeOffset? PauseDeadline(UpdatePolicy policy)
+    {
+        var maxPauseHours = EffectiveMaxPauseHours(policy);
+        return maxPauseHours > 0 && _pausedSince.HasValue
+            ? AddHoursSafely(_pausedSince.Value, maxPauseHours)
+            : null;
     }
 
     /// <summary>

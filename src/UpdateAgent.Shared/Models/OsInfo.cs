@@ -57,6 +57,20 @@ public sealed record OsInfo
             : $"{ProductName} {DisplayVersion}";
 
     /// <summary>
+    /// 업데이트 일시중지를 유지할 수 있는 최대 일수. Windows 11/10 클라이언트는
+    /// Windows Update 일시중지 상한인 5주(35일), LTSC/Server 계열은 품질 업데이트
+    /// 연기 상한으로 보는 30일을 사용한다.
+    /// </summary>
+    public int MaxPauseDays => GroupId switch
+    {
+        "ltsc" or "server" or "server-core" => 30,
+        _ => 35,
+    };
+
+    /// <summary>최대 일시중지 일수를 시간으로 환산한 값.</summary>
+    public int MaxPauseHours => MaxPauseDays * 24;
+
+    /// <summary>
     /// 세션 오버레이를 표시할 수 있는지. Server Core(헤드리스)와 미확인 OS는 제외한다.
     /// </summary>
     public bool SupportsOverlay => GroupId is "windows-11" or "windows-10" or "ltsc" or "server";

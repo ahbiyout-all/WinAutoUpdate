@@ -283,7 +283,7 @@ public sealed class LocalControlTests
 
         Assert.True(response.Success);
         Assert.Equal("job-local-1", response.JobId);
-        Assert.Equal(policy, usedPolicy);
+        Assert.Equal(policy.SanitizeFor(Windows11), usedPolicy);
         Assert.True(usedConfirmed);
         Assert.Equal("student", usedBy);
         Assert.Equal(LocalUpdateTrigger.ConfirmedBy, usedBy);
