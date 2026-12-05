@@ -25,10 +25,7 @@ public sealed class LabManagerServer
         _settings = settings;
     }
 
-    /// <summary>이 데스크톱 프로세스가 서버를 직접 시작했는지.</summary>
-    public bool StartedByDesktop => _process is not null;
-
-    /// <summary>로컬 서버를 시작했지만 곧 종료되었는지(예: 기본 토큰 거부).</summary>
+    /// <summary>로컬 서버를 시작했지만 곧 종료되었는지(예: 설정 오류 또는 포트 충돌).</summary>
     public bool LocalServerExited { get; private set; }
 
     /// <summary>
@@ -142,7 +139,7 @@ public sealed class LabManagerServer
     }
 
     /// <summary>데스크톱이 시작한 서버만 종료한다.</summary>
-    public void Stop()
+    private void Stop()
     {
         var process = _process;
         _process = null;

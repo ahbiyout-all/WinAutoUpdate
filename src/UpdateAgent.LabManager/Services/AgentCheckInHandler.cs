@@ -24,16 +24,6 @@ public static class AgentCheckInHandler
     private const int MaxRejectedAuditRowsPerCheckIn = 20;
     private const int MaxKnownAgents = 200;
 
-    /// <summary>기존 호출부용. 무결성 관찰 없이 체크인만 처리한다.</summary>
-    public static Task<CheckInProcessingResult> ProcessAsync(
-        AgentCheckInRequest request,
-        LabStore labStore,
-        AgentPolicyService agentPolicies,
-        LiveEventBus liveEvents,
-        CheckinGateRegistry gates,
-        CancellationToken cancellationToken) =>
-        ProcessAsync(request, labStore, agentPolicies, liveEvents, gates, cancellationToken, null);
-
     public static async Task<CheckInProcessingResult> ProcessAsync(
         AgentCheckInRequest request,
         LabStore labStore,
@@ -50,7 +40,7 @@ public static class AgentCheckInHandler
                 StatusCodes.Status400BadRequest, Error: "체크인 본문이 올바르지 않습니다.");
         }
 
-        // 공유 에이전트 토큰으로 임의 ID를 무한 생성해 DB/메모리를 오염시키지 않는다.
+        // 인증 없는 체크인에서 임의 ID를 무한 생성해 DB/메모리를 오염시키지 않는다.
         // 모든 서버 경로가 같은 정규화 ID를 쓰도록 체크인 진입점에서 한 번만 정규화한다.
         var agentId = AgentIdGuard.Canonical(request.Agent.AgentId);
         // 표시/감사/DB에 쓰이는 클라이언트 문자열은 저장 전에 길이를 제한한다.
@@ -186,7 +176,7 @@ public static class AgentCheckInHandler
             }
             catch
             {
-                // 토큰/지문 원문을 남기지 않고 조용히 확인 불가로 처리한다.
+                // 지문 원문을 남기지 않고 조용히 확인 불가로 처리한다.
             }
         }
 
@@ -283,7 +273,7 @@ public static class AgentCheckInHandler
 
                 if (activeLimitReached)
                 {
-                    // 공유 토큰으로 새 작업 ID를 무한 생성해 SSE 스냅샷을 키우는 것을 막는다.
+                    // 새 작업 ID를 무한 생성해 SSE 스냅샷을 키우는 것을 막는다.
                     // 저장하지 않았으므로 대시보드에는 해당 작업을 "확인 불가"로 표시한다.
                     await labStore.AddAuditAsync(
                         "agent", "job-active-cap-rejected",

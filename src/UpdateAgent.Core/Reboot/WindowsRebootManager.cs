@@ -35,10 +35,7 @@ public interface IRebootManager
     Task ScheduleRebootAsync(int delaySeconds, string reason, CancellationToken cancellationToken = default);
     Task CancelRebootAsync(CancellationToken cancellationToken = default);
     Task ScheduleShutdownAsync(int delaySeconds, string reason, CancellationToken cancellationToken = default);
-    bool IsRebootPending();
-
-    /// <summary>기존 구현/목은 tri-state를 모르므로 기본 구현으로 호환을 유지한다.</summary>
-    RebootPendingProbeResult ProbeRebootPending() => RebootPendingProbeResult.Ok(IsRebootPending());
+    RebootPendingProbeResult ProbeRebootPending();
 }
 
 /// <summary>shutdown.exe를 사용해 계획된 재부팅/종료를 수행한다.</summary>
@@ -66,8 +63,6 @@ public sealed class WindowsRebootManager : IRebootManager
             $"/s /t {delaySeconds} /f /d p:2:4 /c \"{safeReason}\"",
             cancellationToken);
     }
-
-    public bool IsRebootPending() => ProbeRebootPending().Pending ?? false;
 
     public RebootPendingProbeResult ProbeRebootPending()
     {

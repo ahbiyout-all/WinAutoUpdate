@@ -6,7 +6,7 @@ public sealed class LabManagerOptions
     public const string SectionName = "LabManager";
 
     /// <summary>
-    /// 데이터/로그/런타임 토큰 루트. Windows 서비스는 사용자 프로필이 아닌
+    /// 데이터/로그 루트. Windows 서비스는 사용자 프로필이 아닌
     /// %PROGRAMDATA%를 사용하므로 설치 프로그램이 공유 경로를 지정한다.
     /// 비어 있으면 %LOCALAPPDATA% 아래를 사용한다(개발용 기본).
     /// </summary>

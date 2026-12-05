@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Core.Windows.Update;
@@ -308,10 +310,21 @@ public sealed class WuaClient : IWuaClient, IDisposable
         bool mandatory = false;
         TrySet(() => mandatory = update.IsMandatory);
 
+        var revisionNumber = TryGet<object>(() => update.Identity.RevisionNumber)?.ToString() ?? "";
+        var updateId = TryGet<string>(() => update.Identity.UpdateID);
+        if (string.IsNullOrWhiteSpace(updateId))
+        {
+            // Identity를 읽을 수 없을 때 매 스캔 새 GUID를 주면 이전 항목이 사라진 것으로 오판된다.
+            // 제목/KB/리비전/범주의 결정적 해시를 폴백 ID로 사용한다.
+            var seed = string.Join("|", title, string.Join(",", kbIds), revisionNumber, categoryName);
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+            updateId = "fallback-" + Convert.ToHexString(hash)[..32].ToLowerInvariant();
+        }
+
         return new UpdateItemInfo
         {
-            UpdateId = TryGet<string>(() => update.Identity.UpdateID) ?? Guid.NewGuid().ToString("B"),
-            RevisionNumber = TryGet<object>(() => update.Identity.RevisionNumber)?.ToString() ?? "",
+            UpdateId = updateId,
+            RevisionNumber = revisionNumber,
             Title = title,
             Description = TryGet<string>(() => update.Description) ?? "",
             Category = category,

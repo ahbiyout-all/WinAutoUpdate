@@ -268,9 +268,16 @@ public sealed class Worker : BackgroundService
             {
                 foreach (var rejected in response.CommandResultOutcomes.Where(o => !o.Accepted))
                 {
-                    // 결과 본문/토큰은 남기지 않고 ID만 기록한다.
+                    // 결과 본문은 남기지 않고 ID만 기록한다.
                     _logger.LogDebug("서버가 명령 결과를 거부했습니다: {CommandId}", rejected.CommandId);
                 }
+            }
+
+            if (!string.IsNullOrWhiteSpace(response.Notice))
+            {
+                var notice = response.Notice;
+                if (notice.Length > 200) notice = notice[..200];
+                _logger.LogWarning("서버 알림: {Notice}", notice);
             }
 
             if (response.Commands.Count > 0)

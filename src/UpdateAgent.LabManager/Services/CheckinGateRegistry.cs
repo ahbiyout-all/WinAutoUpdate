@@ -5,7 +5,7 @@ namespace UpdateAgent.LabManager.Services;
 /// <summary>
 /// 같은 PC의 체크인을 직렬화하는 게이트를 개수 제한과 함께 관리한다.
 /// 게이트 생성은 잠금 안에서 GetOrAdd로 수행해 동시 요청이 상한을 넘지 않게 한다.
-/// 오래 사용하지 않은 게이트는 정리해 공유 토큰으로 ID를 무한 생성하는 것을 막는다.
+/// 오래 사용하지 않은 게이트는 정리해 임의 ID 생성을 막는다.
 /// </summary>
 public sealed class CheckinGateRegistry
 {

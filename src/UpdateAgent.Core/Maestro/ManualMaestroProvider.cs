@@ -8,17 +8,11 @@ namespace UpdateAgent.Core.Maestro;
 /// <summary>복원 프로그램 연동 인터페이스. MVP는 Maestro 수동 모드만 구현한다.</summary>
 public interface IRestorationProvider
 {
-    string Name { get; }
     Task<MaestroDetectionResult> DetectAsync(CancellationToken cancellationToken = default);
     Task<MaestroChecklist> GetChecklistAsync(string jobId, CancellationToken cancellationToken = default);
     Task<MaestroChecklist> ConfirmProtectionSuspendedAsync(
         string jobId,
         string confirmedBy,
-        CancellationToken cancellationToken = default);
-    Task<MaestroChecklist> ConfirmRestoredAsync(
-        string jobId,
-        bool stateSaved,
-        bool protectionRestored,
         CancellationToken cancellationToken = default);
     Task<RestoreMarker> WriteResumeMarkerAsync(
         string jobId,
@@ -57,8 +51,6 @@ public sealed class ManualMaestroProvider : IRestorationProvider
         _stableMarkerPath = Path.Combine(stableDir, "stable-resume-marker.json");
     }
 
-    public string Name => "Maestro Network 7 (수동 모드)";
-
     public Task<MaestroDetectionResult> DetectAsync(CancellationToken cancellationToken = default) =>
         Task.Run(_detector.Detect, cancellationToken);
 
@@ -96,36 +88,6 @@ public sealed class ManualMaestroProvider : IRestorationProvider
                 ProtectionSuspendedConfirmed = true,
                 ProtectionSuspendedConfirmedAt = UpdateAgent.Guards.UtcClock.Now,
                 ConfirmedBy = confirmedBy,
-            };
-            all[jobId] = updated;
-            await SaveChecklistsAsync(all, cancellationToken);
-            return updated;
-        }
-        finally
-        {
-            _lock.Release();
-        }
-    }
-
-    public async Task<MaestroChecklist> ConfirmRestoredAsync(
-        string jobId,
-        bool stateSaved,
-        bool protectionRestored,
-        CancellationToken cancellationToken = default)
-    {
-        await _lock.WaitAsync(cancellationToken);
-        try
-        {
-            var all = await LoadChecklistsAsync(cancellationToken);
-            var current = all.TryGetValue(jobId, out var existing)
-                ? existing
-                : new MaestroChecklist { JobId = jobId };
-
-            var updated = current with
-            {
-                StateSavedConfirmed = stateSaved,
-                ProtectionRestoredConfirmed = protectionRestored,
-                ProtectionRestoredConfirmedAt = UpdateAgent.Guards.UtcClock.Now,
             };
             all[jobId] = updated;
             await SaveChecklistsAsync(all, cancellationToken);
@@ -231,37 +193,6 @@ public sealed class ManualMaestroProvider : IRestorationProvider
         }
 
         return MarkerVerificationResult.Ok(marker);
-    }
-
-    public async Task<MaestroChecklist> UpdateMarkerStatusAsync(
-        string jobId,
-        MarkerVerificationResult verification,
-        CancellationToken cancellationToken = default)
-    {
-        await _lock.WaitAsync(cancellationToken);
-        try
-        {
-            var all = await LoadChecklistsAsync(cancellationToken);
-            var current = all.TryGetValue(jobId, out var existing)
-                ? existing
-                : new MaestroChecklist { JobId = jobId };
-
-            var updated = current with
-            {
-                MarkerStatus = verification.Verified
-                    ? MaestroVerificationStatus.MarkerVerified
-                    : MaestroVerificationStatus.VerificationFailed,
-                MarkerVerifiedAt = verification.CheckedAt,
-                MarkerMessage = verification.Message,
-            };
-            all[jobId] = updated;
-            await SaveChecklistsAsync(all, cancellationToken);
-            return updated;
-        }
-        finally
-        {
-            _lock.Release();
-        }
     }
 
     private async Task<Dictionary<string, MaestroChecklist>> LoadChecklistsAsync(CancellationToken cancellationToken)

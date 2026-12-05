@@ -47,16 +47,13 @@ public sealed class OsPolicyOptionsTests
         var policy = UpdatePolicy.Default with
         {
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
         };
 
         var windows10Policy = policy.SanitizeFor(windows10);
         var serverPolicy = policy.SanitizeFor(server);
 
         Assert.True(windows10Policy.IncludeFeatureUpdates);
-        Assert.Equal("26H2", windows10Policy.ApprovedFeatureRelease);
         Assert.True(serverPolicy.IncludeFeatureUpdates);
-        Assert.Equal("26H2", serverPolicy.ApprovedFeatureRelease);
         Assert.Empty(policy.SanitizationNotes(windows10));
     }
 

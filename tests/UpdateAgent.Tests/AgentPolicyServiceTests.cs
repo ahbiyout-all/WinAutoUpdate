@@ -34,7 +34,6 @@ public sealed class AgentPolicyServiceTests
             var requested = UpdatePolicy.Default with
             {
                 IncludeFeatureUpdates = true,
-                ApprovedFeatureRelease = "26H2",
                 OverlayEnabled = true,
             };
 
@@ -43,7 +42,6 @@ public sealed class AgentPolicyServiceTests
 
             Assert.True(saved.HasOverride);
             Assert.True(saved.Policy.IncludeFeatureUpdates);
-            Assert.Equal("26H2", saved.Policy.ApprovedFeatureRelease);
             Assert.False(saved.Policy.OverlayEnabled);
             Assert.Equal(saved.Policy, reloaded.Policy);
             Assert.True(reloaded.HasOverride);

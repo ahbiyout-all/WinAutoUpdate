@@ -32,7 +32,6 @@ public sealed class MaestroDetector
             Services = services,
             Processes = processes,
             InstallPaths = paths,
-            WuFeatureStatus = MaestroWuFeatureStatus.Unknown,
         };
     }
 

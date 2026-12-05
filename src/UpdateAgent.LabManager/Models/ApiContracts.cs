@@ -113,6 +113,12 @@ public sealed record OverviewResponse
     public int CompletedJobs { get; init; }
     public int FailedJobs { get; init; }
     public DateTimeOffset ServerTime { get; init; } = UtcTimestamps.Now;
+    /// <summary>오래됨 판정의 기준 시각. 구 버전 서버는 보내지 않는다.</summary>
+    public DateTimeOffset? SnapshotAt { get; init; }
+    /// <summary>마지막 체크인이 기준 간격을 초과한 에이전트 수.</summary>
+    public int StaleCount { get; init; }
+    /// <summary>오래됨 판정에 사용한 기준 간격(초). 서버 설정이 단일 출처다.</summary>
+    public int StaleThresholdSeconds { get; init; } = UpdateAgent.LabManager.Live.LiveSnapshot.StaleThresholdSeconds;
 }
 
 public sealed record WakeResponse

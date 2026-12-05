@@ -32,15 +32,15 @@ public sealed class WakeOnLanService
         var options = _options.CurrentValue;
         var results = new List<WakeResult>();
 
-        var targets = new List<IPEndPoint>
-        {
-            new(IPAddress.Broadcast, 9),
-        };
+        var wakePorts = (options.WakePorts ?? [])
+            .Where(port => port is >= 1 and <= 65535)
+            .Distinct()
+            .ToArray();
+        if (wakePorts.Length == 0) wakePorts = [9];
 
-        foreach (var port in options.WakePorts.Distinct())
-        {
-            targets.Add(new IPEndPoint(IPAddress.Broadcast, port));
-        }
+        var targets = wakePorts
+            .Select(port => new IPEndPoint(IPAddress.Broadcast, port))
+            .ToList();
 
         // 같은 /24 서브넷의 지향 브로드캐스트도 함께 보낸다.
         if (IPAddress.TryParse(ipAddress, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
@@ -48,7 +48,7 @@ public sealed class WakeOnLanService
             var bytes = ip.GetAddressBytes();
             bytes[3] = 255;
             var directed = new IPAddress(bytes);
-            foreach (var port in options.WakePorts.Distinct())
+            foreach (var port in wakePorts)
             {
                 targets.Add(new IPEndPoint(directed, port));
             }
@@ -70,19 +70,20 @@ public sealed class WakeOnLanService
             }
 
             var packet = BuildMagicPacket(mac);
-            var sent = false;
+            var succeeded = new HashSet<IPEndPoint>();
             string message = "";
 
-            for (var repeat = 0; repeat < Math.Max(1, options.WakeRepeatCount) && !sent; repeat++)
+            for (var repeat = 0; repeat < Math.Max(1, options.WakeRepeatCount) && succeeded.Count < targets.Count; repeat++)
             {
                 foreach (var target in targets)
                 {
+                    if (succeeded.Contains(target)) continue;
                     try
                     {
                         using var client = new UdpClient(AddressFamily.InterNetwork);
                         client.EnableBroadcast = true;
                         await client.SendAsync(packet, target, cancellationToken);
-                        sent = true;
+                        succeeded.Add(target);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -94,7 +95,7 @@ public sealed class WakeOnLanService
                     }
                 }
 
-                if (!sent && repeat < options.WakeRepeatCount - 1)
+                if (succeeded.Count < targets.Count && repeat < options.WakeRepeatCount - 1)
                 {
                     try
                     {
@@ -107,10 +108,14 @@ public sealed class WakeOnLanService
                 }
             }
 
+            var sent = succeeded.Count > 0;
             if (sent)
             {
-                message = $"{targets.Count}개 대상으로 매직 패킷을 전송했습니다.";
-                _logger.LogInformation("WoL 전송: {Mac} ({Targets} targets)", macText, targets.Count);
+                message = succeeded.Count == targets.Count
+                    ? $"{targets.Count}개 대상으로 매직 패킷을 전송했습니다."
+                    : $"{succeeded.Count}/{targets.Count}개 대상으로 매직 패킷을 전송했습니다. 실패 {targets.Count - succeeded.Count}개: {message}";
+                _logger.LogInformation(
+                    "WoL 전송: {Mac} ({Succeeded}/{Targets} targets)", macText, succeeded.Count, targets.Count);
             }
             else
             {

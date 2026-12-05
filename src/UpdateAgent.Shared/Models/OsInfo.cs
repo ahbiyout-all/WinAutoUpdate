@@ -57,12 +57,6 @@ public sealed record OsInfo
             : $"{ProductName} {DisplayVersion}";
 
     /// <summary>
-    /// 기능 업데이트(OS 업그레이드) 선택 가능 여부. v0.1.56부터 모든 OS에서 허용한다.
-    /// OS 그룹 표시는 계속 유지하지만 옵션을 자동으로 끄는 데 사용하지 않는다.
-    /// </summary>
-    public bool SupportsFeatureUpdates => true;
-
-    /// <summary>
     /// 세션 오버레이를 표시할 수 있는지. Server Core(헤드리스)와 미확인 OS는 제외한다.
     /// </summary>
     public bool SupportsOverlay => GroupId is "windows-11" or "windows-10" or "ltsc" or "server";

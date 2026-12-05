@@ -1,5 +1,6 @@
 using UpdateAgent.LabManager.Desktop.Services;
 using UpdateAgent.LabManager.Live;
+using UpdateAgent.LabManager.Services;
 using UpdateAgent.LabManager.Storage;
 using UpdateAgent.Shared.Models;
 
@@ -119,7 +120,7 @@ public sealed class MonitorLiveTests
                 },
                 "PC-01");
 
-            var snapshot = await LiveSnapshotBuilder.BuildAsync(store);
+            var snapshot = await LiveSnapshotBuilder.BuildAsync(store, new AgentIntegrityService(store));
 
             Assert.Equal(1, snapshot.AgentCount);
             Assert.Equal(1, snapshot.OnlineCount);
@@ -184,7 +185,7 @@ public sealed class MonitorLiveTests
                 });
             await store.SaveJobSummaryAsync(dryRunJob, "PC-01");
 
-            var snapshot = await LiveSnapshotBuilder.BuildAsync(store);
+            var snapshot = await LiveSnapshotBuilder.BuildAsync(store, new AgentIntegrityService(store));
 
             var agent = Assert.Single(snapshot.Agents);
             Assert.True(agent.MaestroDetectionFailed);

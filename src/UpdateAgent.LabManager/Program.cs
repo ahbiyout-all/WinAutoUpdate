@@ -28,8 +28,8 @@ var hostArgs = args
 
 var builder = WebApplication.CreateBuilder(hostArgs);
 
-// 체크인 본문은 정상적으로 수백 KB를 넘지 않는다. 인증된 클라이언트가 큰 본문을
-// 반복 전송해 메모리/DB를 팽창시키지 않도록 상한을 둔다.
+// 체크인 본문은 정상적으로 수백 KB를 넘지 않는다. 큰 본문을 반복 전송해
+// 메모리/DB를 팽창시키지 않도록 상한을 둔다.
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.Limits.MaxRequestBodySize = 4 * 1024 * 1024;
@@ -184,6 +184,8 @@ app.MapGet("/api/admin/overview", async (LabStore labStore, CancellationToken ca
     var agents = await labStore.GetAgentsAsync(cancellationToken);
     var active = await labStore.CountActiveJobsAsync(cancellationToken);
     var (completed, failed) = await labStore.CountFinishedJobsAsync(cancellationToken);
+    var snapshotAt = UtcTimestamps.Now;
+    var thresholdSeconds = labStore.OnlineThresholdSeconds;
 
     return Results.Ok(new OverviewResponse
     {
@@ -193,6 +195,9 @@ app.MapGet("/api/admin/overview", async (LabStore labStore, CancellationToken ca
         ActiveJobs = active,
         CompletedJobs = completed,
         FailedJobs = failed,
+        SnapshotAt = snapshotAt,
+        StaleCount = agents.Count(a => LiveSnapshot.IsStale(a.LastSeen, snapshotAt, thresholdSeconds)),
+        StaleThresholdSeconds = thresholdSeconds,
     });
 });
 
@@ -337,7 +342,7 @@ app.MapDelete("/api/admin/agents/{agentId}/policy", async (
     return Results.NoContent();
 });
 
-// 교사가 변경을 확인한 뒤 현재 지문을 새 기준선으로 삼는다. /api/admin 경로이므로 관리자 토큰이 필요하다.
+// 교사가 변경을 확인한 뒤 현재 지문을 새 기준선으로 삼는다.
 app.MapPost("/api/admin/agents/{agentId}/integrity/baseline", async (
     string agentId,
     LabStore labStore,
@@ -511,9 +516,8 @@ app.MapPost("/api/admin/agents/{agentId}/power-schedule/clear", async (
     return Results.Ok(command);
 });
 
-app.MapGet("/api/admin/power/profiles", (CancellationToken cancellationToken) =>
+app.MapGet("/api/admin/power/profiles", () =>
 {
-    _ = cancellationToken;
     return Results.Ok(LabProfiles.Profiles.Keys.OrderBy(name => name, StringComparer.Ordinal)
         .Select(name => new
         {
@@ -739,7 +743,7 @@ app.MapPost("/api/admin/jobs/start", async (
     return Results.Ok(result.Response);
 });
 
-// 교사용 작업 리포트. 토큰/헤더 원문은 포함하지 않고, 잘린 목록은 truncated/omittedCount로 밝힌다.
+// 교사용 작업 리포트. 민감값 원문은 포함하지 않고, 잘린 목록은 truncated/omittedCount로 밝힌다.
 app.MapGet("/api/admin/reports/jobs", async (
     string? from,
     string? to,

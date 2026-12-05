@@ -171,7 +171,6 @@ public sealed class Audit25AgentRuntimeTests
                 {
                     RequireMaestroManualConfirmation = false,
                     IncludeFeatureUpdates = true,
-                    ApprovedFeatureRelease = "26H2",
                 }),
             };
 
@@ -186,7 +185,6 @@ public sealed class Audit25AgentRuntimeTests
             Assert.NotNull(cached);
             Assert.True(cached!.RequireMaestroManualConfirmation);
             Assert.True(cached.IncludeFeatureUpdates);
-            Assert.Equal("26H2", cached.ApprovedFeatureRelease);
         });
     }
 
@@ -242,14 +240,6 @@ public sealed class Audit25AgentRuntimeTests
         public Task<IReadOnlyList<JobSummary>> GetRecentJobsAsync(
             string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
             inner.GetRecentJobsAsync(agentId, limit, cancellationToken);
-
-        public Task AppendEventAsync(
-            string jobId, string level, string message, CancellationToken cancellationToken = default) =>
-            inner.AppendEventAsync(jobId, level, message, cancellationToken);
-
-        public Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(
-            string jobId, int limit = 200, CancellationToken cancellationToken = default) =>
-            inner.GetEventsAsync(jobId, limit, cancellationToken);
 
         public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default) =>
             inner.GetSettingAsync(key, cancellationToken);

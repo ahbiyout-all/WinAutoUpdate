@@ -30,11 +30,6 @@ public sealed record UpdatePolicy
     /// </summary>
     public bool IncludeFeatureUpdates { get; init; }
 
-    /// <summary>
-    /// 이전 2차 승인 워크플로에서 쓰던 대상 버전(예: "26H2"). v0.1.56부터 선택 조건에 사용하지 않는다.
-    /// </summary>
-    public string? ApprovedFeatureRelease { get; init; }
-
     /// <summary>최대 자동 재부팅 횟수.</summary>
     public int MaxRebootCount { get; init; } = 5;
 
@@ -99,15 +94,6 @@ public sealed record UpdatePolicy
     /// 유지보수 창 종료 시각(로컬 HH:mm). 시작 시각과 반드시 함께 지정한다. null이면 시간 제한 없음.
     /// </summary>
     public string? MaintenanceWindowEnd { get; init; }
-
-    /// <summary>
-    /// 기능 업데이트 옵션을 명시적으로 끄는 헬퍼. v0.1.56부터 자동 정규화 경로에서는 호출하지 않으며,
-    /// 이전 정책 데이터를 안전하게 정리할 때만 사용한다.
-    /// </summary>
-    public UpdatePolicy WithoutFeatureUpdates() =>
-        IncludeFeatureUpdates || !string.IsNullOrWhiteSpace(ApprovedFeatureRelease)
-            ? this with { IncludeFeatureUpdates = false, ApprovedFeatureRelease = null }
-            : this;
 
     /// <summary>OS가 지원하지 않는 옵션(헤드리스 오버레이)만 조정한다. 기능 업데이트는 제한하지 않는다.</summary>
     public UpdatePolicy SanitizeFor(OsInfo? os)

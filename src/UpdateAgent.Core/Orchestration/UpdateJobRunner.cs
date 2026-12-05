@@ -556,7 +556,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     throw new JobFailureException($"업데이트 검색 실패: {ex.Message}");
                 }
 
-                var evaluation = UpdatePolicyEvaluator.Filter(scan.Updates, context.Policy, _os!);
+                var evaluation = UpdatePolicyEvaluator.Filter(scan.Updates, context.Policy);
                 var selected = evaluation.Selected;
                 MergeItems(context, selected.Select(u => u.Info).ToList());
                 await PersistAsync(context, cancellationToken);

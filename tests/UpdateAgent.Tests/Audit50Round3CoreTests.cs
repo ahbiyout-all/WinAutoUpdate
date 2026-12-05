@@ -176,14 +176,6 @@ public sealed class Audit50Round3CoreTests
             string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>([]);
 
-        public Task AppendEventAsync(
-            string jobId, string level, string message, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(
-            string jobId, int limit = 200, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<JobEventRecord>>([]);
-
         public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default) =>
             Task.FromResult<string?>(null);
 
@@ -219,13 +211,6 @@ public sealed class Audit50Round3CoreTests
 
         public Task<MaestroChecklist> ConfirmProtectionSuspendedAsync(
             string jobId, string confirmedBy, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new MaestroChecklist { JobId = jobId });
-
-        public Task<MaestroChecklist> ConfirmRestoredAsync(
-            string jobId,
-            bool stateSaved,
-            bool protectionRestored,
-            CancellationToken cancellationToken = default) =>
             Task.FromResult(new MaestroChecklist { JobId = jobId });
 
         public Task<RestoreMarker> WriteResumeMarkerAsync(
@@ -266,7 +251,6 @@ public sealed class Audit50Round3CoreTests
             int delaySeconds, string reason, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        public bool IsRebootPending() => false;
 
         public RebootPendingProbeResult ProbeRebootPending() => RebootPendingProbeResult.Ok(false);
     }
@@ -275,7 +259,6 @@ public sealed class Audit50Round3CoreTests
     {
         public UserSessionProbeResult Result { get; set; } = UserSessionProbeResult.Success([]);
 
-        public IReadOnlyList<InteractiveSession> GetInteractiveSessions() => Result.Sessions;
 
         public bool HasInteractiveUser() => Result.ProbeFailed || Result.Sessions.Count > 0;
 

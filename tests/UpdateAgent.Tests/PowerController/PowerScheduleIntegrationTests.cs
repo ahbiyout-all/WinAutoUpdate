@@ -401,6 +401,10 @@ public class PowerScheduleIntegrationTests
             var updated = Rule("shutdown");
             updated.Id = "rule-a";
             updated.WarningMessage = "경고 변경";
+            Assert.True(store.TryApply([updated], false, out var inertOnly));
+            Assert.Equal(0, inertOnly);
+
+            updated.GracePeriodSec = 99;
             Assert.True(store.TryApply([updated], false, out var modified));
             Assert.Equal(1, modified);
         }
@@ -491,14 +495,18 @@ public class PowerScheduleIntegrationTests
     }
 
     [Fact]
-    public void Rule_Fingerprint_Tracks_Behavior_Fields_But_Not_Execution_State()
+    public void Rule_Fingerprint_Tracks_ExecutableFields_But_NotInertOrExecutionState()
     {
         var rule = Rule("shutdown");
         var baseline = PowerScheduleRules.Fingerprint(rule);
 
         var warningChanged = Rule("shutdown");
         warningChanged.WarningMessage = "다른 경고";
-        Assert.NotEqual(baseline, PowerScheduleRules.Fingerprint(warningChanged));
+        Assert.Equal(baseline, PowerScheduleRules.Fingerprint(warningChanged));
+
+        var graceChanged = Rule("shutdown");
+        graceChanged.GracePeriodSec = 99;
+        Assert.NotEqual(baseline, PowerScheduleRules.Fingerprint(graceChanged));
 
         var executed = Rule("shutdown");
         executed.FiredSlot = "30";

@@ -17,7 +17,6 @@ public sealed class OsInfoProviderTests
         Assert.Equal(1234, os.Revision);
         Assert.False(os.IsWindows10);
         Assert.False(os.IsServer);
-        Assert.True(os.SupportsFeatureUpdates);
         Assert.True(os.SupportsOverlay);
     }
 
@@ -29,7 +28,6 @@ public sealed class OsInfoProviderTests
 
         Assert.Equal("Windows 10 Pro", os.ProductName);
         Assert.True(os.IsWindows10);
-        Assert.True(os.SupportsFeatureUpdates);
         Assert.True(os.SupportsOverlay);
     }
 
@@ -41,7 +39,6 @@ public sealed class OsInfoProviderTests
         var os = WindowsOsInfoProvider.Create(productName, editionId, "24H2", 26100);
 
         Assert.True(os.IsLtsc);
-        Assert.True(os.SupportsFeatureUpdates);
     }
 
     [Fact]
@@ -53,7 +50,6 @@ public sealed class OsInfoProviderTests
 
         Assert.True(os.IsServer);
         Assert.False(os.IsServerCore);
-        Assert.True(os.SupportsFeatureUpdates);
         Assert.True(os.SupportsOverlay);
     }
 

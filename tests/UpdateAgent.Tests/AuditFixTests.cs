@@ -1,6 +1,5 @@
 using Microsoft.Data.Sqlite;
 using UpdateAgent.Core.Policy;
-using UpdateAgent.Core.Windows;
 using UpdateAgent.LabManager.Storage;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Shared.Models;
@@ -11,26 +10,8 @@ namespace UpdateAgent.Tests;
 /// <summary>자아성찰 6~10회에서 확인한 결함의 회귀 테스트.</summary>
 public sealed class AuditFixTests
 {
-    private static readonly OsInfo Windows11Pro =
-        WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
-
     [Fact]
-    public void WithoutFeatureUpdates_ClearsBothFeatureFields()
-    {
-        var policy = UpdatePolicy.Default with
-        {
-            IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
-        };
-
-        var sanitized = policy.WithoutFeatureUpdates();
-
-        Assert.False(sanitized.IncludeFeatureUpdates);
-        Assert.Null(sanitized.ApprovedFeatureRelease);
-    }
-
-    [Fact]
-    public void FeatureUpdate_WithoutApprovedRelease_IsSelectedWhenEnabled()
+    public void FeatureUpdate_IsSelectedWhenEnabled()
     {
         var update = new UpdateItemInfo
         {
@@ -41,7 +22,7 @@ public sealed class AuditFixTests
         };
         var policy = UpdatePolicy.Default with { IncludeFeatureUpdates = true };
 
-        var (selected, reason) = UpdatePolicyEvaluator.IsSelected(update, policy, Windows11Pro);
+        var (selected, reason) = UpdatePolicyEvaluator.IsSelected(update, policy);
 
         Assert.True(selected);
         Assert.Contains("기능 업데이트 선택됨", reason);
@@ -64,7 +45,7 @@ public sealed class AuditFixTests
             IncludeImportant = false,
         };
 
-        var (selected, reason) = UpdatePolicyEvaluator.IsSelected(update, policy, Windows11Pro);
+        var (selected, reason) = UpdatePolicyEvaluator.IsSelected(update, policy);
 
         Assert.False(selected);
         Assert.Contains("비활성화", reason);

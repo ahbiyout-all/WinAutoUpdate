@@ -5,21 +5,18 @@ public sealed record OverlayMessage
 {
     public OverlayMessageKind Kind { get; init; } = OverlayMessageKind.Update;
     public JobSummary? Summary { get; init; }
-    public bool ShowKbDetails { get; init; } = true;
     public string? Notice { get; init; }
 
-    public static OverlayMessage Show(JobSummary summary, bool showDetails = true) => new()
+    public static OverlayMessage Show(JobSummary summary) => new()
     {
         Kind = OverlayMessageKind.Show,
         Summary = summary,
-        ShowKbDetails = showDetails,
     };
 
-    public static OverlayMessage Update(JobSummary summary, bool showDetails = true) => new()
+    public static OverlayMessage Update(JobSummary summary) => new()
     {
         Kind = OverlayMessageKind.Update,
         Summary = summary,
-        ShowKbDetails = showDetails,
     };
 
     public static OverlayMessage Hide(string? notice = null) => new()
@@ -27,8 +24,6 @@ public sealed record OverlayMessage
         Kind = OverlayMessageKind.Hide,
         Notice = notice,
     };
-
-    public static OverlayMessage Ping() => new() { Kind = OverlayMessageKind.Ping };
 }
 
 public enum OverlayMessageKind
@@ -36,14 +31,5 @@ public enum OverlayMessageKind
     Show = 0,
     Update = 1,
     Hide = 2,
-    Ping = 3,
-}
-
-/// <summary>SessionHelper → 서비스 응답.</summary>
-public sealed record OverlayReply
-{
-    public bool Ok { get; init; } = true;
-    public string Message { get; init; } = "";
-    public int SessionId { get; init; }
-    public DateTimeOffset Timestamp { get; init; } = UpdateAgent.Guards.UtcClock.Now;
+    // 3은 사용하지 않던 Ping이다. 기존 숫자 매핑을 바꾸지 않기 위해 남겨 둔다.
 }

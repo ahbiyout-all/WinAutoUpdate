@@ -22,14 +22,12 @@ public sealed class Audit20RoundTests
         var payload = UpdatePolicy.Default with
         {
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
         };
 
         Assert.True(payload.SanitizeFor(Windows11).IncludeFeatureUpdates);
 
         var executed = payload.ForExecution(Windows11);
         Assert.True(executed.IncludeFeatureUpdates);
-        Assert.Equal("26H2", executed.ApprovedFeatureRelease);
     }
 
     // 2회차: unknown OS에서도 기능 업데이트는 허용하되 헤드리스 오버레이는 끈다.
@@ -39,18 +37,15 @@ public sealed class Audit20RoundTests
         var unknown = new OsInfo();
 
         Assert.Equal("unknown", unknown.GroupId);
-        Assert.True(unknown.SupportsFeatureUpdates);
         Assert.False(unknown.SupportsOverlay);
 
         var policy = UpdatePolicy.Default with
         {
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
         };
         var sanitized = policy.ForExecution(unknown);
 
         Assert.True(sanitized.IncludeFeatureUpdates);
-        Assert.Equal("26H2", sanitized.ApprovedFeatureRelease);
         Assert.False(sanitized.OverlayEnabled);
     }
 

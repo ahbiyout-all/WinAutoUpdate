@@ -109,28 +109,12 @@ public sealed class MaestroMarkerTests : IDisposable
         var provider = CreateProvider();
 
         await provider.ConfirmProtectionSuspendedAsync("job-1", "teacher");
-        await provider.ConfirmRestoredAsync("job-1", stateSaved: true, protectionRestored: true);
 
         var checklist = await provider.GetChecklistAsync("job-1");
 
         Assert.True(checklist.ProtectionSuspendedConfirmed);
         Assert.Equal("teacher", checklist.ConfirmedBy);
-        Assert.True(checklist.StateSavedConfirmed);
-        Assert.True(checklist.ProtectionRestoredConfirmed);
         Assert.True(checklist.CanStartJob);
-    }
-
-    [Fact]
-    public async Task MarkerStatus_UpdatesChecklist()
-    {
-        var provider = CreateProvider();
-        await provider.WriteResumeMarkerAsync("job-1", "agent-1", 1, "installing");
-        var verification = await provider.VerifyAfterRebootAsync("job-1");
-
-        var checklist = await provider.UpdateMarkerStatusAsync("job-1", verification);
-
-        Assert.Equal(MaestroVerificationStatus.MarkerVerified, checklist.MarkerStatus);
-        Assert.NotNull(checklist.MarkerVerifiedAt);
     }
 
     [Fact]

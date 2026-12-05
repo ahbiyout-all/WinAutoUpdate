@@ -7,44 +7,12 @@ namespace UpdateAgent.Tests;
 public sealed class GuardsLibraryTests
 {
     [Fact]
-    public void TokenGuard_Normalize_RemovesLeadingBomAndOuterWhitespaceOnly()
+    public void AgentIdGuard_Canonical_RemovesLeadingBomAndOuterWhitespaceOnly()
     {
-        Assert.Equal("real-token", TokenGuard.Normalize("\uFEFF  real-token \t"));
-        Assert.Equal(string.Empty, TokenGuard.Normalize(null));
-        // 내부 U+FEFF는 별도 문자이므로 제거하면 서로 다른 토큰이 같아진다.
-        Assert.Equal("real\uFEFFtoken", TokenGuard.Normalize(" real\uFEFFtoken "));
-    }
-
-    [Fact]
-    public void TokenGuard_IsPlaceholder_CoversPublishedDefaults()
-    {
-        Assert.True(TokenGuard.IsPlaceholder(null));
-        Assert.True(TokenGuard.IsPlaceholder("change-me-agent-token"));
-        Assert.True(TokenGuard.IsPlaceholder("SAMPLE-admin-token-REPLACE-BEFORE-PILOT"));
-        Assert.False(TokenGuard.IsPlaceholder("teacher-specific-secret-42"));
-    }
-
-    [Fact]
-    public void TokenGuard_IsAcceptable_EnforcesLengthAndPlaceholder()
-    {
-        Assert.False(TokenGuard.IsAcceptable("short"));
-        Assert.False(TokenGuard.IsAcceptable("change-me-admin-token"));
-        Assert.True(TokenGuard.IsAcceptable("teacher-specific-secret-42"));
-        Assert.True(TokenGuard.IsAcceptable("sample-admin-token-replace-before-pilot", allowPlaceholder: true));
-    }
-
-    [Fact]
-    public void TokenGuard_FixedTimeEquals_RejectsEmptyAndPreservesCase()
-    {
-        Assert.False(TokenGuard.FixedTimeEquals(null, string.Empty));
-        Assert.False(TokenGuard.FixedTimeEquals("same-value", "other-value"));
-        Assert.False(TokenGuard.FixedTimeEquals("Same-Value", "same-value"));
-        Assert.False(TokenGuard.FixedTimeEquals("real\uFEFFtoken", "realtoken"));
-        Assert.True(TokenGuard.FixedTimeEquals("\uFEFF same-value ", "same-value"));
-        Assert.True(TokenGuard.AreDistinct("admin-secret", "agent-secret"));
-        Assert.False(TokenGuard.AreDistinct("shared-secret", "shared-secret"));
-        Assert.False(TokenGuard.AreDistinct(string.Empty, string.Empty));
-        Assert.False(TokenGuard.AreDistinct("admin-secret", string.Empty));
+        Assert.Equal("real-token", AgentIdGuard.Canonical("\uFEFF  REAL-TOKEN \t"));
+        Assert.Equal(string.Empty, AgentIdGuard.Canonical(null));
+        // 내부 U+FEFF는 별도 문자이므로 제거하면 서로 다른 ID가 같아진다.
+        Assert.Equal("real\uFEFFtoken", AgentIdGuard.Canonical(" REAL\uFEFFTOKEN "));
     }
 
     [Fact]
@@ -61,13 +29,14 @@ public sealed class GuardsLibraryTests
     }
 
     [Fact]
-    public void UrlGuard_IsSafeBrowserUrl_AllowsLocalHttpAndRemoteHttpsOnly()
+    public void UrlGuard_IsSafeLabManagerUrl_AllowsLocalAndPrivateHttpAndRemoteHttpsOnly()
     {
-        Assert.True(UrlGuard.IsSafeBrowserUrl("http://localhost:5080/"));
-        Assert.True(UrlGuard.IsSafeBrowserUrl("http://127.0.0.1:5080/monitor.html"));
-        Assert.True(UrlGuard.IsSafeBrowserUrl("https://lab.example.com:8443/ua/"));
-        Assert.False(UrlGuard.IsSafeBrowserUrl("http://lab.example.com:5080/"));
-        Assert.False(UrlGuard.IsSafeBrowserUrl("file:///C:/Windows/notepad.exe"));
+        Assert.True(UrlGuard.IsSafeLabManagerUrl("http://localhost:5080/"));
+        Assert.True(UrlGuard.IsSafeLabManagerUrl("http://127.0.0.1:5080/monitor.html"));
+        Assert.True(UrlGuard.IsSafeLabManagerUrl("http://192.168.0.10:5080/"));
+        Assert.True(UrlGuard.IsSafeLabManagerUrl("https://lab.example.com:8443/ua/"));
+        Assert.False(UrlGuard.IsSafeLabManagerUrl("http://lab.example.com:5080/"));
+        Assert.False(UrlGuard.IsSafeLabManagerUrl("file:///C:/Windows/notepad.exe"));
     }
 
     [Fact]
@@ -81,28 +50,28 @@ public sealed class GuardsLibraryTests
     }
 
     [Fact]
-    public void UrlGuard_NormalizeBrowserUrl_MapsLocalhostToLoopbackIp()
+    public void UrlGuard_NormalizeLabManagerUrl_MapsLocalhostToLoopbackIp()
     {
-        Assert.Equal("http://127.0.0.1:5080/", UrlGuard.NormalizeBrowserUrl("http://localhost:5080"));
+        Assert.Equal("http://127.0.0.1:5080/", UrlGuard.NormalizeLabManagerUrl("http://localhost:5080"));
         Assert.Equal(
             "https://lab.example.com:8443/ua/",
-            UrlGuard.NormalizeBrowserUrl("https://lab.example.com:8443/ua/"));
-        Assert.Null(UrlGuard.NormalizeBrowserUrl("file:///C:/Windows/notepad.exe"));
+            UrlGuard.NormalizeLabManagerUrl("https://lab.example.com:8443/ua/"));
+        Assert.Null(UrlGuard.NormalizeLabManagerUrl("file:///C:/Windows/notepad.exe"));
     }
 
     [Fact]
-    public void UrlGuard_CombineBrowserUrl_PreservesPathQueryAndPort()
+    public void UrlGuard_CombineLabManagerUrl_PreservesPathQueryAndPort()
     {
         Assert.Equal(
             "http://127.0.0.1:5080/api/health",
-            UrlGuard.CombineBrowserUrl("http://localhost:5080", "api/health"));
+            UrlGuard.CombineLabManagerUrl("http://localhost:5080", "api/health"));
         Assert.Equal(
             "https://lab.example.com:8443/ua/monitor.html?tenant=1",
-            UrlGuard.CombineBrowserUrl("https://lab.example.com:8443/ua/?tenant=1", "monitor.html"));
+            UrlGuard.CombineLabManagerUrl("https://lab.example.com:8443/ua/?tenant=1", "monitor.html"));
         Assert.Equal(
             "http://127.0.0.1:5080/",
-            UrlGuard.CombineBrowserUrl("http://localhost:5080", "/"));
-        Assert.Null(UrlGuard.CombineBrowserUrl("file:///C:/Windows/notepad.exe", "api/health"));
+            UrlGuard.CombineLabManagerUrl("http://localhost:5080", "/"));
+        Assert.Null(UrlGuard.CombineLabManagerUrl("file:///C:/Windows/notepad.exe", "api/health"));
     }
 
     [Fact]

@@ -37,11 +37,8 @@ public sealed record UserSessionProbeResult
 
 public interface IUserSessionProbe
 {
-    IReadOnlyList<InteractiveSession> GetInteractiveSessions();
+    UserSessionProbeResult Probe();
     bool HasInteractiveUser();
-
-    /// <summary>기존 구현/목은 실패 여부를 모르므로 기본 구현으로 호환을 유지한다.</summary>
-    UserSessionProbeResult Probe() => UserSessionProbeResult.Success(GetInteractiveSessions());
 }
 
 /// <summary>WTS API로 현재 로그온한 대화형 사용자를 확인한다.</summary>
@@ -107,8 +104,6 @@ public sealed class UserSessionProbe : IUserSessionProbe
             if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
         }
     }
-
-    public IReadOnlyList<InteractiveSession> GetInteractiveSessions() => Probe().Sessions;
 
     public bool HasInteractiveUser()
     {

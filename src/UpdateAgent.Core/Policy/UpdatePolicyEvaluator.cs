@@ -14,15 +14,14 @@ public static class UpdatePolicyEvaluator
 {
     public static PolicyEvaluationResult Evaluate(
         IEnumerable<UpdateItemInfo> updates,
-        UpdatePolicy policy,
-        OsInfo os)
+        UpdatePolicy policy)
     {
         var selected = new List<UpdateItemInfo>();
         var excluded = new List<UpdateItemInfo>();
 
         foreach (var update in updates)
         {
-            var (isSelected, reason) = IsSelected(update, policy, os);
+            var (isSelected, reason) = IsSelected(update, policy);
             var item = update with { Selected = isSelected };
             if (isSelected) selected.Add(item);
             else excluded.Add(item with { Description = reason });
@@ -35,7 +34,7 @@ public static class UpdatePolicyEvaluator
         };
     }
 
-    public static (bool Selected, string Reason) IsSelected(UpdateItemInfo update, UpdatePolicy policy, OsInfo os)
+    public static (bool Selected, string Reason) IsSelected(UpdateItemInfo update, UpdatePolicy policy)
     {
         if (update.IsDriver)
         {
@@ -103,15 +102,14 @@ public static class UpdatePolicyEvaluator
     /// <summary>WUA 검색 결과를 정책에 맞게 필터링한다.</summary>
     public static (IReadOnlyList<WuaUpdate> Selected, IReadOnlyList<UpdateItemInfo> Excluded) Filter(
         IReadOnlyList<WuaUpdate> updates,
-        UpdatePolicy policy,
-        OsInfo os)
+        UpdatePolicy policy)
     {
         var selected = new List<WuaUpdate>();
         var excluded = new List<UpdateItemInfo>();
 
         foreach (var update in updates)
         {
-            var (isSelected, reason) = IsSelected(update.Info, policy, os);
+            var (isSelected, reason) = IsSelected(update.Info, policy);
             if (isSelected)
             {
                 selected.Add(new WuaUpdate

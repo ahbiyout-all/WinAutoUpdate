@@ -4,10 +4,7 @@ using UpdateAgent.Shared.Comms;
 
 namespace UpdateAgent.Service.Configuration;
 
-/// <summary>
-/// 원격 관리가 켜져 있으면 공개된 기본/샘플 토큰으로 에이전트가 시작되지 않도록 막는다.
-/// 토큰 값은 명령줄이 아니라 agent.json에서만 읽으므로 설정 오류를 시작 시점에 발견한다.
-/// </summary>
+/// <summary>폴링 간격, LabManager 주소, 명령 상한 같은 원격 관리 설정을 시작 시점에 검증한다.</summary>
 public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
 {
     public ValidateOptionsResult Validate(string? name, AgentOptions options)
@@ -24,7 +21,7 @@ public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
                 $"PollIntervalSeconds는 {CheckInRetryPolicy.DefaultMaxDelaySeconds}초 이하여야 합니다.");
         }
 
-        // 로컬 전용 모드(CheckInEnabled=false)에서는 토큰과 주소가 필요하지 않다.
+        // 로컬 전용 모드(CheckInEnabled=false)에서는 주소가 필요하지 않다.
         if (!options.CheckInEnabled)
         {
             return ValidateOptionsResult.Success;

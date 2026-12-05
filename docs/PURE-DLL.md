@@ -1,9 +1,9 @@
 # 순수 창작 공통 Guard DLL 설계와 동작 원리
 
-> **v0.1.54부터 앱의 토큰 인증이 제거되었습니다.** `TokenGuard` 클래스는 내부 문자열 정규화
-> (`AgentIdGuard`)에 계속 사용되지만, 토큰 인증 강제에는 더 이상 사용되지 않습니다.
+> **v0.1.54부터 앱의 토큰 인증이 제거되었습니다.** 아래 문서에 남아 있는 토큰 관련 설명은
+> 과거 기록이며 현재 버전에는 적용되지 않습니다.
 
-작성일: 2026-11-24 · 최종 갱신: 2026-12-05 · 적용 버전: `0.1.57`
+작성일: 2026-11-24 · 최종 갱신: 2026-12-05 · 적용 버전: `0.1.58`
 
 이 문서는 프로젝트가 **직접 작성한** 공통 라이브러리 `UpdateAgent.Guards.dll`의 존재 이유,
 동작 원리, 호출부 연결, 그리고 기존 DLL 산출물 점검 결과를 기록합니다.
@@ -35,7 +35,7 @@
 | 타깃 프레임워크 | `net10.0` |
 | NuGet `PackageReference` | **없음** |
 | OS 전용 API | 없음(`System.Security.Cryptography.SHA256`은 관리형 BCL) |
-| 버전 | `Directory.Build.props`의 `<Version>` 단일 소스(현재 `0.1.57`) |
+| 버전 | `Directory.Build.props`의 `<Version>` 단일 소스(현재 `0.1.58`) |
 | 테스트 접근 | `InternalsVisibleTo UpdateAgent.Tests` |
 
 프로젝트 참조를 통해 각 실행 파일의 게시 폴더로 DLL이 자동 복사됩니다.
@@ -46,18 +46,13 @@ WiX는 `Package.wxs`의 와일드카드 수집으로, Inno는 게시 폴더 스�
 
 ## 3. 동작 원리
 
-### 3.1 `TokenGuard` — 토큰 문자열 규칙
+### 3.1 `AgentIdGuard` — 에이전트 ID 정규화 규칙
 
-| 메서드 | 동작 | 실패 시 의미 |
-|---|---|---|
-| `Normalize` | **앞의** BOM(`U+FEFF`)만 제거한 뒤 바깥 공백 제거. 내부 BOM은 의미 있는 문자로 유지 | `null`은 빈 문자열로 취급 |
-| `IsPlaceholder` | 비어 있거나 `change-me-*`, 또는 `sample-*-replace-before-pilot`이면 참 | 공개된 예시 값이므로 배포 토큰으로 사용 금지 |
-| `IsAcceptable` | 정규화 후 길이 8자 이상 + 필요 시 기본값 금지 | 파일럿 토큰은 대시보드에서 검증된 값만 허용 |
-| `FixedTimeEquals` | 두 토큰을 UTF-8 → SHA-256 → `CryptographicOperations.FixedTimeEquals`로 비교. 빈 값은 항상 거부 | 해시 계산은 입력 길이에 비례하지만 **최종 비교는 항상 32바이트 고정** |
-| `AreDistinct` | 어느 쪽이든 비어 있으면 `false`, 아니면 `FixedTimeEquals`의 부정 | 관리자 토큰과 에이전트 토큰이 같거나 비어 있으면 fail-closed |
+| 메서드 | 동작 |
+|---|---|
+| `Canonical` | **앞의** BOM(`U+FEFF`)만 제거하고 바깥 공백을 제거한 뒤 소문자로 변환. 내부 BOM은 의미 있는 문자로 유지하며 `null`은 빈 문자열로 취급 |
 
-내부 BOM을 제거하면 서로 다른 두 토큰이 같게 취급될 수 있으므로 앞의 BOM만 정규화합니다.
-비교 자체는 대소문자를 구분합니다.
+내부 BOM을 제거하면 서로 다른 두 ID가 같게 취급될 수 있으므로 앞의 BOM만 정규화합니다.
 
 ### 3.2 `UrlGuard` — 링크 안전 규칙
 
@@ -66,12 +61,12 @@ WiX는 `Package.wxs`의 와일드카드 수집으로, Inno는 게시 폴더 스�
 | `IsHttpUrl` | 절대 URL, `http`/`https` 스킴, 비어 있지 않은 호스트, 사용자 정보(`user:pass@`) 없음 |
 | `IsAllowedExternalUrl` | 외부 링크의 스킴 검증 + 선택적으로 GitHub 호스트 허용 목록 검증 |
 | `IsLoopbackHost` | `localhost` 또는 루프백 IP(`127.0.0.0/8`, `::1`) 판별 |
-| `IsSafeBrowserUrl` | 로컬 서버는 HTTP 허용, 원격 주소는 HTTPS만 허용 |
-| `NormalizeBrowserUrl` | 안전한 주소를 정규화(HTTP `localhost` → `127.0.0.1`), 실패 시 `null` |
-| `CombineBrowserUrl` | 정규화된 주소의 경로 끝에 상대 경로를 붙이며 포트·쿼리·조각 유지, 실패 시 `null` |
+| `IsSafeLabManagerUrl` | HTTPS는 모든 호스트 허용, HTTP는 루프백 또는 사설 IP 리터럴만 허용 |
+| `NormalizeLabManagerUrl` | 안전한 LabManager 주소를 정규화(HTTP `localhost` → `127.0.0.1`), 실패 시 `null` |
+| `CombineLabManagerUrl` | 정규화된 LabManager 주소의 경로 끝에 상대 경로를 붙이며 포트·쿼리·조각 유지, 실패 시 `null` |
 
 `file:`, `javascript:`, `ftp:` 같은 스킴과 사용자 정보가 포함된 URL은 앱 모드 창과
-릴리스 링크 모두에서 거부됩니다. `IsSafeBrowserUrl`은 **원격 호스트 자체를 제한하지 않습니다.**
+릴리스 링크 모두에서 거부됩니다. `IsSafeLabManagerUrl`은 **원격 호스트 자체를 제한하지 않습니다.**
 `desktop-settings.json`을 쓸 수 있는 사람은 원격 대상을 바꿀 수 있으므로, 이 파일의 ACL이 함께 중요합니다.
 
 ### 3.3 `UtcClock` — 시각 규칙
@@ -97,7 +92,7 @@ SQLite의 `TEXT` 비교는 문자열의 오프셋을 계산하지 않으므로, 
 - `IsSafeIdentifier`: 비어 있지 않고 128자 이하이며 영문·숫자·`-`·`_`로만 구성된 ID만 허용합니다.
 - `Truncate`: 클라이언트가 보낸 감사 메시지를 저장 전에 잘라냅니다(라벨 128자, 본문 512자).
 
-체크인 ID와 작업 ID를 검증하면 공유 에이전트 토큰으로 임의 문자열을 무한 생성해 DB를 오염시키는 것을 막습니다.
+체크인 ID와 작업 ID를 검증하면 인증 없는 체크인에서 임의 문자열을 무한 생성해 DB를 오염시키는 것을 막습니다.
 
 ### 3.6 `JobStateRules` — 작업 상태 규칙
 
@@ -120,20 +115,17 @@ SQLite의 `TEXT` 비교는 문자열의 오프셋을 계산하지 않으므로, 
 
 | 호출부 | 사용 메서드 | 효과 |
 |---|---|---|
-| `src/UpdateAgent.Shared/UpdateAgentConstants.cs` | `TokenGuard.IsPlaceholder` | 기본/샘플 토큰 판별의 단일 정의 |
+| `src/UpdateAgent.LabManager/Services/AgentCheckInHandler.cs` | `AgentIdGuard`, `TextGuard` | 체크인 ID 정규화, 감사 텍스트 절단 |
 | `src/UpdateAgent.Shared/Updates/GitHubReleaseChecker.cs` | `VersionGuard`, `UtcClock` | 릴리스 버전 판정·확인 시각의 단일 정의 |
 | `src/UpdateAgent.Shared/Models/*` | `UtcClock.Now`, `JobStateRules` | DTO 기본 시각 UTC화, 종료 상태 판정 일원화 |
 | `src/UpdateAgent.Core/Orchestration/UpdateJobRunner.cs` | `UtcClock`, `JobIdGuard`, `ProgressGuard`, `JobStateRules` | 시각/ID/진행률/상태 규칙 통일, WU 대기에 정책 시간 적용 |
 | `src/UpdateAgent.Core/Storage/SqliteJobStore.cs` | `UtcClock.Format` | `updated_at`/이벤트 시각 UTC 저장 |
-| `src/UpdateAgent.LabManager/Program.cs` | `Normalize`, `IsPlaceholder`, `AreDistinct`, `JobIdGuard` | 시작 시 토큰 fail-closed, 작업 ID 형식 통일 |
-| `src/UpdateAgent.LabManager/Auth/TokenAuthMiddleware.cs` | `FixedTimeEquals` | 경로별 토큰 비교의 고정 시간화 |
-| `src/UpdateAgent.LabManager/Auth/AdminTokenStore.cs` | `IsAcceptable`, `FixedTimeEquals` | 런타임 override 검증 및 관리자/에이전트 충돌 차단 |
-| `src/UpdateAgent.LabManager/Services/AgentCheckInHandler.cs` | `TextGuard` | ID 검증 전 상태 변경 방지, 감사 텍스트 절단 |
+| `src/UpdateAgent.LabManager/Program.cs` | `JobIdGuard` | 작업 ID 형식 통일 |
 | `src/UpdateAgent.LabManager/Services/UtcTimestamps.cs` | `UtcClock` | 기존 저장소 코드의 UTC 일관성 유지 |
 | `src/UpdateAgent.LabManager/Live/LiveSnapshot.cs` | `JobStateRules` | 활성 작업 수를 전체 작업에서 집계 |
-| `src/UpdateAgent.LabManager.Desktop/Services/DesktopSettings.cs` | `CombineBrowserUrl`, `WindowSizeGuard` | 설정 로드·URL 생성·창 크기 검증 |
-| `src/UpdateAgent.LabManager.Desktop/Services/BrowserLauncher.cs` | `IsSafeBrowserUrl`, `WindowSizeGuard` | `--app=` 전달 전 최종 차단, 창 크기 clamp |
-| `src/UpdateAgent.LabManager.Desktop/Services/LabManagerServer.cs` | `CombineBrowserUrl`, `UtcClock` | health URL을 브라우저와 같은 규칙으로 생성 |
+| `src/UpdateAgent.LabManager.Desktop/Services/DesktopSettings.cs` | `CombineLabManagerUrl`, `WindowSizeGuard` | 설정 로드·URL 생성·창 크기 검증 |
+| `src/UpdateAgent.LabManager.Desktop/Services/BrowserLauncher.cs` | `IsSafeLabManagerUrl`, `WindowSizeGuard` | `--app=` 전달 전 최종 차단, 창 크기 clamp |
+| `src/UpdateAgent.LabManager.Desktop/Services/LabManagerServer.cs` | `CombineLabManagerUrl`, `UtcClock` | health URL을 브라우저와 같은 규칙으로 생성 |
 | `src/UpdateAgent.SessionHelper/*` | `ProgressGuard`, `KeyboardBlocker` 예외 처리 | 표시 진행률 clamp, 훅 설치 실패 보고 |
 | `tests/UpdateAgent.Tests/GuardsLibraryTests.cs` | 전체 | 규칙 자체와 호출부 회귀 테스트 |
 
@@ -160,16 +152,15 @@ v0.1.36 작업(5회 반복 감사)에서 확인·수정한 항목:
 
 | 영역 | 심각도 | 항목 | 처리 |
 |---|---|---|---|
-| Guard | P2 | 내부 BOM 제거로 서로 다른 토큰이 같게 취급 | 앞의 BOM만 제거(수정) |
-| Guard | P2 | 빈 토큰끼리 `AreDistinct`가 참 | 빈 값이면 false로 fail-closed(수정) |
-| Guard | P2 | 문서가 "비교 시간이 입력 길이에 의존하지 않음"이라고 과장 | 해시 계산은 길이 비례, 비교만 고정으로 정정(수정) |
+| Guard | P2 | 내부 BOM 제거로 서로 다른 ID가 같게 취급 | 앞의 BOM만 제거(수정) |
+| Guard | P2 | 빈 ID 정규화 일관성 | `null`은 빈 문자열로 통일(수정) |
 | Guard | P2 | `UtcClock.Parse`가 날짜만 있어도 허용 | 허용 형식 엄격화(수정) |
 | Core | P1 | SQLite `TEXT` 정렬에 로컬 오프셋 시각 저장 | `UtcClock.Format` 사용(수정) |
 | Core | P1 | `WuBusyWaitMinutes` 정책이 구현 경로에 미연결 | 재시도 대기를 정책 시간으로 제한(수정) |
 | Core | P2 | 검색은 `SanitizeFor`, 실행은 `ForExecution` 적용 | 검색도 `ForExecution` 사용(수정) |
 | Core | P2 | 로컬 시간 + 4자리 GUID로 ID 충분도 낮음 | `JobIdGuard.Create`(UTC, 32자) 사용(수정) |
 | UI | P1 | 키보드 훅 설치 실패가 silent | 설치 실패 시 예외→안내 표시(수정) |
-| UI | P2 | health URL이 `UrlGuard` 우회 | `CombineBrowserUrl`로 통일(수정) |
+| UI | P2 | health URL이 `UrlGuard` 우회 | `CombineLabManagerUrl`로 통일(수정) |
 | UI | P2 | 서버 시작 실패 시 process 잔류, 창 크기 미검증 | `Stop()`, `WindowSizeGuard` 적용(수정) |
 | LabManager | P1 | 체크인 명령 결과 배치 상한 없음 | 100건 상한 + 초과분 전부 ack(수정) |
 | LabManager | P1 | 미검증 `JobId`로 임의 상태 저장 | ID 검증을 상태 변경보다 앞으로 이동(수정) |

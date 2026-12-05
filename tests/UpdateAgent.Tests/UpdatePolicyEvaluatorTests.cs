@@ -1,13 +1,10 @@
 using UpdateAgent.Core.Policy;
-using UpdateAgent.Core.Windows;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Tests;
 
 public sealed class UpdatePolicyEvaluatorTests
 {
-    private static readonly OsInfo Windows11Pro =
-        WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
 
     private static UpdateItemInfo Item(
         string id,
@@ -41,7 +38,7 @@ public sealed class UpdatePolicyEvaluatorTests
             Item("feature", UpdateCategory.Upgrade, isFeatureUpdate: true),
         };
 
-        var result = UpdatePolicyEvaluator.Evaluate(updates, UpdatePolicy.Default, Windows11Pro);
+        var result = UpdatePolicyEvaluator.Evaluate(updates, UpdatePolicy.Default);
 
         Assert.Equal(3, result.Selected.Count);
         Assert.Equal(["security", "critical", "important"], result.Selected.Select(u => u.UpdateId));
@@ -60,7 +57,7 @@ public sealed class UpdatePolicyEvaluatorTests
             Item("critical", UpdateCategory.Critical),
         };
 
-        var result = UpdatePolicyEvaluator.Evaluate(updates, UpdatePolicy.Default, Windows11Pro);
+        var result = UpdatePolicyEvaluator.Evaluate(updates, UpdatePolicy.Default);
 
         Assert.Equal(["security", "critical", "important"], result.Selected.Select(u => u.UpdateId));
     }
@@ -70,7 +67,7 @@ public sealed class UpdatePolicyEvaluatorTests
     {
         var updates = new[] { Item("mandatory", UpdateCategory.Moderate, isMandatory: true) };
 
-        var result = UpdatePolicyEvaluator.Evaluate(updates, UpdatePolicy.Default, Windows11Pro);
+        var result = UpdatePolicyEvaluator.Evaluate(updates, UpdatePolicy.Default);
 
         Assert.Single(result.Selected);
         Assert.Empty(result.Excluded);
@@ -87,7 +84,7 @@ public sealed class UpdatePolicyEvaluatorTests
             Item("unspecified", UpdateCategory.Unspecified),
         };
 
-        var result = UpdatePolicyEvaluator.Evaluate(updates, policy, Windows11Pro);
+        var result = UpdatePolicyEvaluator.Evaluate(updates, policy);
 
         Assert.Equal(3, result.Selected.Count);
     }
@@ -97,10 +94,10 @@ public sealed class UpdatePolicyEvaluatorTests
     {
         var driver = Item("driver", UpdateCategory.Driver, isDriver: true);
 
-        Assert.False(UpdatePolicyEvaluator.IsSelected(driver, UpdatePolicy.Default, Windows11Pro).Selected);
+        Assert.False(UpdatePolicyEvaluator.IsSelected(driver, UpdatePolicy.Default).Selected);
 
         var allowed = UpdatePolicy.Default with { IncludeDrivers = true };
-        Assert.True(UpdatePolicyEvaluator.IsSelected(driver, allowed, Windows11Pro).Selected);
+        Assert.True(UpdatePolicyEvaluator.IsSelected(driver, allowed).Selected);
     }
 
     [Fact]
@@ -108,10 +105,10 @@ public sealed class UpdatePolicyEvaluatorTests
     {
         var definition = Item("definition", UpdateCategory.Definition);
 
-        Assert.False(UpdatePolicyEvaluator.IsSelected(definition, UpdatePolicy.Default, Windows11Pro).Selected);
+        Assert.False(UpdatePolicyEvaluator.IsSelected(definition, UpdatePolicy.Default).Selected);
 
         var allowed = UpdatePolicy.Default with { IncludeDefinitionUpdates = true };
-        Assert.True(UpdatePolicyEvaluator.IsSelected(definition, allowed, Windows11Pro).Selected);
+        Assert.True(UpdatePolicyEvaluator.IsSelected(definition, allowed).Selected);
     }
 
     [Fact]
@@ -119,44 +116,31 @@ public sealed class UpdatePolicyEvaluatorTests
     {
         var feature = Item("feature", UpdateCategory.Upgrade, isFeatureUpdate: true);
 
-        var result = UpdatePolicyEvaluator.IsSelected(feature, UpdatePolicy.Default, Windows11Pro);
+        var result = UpdatePolicyEvaluator.IsSelected(feature, UpdatePolicy.Default);
 
         Assert.False(result.Selected);
         Assert.Contains("기능 업데이트", result.Reason);
     }
 
     [Fact]
-    public void FeatureUpdate_IsSelectedOnLtsc_WhenExplicitlyEnabled()
+    public void FeatureUpdate_IsSelected_WhenExplicitlyEnabled()
     {
-        var ltsc = WindowsOsInfoProvider.Create(
-            "Windows 11 Enterprise LTSC", "EnterpriseS", "24H2", 26100);
         var feature = Item("feature", UpdateCategory.Upgrade, isFeatureUpdate: true);
         var policy = UpdatePolicy.Default with { IncludeFeatureUpdates = true };
 
-        var result = UpdatePolicyEvaluator.IsSelected(feature, policy, ltsc);
+        var result = UpdatePolicyEvaluator.IsSelected(feature, policy);
 
         Assert.True(result.Selected);
         Assert.Contains("기능 업데이트 선택됨", result.Reason);
     }
 
     [Fact]
-    public void FeatureUpdate_IgnoresApprovedReleaseMismatch()
+    public void FeatureUpdate_IsSelectedByOptInOnly()
     {
         var feature = Item("feature", UpdateCategory.Upgrade, isFeatureUpdate: true, title: "Windows 11, version 26H2");
-        var policy = UpdatePolicy.Default with
-        {
-            IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
-        };
+        var policy = UpdatePolicy.Default with { IncludeFeatureUpdates = true };
 
-        Assert.True(UpdatePolicyEvaluator.IsSelected(feature, policy, Windows11Pro).Selected);
-
-        var wrongRelease = UpdatePolicy.Default with
-        {
-            IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "27H2",
-        };
-        Assert.True(UpdatePolicyEvaluator.IsSelected(feature, wrongRelease, Windows11Pro).Selected);
+        Assert.True(UpdatePolicyEvaluator.IsSelected(feature, policy).Selected);
     }
 
     [Fact]
@@ -164,9 +148,9 @@ public sealed class UpdatePolicyEvaluatorTests
     {
         var servicePack = Item("sp", UpdateCategory.ServicePack);
 
-        Assert.True(UpdatePolicyEvaluator.IsSelected(servicePack, UpdatePolicy.Default, Windows11Pro).Selected);
+        Assert.True(UpdatePolicyEvaluator.IsSelected(servicePack, UpdatePolicy.Default).Selected);
 
         var noImportant = UpdatePolicy.Default with { IncludeImportant = false };
-        Assert.False(UpdatePolicyEvaluator.IsSelected(servicePack, noImportant, Windows11Pro).Selected);
+        Assert.False(UpdatePolicyEvaluator.IsSelected(servicePack, noImportant).Selected);
     }
 }

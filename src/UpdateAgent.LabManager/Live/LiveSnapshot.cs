@@ -58,30 +58,31 @@ public sealed record LiveSnapshot(
     int AttentionCount,
     IReadOnlyList<LiveAgentView> Agents,
     IReadOnlyList<LiveJobView> Jobs,
-    /// <summary>마지막 체크인이 기준 시각보다 90초 이상 오래된 에이전트 수.</summary>
+    /// <summary>마지막 체크인이 기준 시각보다 오래됨 기준 간격 이상 오래된 에이전트 수.</summary>
     int StaleCount = 0,
     /// <summary>오래됨 판정과 표시에 사용한 스냅샷 기준 시각(UTC). 구 버전 호환을 위해 null 허용.</summary>
     DateTimeOffset? SnapshotAt = null,
     /// <summary>활성 작업 상한 때문에 스냅샷에 포함하지 못한 작업 수. 0이면 누락 없음.</summary>
     int HiddenActiveJobCount = 0)
 {
-    /// <summary>오래됨 판정 기준(초). 90초를 넘기면 오래된 체크인으로 본다.</summary>
+    /// <summary>서버 설정의 기본 오래됨 기준(초). 실제 판정값은 OnlineThresholdSeconds를 사용한다.</summary>
     public const int StaleThresholdSeconds = 90;
+
+    /// <summary>이 스냅샷의 오래됨 판정에 사용한 기준 간격(초). 서버 설정이 단일 출처다.</summary>
+    public int OnlineThresholdSeconds { get; init; } = StaleThresholdSeconds;
 
     /// <summary>순수 판정 함수. 미래 시각(시계 차이)은 오래됨으로 처리하지 않는다.</summary>
     public static bool IsStale(DateTimeOffset lastSeen, DateTimeOffset now) =>
-        now - lastSeen > TimeSpan.FromSeconds(StaleThresholdSeconds);
+        IsStale(lastSeen, now, StaleThresholdSeconds);
+
+    /// <summary>지정한 기준 간격으로 오래됨을 판정한다.</summary>
+    public static bool IsStale(DateTimeOffset lastSeen, DateTimeOffset now, int thresholdSeconds) =>
+        now - lastSeen > TimeSpan.FromSeconds(Math.Max(1, thresholdSeconds));
 }
 
 public static class LiveSnapshotBuilder
 {
     private const int MaxJobs = 100;
-
-    /// <summary>기존 호출부용. 무결성 상태가 없는 스냅샷은 확인 불가로 표시한다.</summary>
-    public static Task<LiveSnapshot> BuildAsync(
-        LabStore store,
-        CancellationToken cancellationToken = default) =>
-        BuildAsync(store, new AgentIntegrityService(store), cancellationToken);
 
     public static async Task<LiveSnapshot> BuildAsync(
         LabStore store,
@@ -109,6 +110,7 @@ public static class LiveSnapshotBuilder
 
         // 모든 판정에 동일한 기준 시각을 사용해야 스냅샷 안에서 오래됨 상태가 일관된다.
         var snapshotAt = UtcTimestamps.Now;
+        var staleThresholdSeconds = store.OnlineThresholdSeconds;
         var agentViews = new List<LiveAgentView>(agents.Count);
         foreach (var agent in agents)
         {
@@ -169,8 +171,11 @@ public static class LiveSnapshotBuilder
             attentionCount,
             agentViews,
             jobViews,
-            agentViews.Count(a => LiveSnapshot.IsStale(a.LastSeen, snapshotAt)),
+            agentViews.Count(a => LiveSnapshot.IsStale(a.LastSeen, snapshotAt, staleThresholdSeconds)),
             snapshotAt,
-            Math.Max(0, activeJobCount - activeJobs.Count));
+            Math.Max(0, activeJobCount - activeJobs.Count))
+        {
+            OnlineThresholdSeconds = staleThresholdSeconds,
+        };
     }
 }

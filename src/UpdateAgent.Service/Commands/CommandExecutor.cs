@@ -185,7 +185,8 @@ public sealed class CommandExecutor
                 continue;
             }
 
-            if (command.ExpiresAt < ServerNow)
+            if (IsExpired(command.ExpiresAt, DateTimeOffset.Now,
+                    TimeSpan.FromTicks(Interlocked.Read(ref _serverOffsetTicks))))
             {
                 await AddResultAsync(new CommandResult
                 {
@@ -326,7 +327,6 @@ public sealed class CommandExecutor
                 if (!TryDeserialize(command.PayloadJson, out UpdatePolicy? policy, out var payloadError))
                     return Fail(command, payloadError);
                 policy ??= UpdatePolicy.Default;
-                // 캐시에도 기능 업데이트 승인 값을 남기지 않는다(대시보드가 원본 JSON을 읽는다).
                 // 서버의 정책 저장 규칙과 동일하게 Maestro 수동 확인을 다시 켠다.
                 var sanitized = policy.ForExecution(WindowsOsInfoProvider.GetCurrent())
                     with { RequireMaestroManualConfirmation = true };

@@ -21,9 +21,6 @@ public sealed class WuaUpdate
 {
     public required UpdateItemInfo Info { get; init; }
     internal object Native { get; init; } = null!;
-
-    /// <summary>재검색 없이 설치/다운로드할 때 사용하는 원본 객체. UI에 노출하지 않는다.</summary>
-    public object NativeObject => Native;
 }
 
 public sealed record WuaScanResult

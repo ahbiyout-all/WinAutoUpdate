@@ -249,7 +249,6 @@ internal static class Program
             ? "확인 불가(감지 오류)"
             : detection.Installed ? "설치됨" : "감지되지 않음";
         Console.WriteLine($"Maestro 감지: {detectionText}");
-        Console.WriteLine($"Windows Update 기능: {detection.WuFeatureStatus}");
         foreach (var evidence in detection.Evidence)
         {
             Console.WriteLine($"  - {evidence}");
@@ -485,6 +484,7 @@ internal static class Program
     private static int Unknown(string command)
     {
         Console.Error.WriteLine($"알 수 없는 명령: {command}");
-        return ShowHelp();
+        ShowHelp();
+        return 2;
     }
 }

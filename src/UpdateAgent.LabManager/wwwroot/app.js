@@ -1,4 +1,4 @@
-const STALE_SECONDS = 90;
+let staleThresholdSeconds = 90;
 const ABSENT = '없음';
 const UNKNOWN = '확인 불가';
 
@@ -511,7 +511,7 @@ function isStale(lastSeen, now) {
   const seen = new Date(lastSeen).getTime();
   const base = new Date(now || Date.now()).getTime();
   if (Number.isNaN(seen) || Number.isNaN(base)) return false;
-  return (base - seen) / 1000 > STALE_SECONDS;
+  return (base - seen) / 1000 > staleThresholdSeconds;
 }
 
 function staleAgentCount() {
@@ -528,7 +528,7 @@ function renderOverview() {
   const cards = [
     ['등록된 PC', valueText(overview.agentCount), countSubText(overview.onlineCount, '대 온라인'), 'blue'],
     ['작업 중', valueText(overview.activeJobs), countSubText(overview.busyCount, '대 실행 중'), 'amber'],
-    ['오래됨', valueText(staleCount), `체크인 ${STALE_SECONDS}초 초과`, 'amber'],
+    ['오래됨', valueText(staleCount), `체크인 ${staleThresholdSeconds}초 초과`, 'amber'],
     ['완료', valueText(overview.completedJobs), '누적 작업', 'green'],
     ['실패', valueText(overview.failedJobs), '확인 필요', 'red'],
   ];
@@ -788,6 +788,9 @@ async function refresh() {
     agentPolicies = Object.fromEntries((policiesData || []).map((item) => [item.agentId, item]));
     jobs = jobsData || [];
     overview = overviewData || {};
+    if (Number.isFinite(overview.staleThresholdSeconds) && overview.staleThresholdSeconds > 0) {
+      staleThresholdSeconds = overview.staleThresholdSeconds;
+    }
     audit = auditData || [];
     lastRefreshAt = new Date().toISOString();
     setError('');
@@ -1299,7 +1302,7 @@ async function maybeCheckForUpdates(force) {
     updateInfo = info;
     applyUpdateInfo(info);
   } catch {
-    // 토큰/네트워크 오류는 refresh()에서 이미 표시한다.
+    // 네트워크 오류는 refresh()에서 이미 표시한다.
   } finally {
     updateCheckInFlight = false;
   }

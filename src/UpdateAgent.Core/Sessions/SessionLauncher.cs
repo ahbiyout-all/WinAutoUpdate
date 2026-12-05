@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace UpdateAgent.Core.Sessions;
@@ -78,24 +77,6 @@ public sealed class SessionLauncher
             if (environment != IntPtr.Zero) DestroyEnvironmentBlock(environment);
             if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken);
             if (userToken != IntPtr.Zero) CloseHandle(userToken);
-        }
-    }
-
-    public static bool TryLaunchCurrentUser(string executablePath, string arguments)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = executablePath,
-                Arguments = arguments,
-                UseShellExecute = true,
-            });
-            return true;
-        }
-        catch
-        {
-            return false;
         }
     }
 

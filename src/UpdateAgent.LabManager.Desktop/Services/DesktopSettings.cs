@@ -1,12 +1,11 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using UpdateAgent.Guards;
 
 namespace UpdateAgent.LabManager.Desktop.Services;
 
 /// <summary>
-/// 런처 설정. 관리자 토큰은 브라우저 localStorage에 저장하므로 여기서는 다루지 않는다.
+/// 런처 설정. 서버 주소와 앱 창 크기를 로컬 설정 파일에서 읽는다.
 /// </summary>
 public sealed class DesktopSettings
 {
@@ -47,17 +46,6 @@ public sealed class DesktopSettings
             if (!UrlGuard.IsHttpUrl(ServerUrl, out var uri) || uri is null) return false;
             return UrlGuard.IsLoopbackHost(uri.Host);
         }
-    }
-
-    public void Save()
-    {
-        Directory.CreateDirectory(_directory);
-        var json = JsonSerializer.Serialize(new SettingsDto
-        {
-            ServerUrl = ServerUrl,
-            Window = Window,
-        }, JsonOptions);
-        File.WriteAllText(_settingsPath, json, new UTF8Encoding(false));
     }
 
     private void Load()

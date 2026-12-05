@@ -200,11 +200,12 @@ public static class PowerScheduleRules
     /// </summary>
     internal static string StableId(PowerScheduleRule rule)
     {
+        // ForceClose/WarningBeep/WarningMessage/AllowDelay/IdleMinutes/CleanTemp는
+        // WinAutoUpdate 실행 경로에서 동작이 없어 ID/지문에 넣지 않는다(와이어 필드는 유지).
         var canonical = string.Join("|",
             rule.Label, rule.Type, rule.Mode, rule.Time,
             string.Join(",", rule.Days), rule.IntervalMinutes, rule.GracePeriodSec,
-            rule.ForceClose, rule.WarningBeep, rule.WarningMessage, rule.AllowDelay,
-            rule.IdleOnly, rule.IdleMinutes, rule.CleanTemp);
+            rule.IdleOnly);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
         return "s-" + Convert.ToHexString(hash)[..16].ToLowerInvariant();
     }
@@ -216,11 +217,11 @@ public static class PowerScheduleRules
     public static string Fingerprint(PowerScheduleRule rule)
     {
         var created = rule.Type.Equals("interval", StringComparison.Ordinal) ? rule.CreatedAt : "";
+        // 실행에 영향 없는 와이어 필드는 지문에서 제외한다. 값이 바뀌어도 대기 중인
+        // 예약 실행을 취소하지 않는다.
         return string.Join("|",
             rule.Label, rule.Type, rule.Mode, rule.Time, string.Join(",", rule.Days),
-            rule.IntervalMinutes, rule.GracePeriodSec, rule.ForceClose, rule.WarningBeep,
-            rule.WarningMessage, rule.AllowDelay, rule.IdleOnly, rule.IdleMinutes,
-            rule.CleanTemp, created);
+            rule.IntervalMinutes, rule.GracePeriodSec, rule.IdleOnly, created);
     }
 
     private static bool IsValidTime(string value)

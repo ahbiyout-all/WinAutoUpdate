@@ -42,7 +42,7 @@ try
 {
     Log.Information("UpdateAgent.Service 구성 중...");
 
-    // 명령줄 인자는 구성 공급자에 넣지 않는다. 토큰 값이 프로세스 목록에 노출되는 것을 막는다.
+    // 명령줄 인자는 구성 공급자에 넣지 않는다. 설정은 appsettings/agent.json/환경 변수에서만 읽는다.
     var builder = Host.CreateApplicationBuilder();
 
     // MSI 배포용 머신 설정: %ProgramData%\UpdateAgent\agent.json
@@ -53,7 +53,6 @@ try
 
     builder.Services.Configure<AgentOptions>(
         builder.Configuration.GetSection(AgentOptions.SectionName));
-    // 원격 관리가 켜져 있는데 기본/샘플 토큰이면 시작을 중단한다(토큰은 명령줄에 넣지 않는다).
     builder.Services.AddSingleton<IValidateOptions<AgentOptions>, AgentOptionsValidator>();
 
     builder.Services.AddWindowsService(options =>
@@ -144,6 +143,12 @@ try
     builder.Services.AddHostedService<Worker>();
 
     var host = builder.Build();
+
+    if (host.Services.GetRequiredService<IOptions<AgentOptions>>().Value.DryRun)
+    {
+        Log.Warning("DryRun이 켜져 있습니다. 실제 설치와 재부팅 없이 흐름만 시뮬레이션합니다.");
+    }
+
     await host.RunAsync();
     return 0;
 }

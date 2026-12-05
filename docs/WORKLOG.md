@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-05 v0.1.58 — 가짜·임시·죽은 코드 정리
+
+### 변경 내용
+
+- 토큰 인증 제거 후 남은 `TokenGuard`를 삭제하고 필요한 ID 정규화만 `AgentIdGuard`로 옮겼습니다. 브라우저 전용 URL 중복(`IsSafeBrowserUrl`/`NormalizeBrowserUrl`/`CombineBrowserUrl`)도 실제 사용하는 LabManager 규칙으로 통일했습니다.
+- 기능 업데이트 승인 레거시(`ApprovedFeatureRelease`, `WithoutFeatureUpdates`, 항상 참인 `SupportsFeatureUpdates`)와 평가기의 미사용 `OsInfo` 매개변수를 제거했습니다.
+- 제품 호출자가 없는 표면을 제거했습니다: `JobAssignment` DTO, 오버레이 `Ping`/`OverlayReply`/`ShowKbDetails`, `CompositeJobProgressSink`, `SessionLauncher.TryLaunchCurrentUser`, `WuaUpdate.NativeObject`, 로컬 `job_events` API, 실패 정보를 버리던 구 인터페이스 기본 메서드(`GetInteractiveSessions`/`IsRebootPending`), `CommandPolicy.IsDurable`, 호환 오버로드, 죽은 CSS(`token-*`, `option-disabled`, `modal-card.narrow`), 미사용 상수.
+- 항상 `Unknown`인 Maestro WU 상태 필드와 도달할 수 없는 사전 점검 분기를 제거하고, 호출되지 않던 Maestro 복원 확인 메서드를 삭제했습니다.
+- 서버 연결 실패 안내와 주석에서 존재하지 않는 기본 토큰 설명을 걷어냈습니다. WoL은 설정된 포트만 사용하고 대상별 성공/실패를 보고하며, 오래됨 기준은 LabStore 설정을 LiveSnapshot/Overview/JS가 공유합니다. Overview는 `snapshotAt`/`staleCount`/`staleThresholdSeconds`를 실제로 전송합니다.
+- 에이전트는 WUA ID 폴백을 결정적 해시로 바꾸고, 서버 `Notice`를 기록하며, CLI 알 수 없는 명령의 종료 코드를 2로 고쳤습니다. 예약 전원 지문/ID에서는 실행에 영향 없는 와이어 필드를 제외하고, 트레이는 실행 중 역할 아이콘을 실제로 표시합니다. DryRun이 켜져 있으면 시작 경고를 남깁니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release --no-build`: **621개 통과**, 실패 0, 건너뜀 0.
+- 실제 OS 업그레이드 설치·재부팅·다중 PC 네트워크 환경은 이 환경에서 검증하지 못했습니다.
+
+---
+
 ## 2026-12-05 v0.1.57 — 앱 목적별 아이콘 교체 및 적용
 
 ### 변경 내용

@@ -1,5 +1,5 @@
 const HEARTBEAT_SECONDS = 15;
-const STALE_SECONDS = 90;
+let staleThresholdSeconds = 90;
 const ABSENT = '없음';
 const UNKNOWN = '확인 불가';
 
@@ -143,7 +143,7 @@ function isStale(lastSeen, now) {
   const seen = new Date(lastSeen).getTime();
   const base = new Date(now || Date.now()).getTime();
   if (Number.isNaN(seen) || Number.isNaN(base)) return false;
-  return (base - seen) / 1000 > STALE_SECONDS;
+  return (base - seen) / 1000 > staleThresholdSeconds;
 }
 
 // 서버가 보낸 스냅샷 기준 시각을 우선 사용한다(구 버전은 serverTime/브라우저 시각).
@@ -460,7 +460,7 @@ function renderStats(data) {
     ['등록된 PC', valueText(data.agentCount), countSubText(data.onlineCount, '대 온라인'), 'blue'],
     ['작업 중', valueText(data.activeJobCount), countSubText(data.busyCount, '대 실행 중'), 'amber'],
     ['확인 필요', valueText(data.attentionCount), 'Maestro 작업', 'red'],
-    ['오래됨', valueText(data.staleCount), `체크인 ${STALE_SECONDS}초 초과`, 'amber'],
+    ['오래됨', valueText(data.staleCount), `체크인 ${staleThresholdSeconds}초 초과`, 'amber'],
     ['접속 모니터', 'LIVE', `${HEARTBEAT_SECONDS}초 하트비트`, 'green'],
   ];
   for (const [label, value, sub, tone] of cards) {
@@ -597,6 +597,9 @@ function renderAgents(agents) {
 
 function renderSnapshot(data) {
   snapshot = data;
+  if (Number.isFinite(data.onlineThresholdSeconds) && data.onlineThresholdSeconds > 0) {
+    staleThresholdSeconds = data.onlineThresholdSeconds;
+  }
   renderStats(data);
   renderActiveJobs(data.jobs || []);
   renderAgents(data.agents || []);

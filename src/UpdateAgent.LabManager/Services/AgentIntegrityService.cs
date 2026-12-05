@@ -190,7 +190,7 @@ public sealed class AgentIntegrityService
                            !string.Equals(state.BaselineFingerprint, fingerprint,
                                StringComparison.OrdinalIgnoreCase);
         var version = CompareVersion(_expectedAgentVersion, agent.AgentVersion);
-        var departed = LiveSnapshot.IsStale(agent.LastSeen, now);
+        var departed = LiveSnapshot.IsStale(agent.LastSeen, now, _store.OnlineThresholdSeconds);
 
         return new AgentIntegrityView(
             IntegrityUnavailable: unavailable,

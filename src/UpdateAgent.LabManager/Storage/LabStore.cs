@@ -103,6 +103,9 @@ public sealed class LabStore
     private readonly int _onlineThresholdSeconds;
     private readonly string _connectionString;
 
+    /// <summary>온라인/오래됨 판정에 사용하는 체크인 기준 간격(초).</summary>
+    public int OnlineThresholdSeconds => _onlineThresholdSeconds;
+
     // JSON으로 저장되는 모델의 시각도 UTC로 맞춘다. TEXT 컬럼과 비교 시 오프셋이 섞이지 않게 한다.
     private static AgentInfo ToUtc(AgentInfo agent) => agent with
     {
@@ -995,7 +998,7 @@ public sealed class LabStore
         var accepted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        // 공유 에이전트 토큰을 가진 다른 PC의 결과, 이미 종료된 명령, 만료된 명령은 거부한다.
+        // 다른 PC의 결과, 이미 종료된 명령, 만료된 명령은 거부한다.
         command.CommandText = """
             UPDATE commands SET status = $status, result_message = $message, completed_at = $ts
             WHERE command_id = $id AND agent_id = $agent COLLATE NOCASE

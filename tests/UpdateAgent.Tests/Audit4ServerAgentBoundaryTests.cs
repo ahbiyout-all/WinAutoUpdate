@@ -27,9 +27,6 @@ public sealed class Audit4ServerAgentBoundaryTests
         Assert.Equal(now.AddMinutes(10), CommandPolicy.ExpiresAt(CommandType.UnlockInput, now));
         Assert.Equal(now.AddHours(12), CommandPolicy.ExpiresAt(CommandType.StartJob, now));
         Assert.Equal(DateTimeOffset.MaxValue, CommandPolicy.ExpiresAt(CommandType.ApplyPowerSchedule, now));
-        Assert.True(CommandPolicy.IsDurable(CommandType.ApplyPowerSchedule));
-        Assert.True(CommandPolicy.IsDurable(CommandType.ClearPowerSchedule));
-        Assert.False(CommandPolicy.IsDurable(CommandType.Reboot));
     }
 
     [Fact]
@@ -284,7 +281,7 @@ public sealed class Audit4ServerAgentBoundaryTests
                     Telemetry = new AgentTelemetry { AgentId = AgentId },
                 },
                 store, new AgentPolicyService(store),
-                new LiveEventBus(), new CheckinGateRegistry(), CancellationToken.None);
+                new LiveEventBus(), new CheckinGateRegistry(), CancellationToken.None, null);
 
             Assert.Equal(200, result.StatusCode);
             Assert.Empty(result.Response!.Commands);
@@ -315,7 +312,7 @@ public sealed class Audit4ServerAgentBoundaryTests
                     Telemetry = new AgentTelemetry { AgentId = AgentId },
                 },
                 store, new AgentPolicyService(store),
-                new LiveEventBus(), new CheckinGateRegistry(), CancellationToken.None);
+                new LiveEventBus(), new CheckinGateRegistry(), CancellationToken.None, null);
 
             Assert.Equal(200, result.StatusCode);
             var command = Assert.Single(result.Response!.Commands);
@@ -334,7 +331,7 @@ public sealed class Audit4ServerAgentBoundaryTests
             var gates = new CheckinGateRegistry();
 
             var nullRequest = await AgentCheckInHandler.ProcessAsync(
-                null!, store, policies, events, gates, CancellationToken.None);
+                null!, store, policies, events, gates, CancellationToken.None, null);
             Assert.Equal(400, nullRequest.StatusCode);
 
             var nullAgent = await AgentCheckInHandler.ProcessAsync(
@@ -343,7 +340,7 @@ public sealed class Audit4ServerAgentBoundaryTests
                     Agent = null!,
                     Telemetry = new AgentTelemetry { AgentId = AgentId },
                 },
-                store, policies, events, gates, CancellationToken.None);
+                store, policies, events, gates, CancellationToken.None, null);
             Assert.Equal(400, nullAgent.StatusCode);
 
             var nullTelemetry = await AgentCheckInHandler.ProcessAsync(
@@ -352,7 +349,7 @@ public sealed class Audit4ServerAgentBoundaryTests
                     Agent = new AgentInfo { AgentId = AgentId },
                     Telemetry = null!,
                 },
-                store, policies, events, gates, CancellationToken.None);
+                store, policies, events, gates, CancellationToken.None, null);
             Assert.Equal(400, nullTelemetry.StatusCode);
         });
     }
@@ -391,7 +388,7 @@ public sealed class Audit4ServerAgentBoundaryTests
 
             var result = await AgentCheckInHandler.ProcessAsync(
                 request, store, new AgentPolicyService(store),
-                new LiveEventBus(), new CheckinGateRegistry(), CancellationToken.None);
+                new LiveEventBus(), new CheckinGateRegistry(), CancellationToken.None, null);
 
             Assert.Equal(200, result.StatusCode);
             var agent = await store.GetAgentAsync(AgentId);

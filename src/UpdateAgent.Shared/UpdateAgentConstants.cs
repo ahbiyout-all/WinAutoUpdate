@@ -47,10 +47,7 @@ public static class UpdateAgentConstants
     /// <summary>복원이 일어나도 살아남는 경로를 지정할 때 사용하는 환경 변수.</summary>
     public const string UnprotectedStatePathVariable = "UPDATEAGENT_STATE_PATH";
 
-    // ---------------- 제작자 / 공식 채널 ----------------
-
-    /// <summary>개발자 이름.</summary>
-    public const string DeveloperName = "AhBiYout";
+    // ---------------- 공식 채널 ----------------
 
     /// <summary>GitHub 계정(조직/사용자). 실제 원격과 일치해야 한다.</summary>
     public const string GitHubOwner = "ahbiyout-all";
@@ -65,12 +62,6 @@ public static class UpdateAgentConstants
     /// <summary>자동 업데이트 확인에 사용하는 GitHub Releases 최신 릴리스 API.</summary>
     public static string LatestReleaseApiUrl =>
         $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepositoryName}/releases/latest";
-
-    /// <summary>공식 구글 블로그.</summary>
-    public const string BlogUrl = "https://ahbiyoutvibe.blogspot.com/";
-
-    /// <summary>대시보드가 새 릴리스를 다시 확인하는 주기(분).</summary>
-    public const int UpdateCheckIntervalMinutes = 30;
 
     public static string ResolveDataDirectory()
     {

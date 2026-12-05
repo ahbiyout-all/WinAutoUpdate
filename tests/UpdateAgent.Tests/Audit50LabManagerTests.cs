@@ -120,7 +120,7 @@ public sealed class Audit50LabManagerTests
                 },
                 "PC-01");
 
-            var snapshot = await LiveSnapshotBuilder.BuildAsync(store);
+            var snapshot = await LiveSnapshotBuilder.BuildAsync(store, new AgentIntegrityService(store));
 
             var agent = Assert.Single(snapshot.Agents);
             Assert.True(agent.HasActiveJob);
@@ -196,7 +196,8 @@ public sealed class Audit50LabManagerTests
             new AgentPolicyService(store),
             new LiveEventBus(),
             new CheckinGateRegistry(),
-            CancellationToken.None);
+            CancellationToken.None,
+            null);
 
     private static async Task WithStoreAsync(Func<LabStore, string, Task> action)
     {

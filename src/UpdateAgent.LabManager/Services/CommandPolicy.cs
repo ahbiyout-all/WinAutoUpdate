@@ -14,10 +14,6 @@ public static class CommandPolicy
     /// <summary>재부팅/종료/입력 해제처럼 즉시성이 중요한 명령의 유효 시간.</summary>
     public static readonly TimeSpan ImmediateTtl = TimeSpan.FromMinutes(10);
 
-    /// <summary>에이전트가 오프라인이어도 다음 체크인까지 유지해야 하는 명령인지.</summary>
-    public static bool IsDurable(CommandType type) =>
-        type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule;
-
     /// <summary>명령 발급 시각 기준 만료 시각. 영속 명령은 만료되지 않는다.</summary>
     public static DateTimeOffset ExpiresAt(CommandType type, DateTimeOffset issuedAt) =>
         type switch

@@ -521,7 +521,6 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/admin/power/profiles/apply` | 교실 프리셋 적용(`profile`, `agentIds`, `overwrite`) |
 | POST | `/api/admin/power/wake-roster` | 명단 CSV 기반 WOL(`csv`) |
 | GET | `/api/admin/reports/jobs` | 작업 보고서 조회(기간·제한 파라미터) |
-| POST | `/api/admin/token/rotate` | 관리자 토큰 즉시 회전(새 값은 응답에 미포함) |
 
 ## 현재 제한 사항 / 2단계
 

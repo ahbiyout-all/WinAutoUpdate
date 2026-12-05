@@ -18,6 +18,8 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly string _serviceName;
     private readonly string _title;
     private readonly NotifyIcon _icon;
+    private readonly Icon _roleIcon;
+    private readonly bool _ownsRoleIcon;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _connectionItem;
@@ -51,9 +53,11 @@ internal sealed class TrayApplication : ApplicationContext
         menu.Items.Add(new ToolStripMenuItem("새로고침", null, (_, _) => RefreshStatus()));
         menu.Items.Add(new ToolStripMenuItem("트레이 종료", null, (_, _) => Application.Exit()));
 
+        _roleIcon = LoadIcon(out _ownsRoleIcon);
+
         _icon = new NotifyIcon
         {
-            Icon = LoadIcon(),
+            Icon = _roleIcon,
             Text = _title,
             ContextMenuStrip = menu,
             Visible = true
@@ -68,7 +72,7 @@ internal sealed class TrayApplication : ApplicationContext
         RefreshStatus();
     }
 
-    private Icon LoadIcon()
+    private Icon LoadIcon(out bool ownsIcon)
     {
         var fileName = _mode == TrayMode.Agent
             ? "UpdateAgent.Agent.ico"
@@ -76,13 +80,18 @@ internal sealed class TrayApplication : ApplicationContext
         var path = Path.Combine(AppContext.BaseDirectory, fileName);
         try
         {
-            if (File.Exists(path)) return new Icon(path);
+            if (File.Exists(path))
+            {
+                ownsIcon = true;
+                return new Icon(path);
+            }
         }
         catch
         {
             // 아이콘 파일이 없거나 손상되면 시스템 아이콘으로 대체한다.
         }
 
+        ownsIcon = false;
         return SystemIcons.Application;
     }
 
@@ -101,7 +110,7 @@ internal sealed class TrayApplication : ApplicationContext
 
         var (label, icon) = status switch
         {
-            ServiceControllerStatus.Running => ("실행 중", SystemIcons.Application),
+            ServiceControllerStatus.Running => ("실행 중", _roleIcon),
             ServiceControllerStatus.Stopped => ("중지됨", SystemIcons.Error),
             ServiceControllerStatus.StartPending => ("시작 중", SystemIcons.Question),
             ServiceControllerStatus.StopPending => ("중지 중", SystemIcons.Question),
@@ -239,6 +248,7 @@ internal sealed class TrayApplication : ApplicationContext
             _timer.Dispose();
             _icon.Visible = false;
             _icon.Dispose();
+            if (_ownsRoleIcon) _roleIcon.Dispose();
             _icon.ContextMenuStrip?.Dispose();
         }
 

@@ -146,7 +146,7 @@ public sealed class Audit50AgentTests
     public void UrlGuard_AcceptsBracketedIpv6Loopback()
     {
         Assert.True(UrlGuard.IsLoopbackHost("[::1]"));
-        Assert.True(UrlGuard.IsSafeBrowserUrl("http://[::1]:5080"));
+        Assert.True(UrlGuard.IsSafeLabManagerUrl("http://[::1]:5080"));
     }
 
     [Theory]
@@ -190,12 +190,6 @@ public sealed class Audit50AgentTests
         public Task<IReadOnlyList<JobSummary>> GetRecentJobsAsync(
             string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>([]);
-        public Task AppendEventAsync(string jobId, string level, string message, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-        public Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(
-            string jobId, int limit = 200, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<JobEventRecord>>([]);
-
         public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default) =>
             Task.FromResult(_settings.TryGetValue(key, out var value) ? value : null);
 

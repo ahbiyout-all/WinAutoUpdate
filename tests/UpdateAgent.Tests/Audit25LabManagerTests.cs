@@ -316,7 +316,7 @@ public sealed class Audit25LabManagerTests
                 }, "PC-03");
             }
 
-            var snapshot = await LiveSnapshotBuilder.BuildAsync(store);
+            var snapshot = await LiveSnapshotBuilder.BuildAsync(store, new AgentIntegrityService(store));
             Assert.Equal(1, snapshot.AttentionCount);
             Assert.Equal(121, snapshot.ActiveJobCount);
             Assert.Contains(snapshot.Jobs, job => job.JobId == "job-attention");
@@ -444,7 +444,8 @@ public sealed class Audit25LabManagerTests
             new AgentPolicyService(store),
             new LiveEventBus(),
             new CheckinGateRegistry(),
-            CancellationToken.None);
+            CancellationToken.None,
+            null);
 
     private static AgentCommand Command(
         string id,

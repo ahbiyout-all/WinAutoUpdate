@@ -138,20 +138,6 @@ public sealed class SqliteJobStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Events_AreReturnedNewestFirst()
-    {
-        await _store.InitializeAsync();
-        await _store.AppendEventAsync("job-1", "Information", "first");
-        await _store.AppendEventAsync("job-1", "Warning", "second");
-
-        var events = await _store.GetEventsAsync("job-1");
-
-        Assert.Equal(2, events.Count);
-        Assert.Equal("second", events[0].Message);
-        Assert.Equal("Warning", events[0].Level);
-    }
-
-    [Fact]
     public async Task Settings_RoundTrip()
     {
         await _store.InitializeAsync();

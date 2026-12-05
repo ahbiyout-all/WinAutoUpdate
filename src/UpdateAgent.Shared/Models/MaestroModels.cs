@@ -10,9 +10,6 @@ public sealed record MaestroDetectionResult
     public IReadOnlyList<string> Processes { get; init; } = [];
     public IReadOnlyList<string> InstallPaths { get; init; } = [];
 
-    /// <summary>Maestro의 Windows Update 기능 상태. API가 없으면 Unknown으로 둔다.</summary>
-    public MaestroWuFeatureStatus WuFeatureStatus { get; init; } = MaestroWuFeatureStatus.Unknown;
-
     public DateTimeOffset DetectedAt { get; init; } = UpdateAgent.Guards.UtcClock.Now;
 
     /// <summary>감지 자체가 실패해 설치 여부를 알 수 없는 경우.</summary>
@@ -22,13 +19,6 @@ public sealed record MaestroDetectionResult
 
     /// <summary>감지 예외로 설치 여부를 확인하지 못한 경우.</summary>
     public static MaestroDetectionResult Failed { get; } = new() { DetectionFailed = true };
-}
-
-public enum MaestroWuFeatureStatus
-{
-    Unknown = 0,
-    Enabled = 1,
-    Disabled = 2,
 }
 
 /// <summary>작업 전/후 교사가 수행해야 하는 Maestro 수동 단계.</summary>

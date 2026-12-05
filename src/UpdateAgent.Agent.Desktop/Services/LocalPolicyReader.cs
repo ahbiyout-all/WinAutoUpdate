@@ -5,7 +5,7 @@ using UpdateAgent.Shared.Serialization;
 namespace UpdateAgent.Agent.Desktop.Services;
 
 /// <summary>
-/// 서비스 로컬 DB에 캐시된 교사 정책을 읽는다. 학생용 앱은 토큰 없이 로컬 설정만 읽는다.
+/// 서비스 로컬 DB에 캐시된 교사 정책을 읽는다. 학생용 앱은 로컬 설정만 읽는다.
 /// </summary>
 public sealed class LocalPolicyReader
 {

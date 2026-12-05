@@ -211,7 +211,6 @@ public sealed record AgentCheckInResponse
 {
     public DateTimeOffset ServerTime { get; init; } = UpdateAgent.Guards.UtcClock.Now;
     public IReadOnlyList<AgentCommand> Commands { get; init; } = [];
-    public JobAssignment? Assignment { get; init; }
     public UpdatePolicy? Policy { get; init; }
     public bool MaestroManualConfirmationRequired { get; init; } = true;
     public string? Notice { get; init; }
@@ -221,25 +220,6 @@ public sealed record AgentCheckInResponse
     /// 비어 있으면 제출한 결과 전체를 ack 처리한다.
     /// </summary>
     public IReadOnlyList<CommandResultOutcome> CommandResultOutcomes { get; init; } = [];
-}
-
-public enum JobAssignmentAction
-{
-    Start = 0,
-    Resume = 1,
-    Cancel = 2,
-}
-
-/// <summary>LabManager가 내리는 작업 배정. 에이전트는 이 정보를 캐시한다.</summary>
-public sealed record JobAssignment
-{
-    public required string JobId { get; init; }
-    public JobAssignmentAction Action { get; init; } = JobAssignmentAction.Start;
-    public UpdatePolicy Policy { get; init; } = UpdatePolicy.Default;
-    public DateTimeOffset AssignedAt { get; init; } = UpdateAgent.Guards.UtcClock.Now;
-    public string? Note { get; init; }
-    public bool MaestroConfirmed { get; init; }
-    public string ConfirmedBy { get; init; } = "teacher";
 }
 
 /// <summary>StartJob 명령의 payload.</summary>

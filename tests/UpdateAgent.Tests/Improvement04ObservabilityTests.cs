@@ -563,7 +563,8 @@ public sealed class Improvement04ObservabilityTests
             new AgentPolicyService(store),
             new LiveEventBus(),
             new CheckinGateRegistry(),
-            default);
+            default,
+            null);
         Assert.Equal(StatusCodes.Status200OK, result.StatusCode);
     }
 

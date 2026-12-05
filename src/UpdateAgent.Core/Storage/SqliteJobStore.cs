@@ -5,15 +5,6 @@ using UpdateAgent.Shared.Serialization;
 
 namespace UpdateAgent.Core.Storage;
 
-public sealed record JobEventRecord
-{
-    public long Id { get; init; }
-    public required string JobId { get; init; }
-    public DateTimeOffset Timestamp { get; init; }
-    public string Level { get; init; } = "Information";
-    public string Message { get; init; } = "";
-}
-
 public interface IJobStore
 {
     Task InitializeAsync(CancellationToken cancellationToken = default);
@@ -21,8 +12,6 @@ public interface IJobStore
     Task<JobDetail?> GetJobAsync(string jobId, CancellationToken cancellationToken = default);
     Task<JobDetail?> GetActiveJobAsync(string agentId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummary>> GetRecentJobsAsync(string agentId, int limit = 20, CancellationToken cancellationToken = default);
-    Task AppendEventAsync(string jobId, string level, string message, CancellationToken cancellationToken = default);
-    Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(string jobId, int limit = 200, CancellationToken cancellationToken = default);
     Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default);
     Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default);
 }
@@ -65,16 +54,6 @@ public sealed class SqliteJobStore : IJobStore
 
             CREATE INDEX IF NOT EXISTS ix_jobs_agent_state ON jobs(agent_id, state);
             CREATE INDEX IF NOT EXISTS ix_jobs_updated ON jobs(updated_at DESC);
-
-            CREATE TABLE IF NOT EXISTS job_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                job_id TEXT NOT NULL,
-                ts TEXT NOT NULL,
-                level TEXT NOT NULL,
-                message TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS ix_job_events_job ON job_events(job_id, id DESC);
 
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
@@ -151,56 +130,6 @@ public sealed class SqliteJobStore : IJobStore
         {
             var detail = UpdateAgentJson.Deserialize<JobDetail>(reader.GetString(0));
             if (detail is not null) results.Add(detail.Summary);
-        }
-
-        return results;
-    }
-
-    public async Task AppendEventAsync(
-        string jobId,
-        string level,
-        string message,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO job_events(job_id, ts, level, message)
-            VALUES($job, $ts, $level, $message);
-            """;
-        command.Parameters.AddWithValue("$job", jobId);
-        command.Parameters.AddWithValue("$ts", UtcClock.FormatNow());
-        command.Parameters.AddWithValue("$level", level);
-        command.Parameters.AddWithValue("$message", message);
-        await command.ExecuteNonQueryAsync(cancellationToken);
-    }
-
-    public async Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(
-        string jobId,
-        int limit = 200,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT id, job_id, ts, level, message FROM job_events
-            WHERE job_id = $job ORDER BY id DESC LIMIT $limit;
-            """;
-        command.Parameters.AddWithValue("$job", jobId);
-        command.Parameters.AddWithValue("$limit", limit);
-
-        var results = new List<JobEventRecord>();
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            results.Add(new JobEventRecord
-            {
-                Id = reader.GetInt64(0),
-                JobId = reader.GetString(1),
-                Timestamp = DateTimeOffset.Parse(reader.GetString(2)),
-                Level = reader.GetString(3),
-                Message = reader.GetString(4),
-            });
         }
 
         return results;

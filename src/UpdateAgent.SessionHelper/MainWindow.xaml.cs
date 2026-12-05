@@ -66,9 +66,6 @@ public partial class MainWindow : Window
             case OverlayMessageKind.Hide:
                 HideOverlay(message.Notice);
                 break;
-
-            case OverlayMessageKind.Ping:
-                break;
         }
     }
 

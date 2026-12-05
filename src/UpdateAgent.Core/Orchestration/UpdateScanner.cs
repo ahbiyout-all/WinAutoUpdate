@@ -35,8 +35,7 @@ public sealed class UpdateScanner
         var result = await _wua.ScanAsync(effectivePolicy.IncludeDrivers, cancellationToken);
         var evaluation = UpdatePolicyEvaluator.Evaluate(
             result.Updates.Select(u => u.Info),
-            effectivePolicy,
-            _os);
+            effectivePolicy);
 
         return new ScanReport
         {

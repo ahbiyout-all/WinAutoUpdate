@@ -101,7 +101,6 @@ public sealed class LocalControlTests
             IncludeCritical = false,
             IncludeImportant = false,
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
         }.HasAnyUpdateCategory);
     }
 
@@ -120,7 +119,6 @@ public sealed class LocalControlTests
             OverlayEnabled = false,
             MaxRebootCount = 7,
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
         };
         var options = new ManualUpdateOptions
         {
@@ -145,7 +143,6 @@ public sealed class LocalControlTests
         Assert.True(applied.PauseOnUserLogon);
         Assert.True(applied.ShutdownAfterComplete);
         Assert.True(applied.IncludeFeatureUpdates);
-        Assert.Equal("26H2", applied.ApprovedFeatureRelease);
     }
 
     [Fact]
@@ -329,7 +326,6 @@ public sealed class LocalControlTests
         Assert.Equal(5, usedPolicy.MaxRebootCount);
         Assert.False(usedPolicy.OverlayEnabled);
         Assert.True(usedPolicy.IncludeFeatureUpdates);
-        Assert.Null(usedPolicy.ApprovedFeatureRelease);
     }
 
     [Fact]

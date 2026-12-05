@@ -260,7 +260,6 @@ public sealed class Audit50Round2CoreTests
         Assert.False(ok.ProbeFailed);
 
         IRebootManager legacy = new LegacyRebootManager();
-        Assert.False(legacy.IsRebootPending());
         var probe = legacy.ProbeRebootPending();
         Assert.False(probe.ProbeFailed);
         Assert.False(probe.Pending);
@@ -672,14 +671,6 @@ public sealed class Audit50Round2CoreTests
             string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>([]);
 
-        public Task AppendEventAsync(
-            string jobId, string level, string message, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(
-            string jobId, int limit = 200, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<JobEventRecord>>([]);
-
         public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default) =>
             Task.FromResult<string?>(null);
 
@@ -715,13 +706,6 @@ public sealed class Audit50Round2CoreTests
 
         public Task<MaestroChecklist> ConfirmProtectionSuspendedAsync(
             string jobId, string confirmedBy, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new MaestroChecklist { JobId = jobId });
-
-        public Task<MaestroChecklist> ConfirmRestoredAsync(
-            string jobId,
-            bool stateSaved,
-            bool protectionRestored,
-            CancellationToken cancellationToken = default) =>
             Task.FromResult(new MaestroChecklist { JobId = jobId });
 
         public Task<RestoreMarker> WriteResumeMarkerAsync(
@@ -770,7 +754,6 @@ public sealed class Audit50Round2CoreTests
             return Task.CompletedTask;
         }
 
-        public bool IsRebootPending() => Probe.Pending ?? false;
 
         public RebootPendingProbeResult ProbeRebootPending() => Probe;
     }
@@ -779,7 +762,6 @@ public sealed class Audit50Round2CoreTests
     {
         public UserSessionProbeResult Result { get; set; } = UserSessionProbeResult.Success([]);
 
-        public IReadOnlyList<InteractiveSession> GetInteractiveSessions() => Result.Sessions;
 
         public bool HasInteractiveUser() => Result.ProbeFailed || Result.Sessions.Count > 0;
 
@@ -798,12 +780,12 @@ public sealed class Audit50Round2CoreTests
             int delaySeconds, string reason, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        public bool IsRebootPending() => false;
+        public RebootPendingProbeResult ProbeRebootPending() => RebootPendingProbeResult.Ok(false);
     }
 
     private sealed class LegacySessionProbe : IUserSessionProbe
     {
-        public IReadOnlyList<InteractiveSession> GetInteractiveSessions() => [];
+        public UserSessionProbeResult Probe() => UserSessionProbeResult.Success([]);
 
         public bool HasInteractiveUser() => false;
     }

@@ -144,7 +144,7 @@ public sealed class Audit50Round2LabManagerTests
 
             var active = await store.GetActiveJobsAsync();
             var total = await store.CountActiveJobsAsync();
-            var snapshot = await LiveSnapshotBuilder.BuildAsync(store);
+            var snapshot = await LiveSnapshotBuilder.BuildAsync(store, new AgentIntegrityService(store));
 
             Assert.Equal(LabStore.MaxActiveJobs + 12, total);
             Assert.Equal(LabStore.MaxActiveJobs, active.Count);
@@ -191,7 +191,8 @@ public sealed class Audit50Round2LabManagerTests
                 new AgentPolicyService(store),
                 new LiveEventBus(),
                 new CheckinGateRegistry(),
-                CancellationToken.None);
+                CancellationToken.None,
+                null);
 
             Assert.Equal(200, result.StatusCode);
             Assert.Null(await store.GetJobAsync("job-over-cap"));

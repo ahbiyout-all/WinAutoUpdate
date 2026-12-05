@@ -230,12 +230,6 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
         if (!maestro.Installed)
             return PreflightCheck.Pass("Maestro 복원", "Maestro Network 7이 감지되지 않았습니다.");
 
-        if (maestro.WuFeatureStatus == MaestroWuFeatureStatus.Enabled)
-        {
-            return PreflightCheck.Warn("Maestro Windows Update",
-                "Maestro의 Windows Update 기능이 켜져 있습니다. 작업 중 수동 실행하지 마세요.");
-        }
-
         if (!policy.RequireMaestroManualConfirmation || maestroConfirmed)
         {
             return PreflightCheck.Pass("Maestro 복원",

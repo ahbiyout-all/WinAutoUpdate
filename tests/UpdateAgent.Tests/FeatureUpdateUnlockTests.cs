@@ -1,5 +1,4 @@
 using UpdateAgent.Core.Policy;
-using UpdateAgent.Core.Windows;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Tests;
@@ -16,34 +15,14 @@ public sealed class FeatureUpdateUnlockTests
         IsFeatureUpdate = category == UpdateCategory.Upgrade,
     };
 
-    private static IEnumerable<OsInfo> AllOsKinds()
-    {
-        yield return WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
-        yield return WindowsOsInfoProvider.Create("Windows 10 Pro", "Professional", "22H2", 19045);
-        yield return WindowsOsInfoProvider.Create(
-            "Windows 11 Enterprise LTSC", "EnterpriseS", "24H2", 26100);
-        yield return WindowsOsInfoProvider.Create(
-            "Windows Server 2025 Standard", "ServerStandard", "24H2", 26100,
-            installationType: "Server");
-        yield return WindowsOsInfoProvider.Create(
-            "Windows Server 2025 Standard", "ServerStandard", "24H2", 26100,
-            installationType: "Server Core");
-        yield return new OsInfo();
-    }
-
     [Theory]
     [InlineData(UpdateCategory.Upgrade)]
     [InlineData(UpdateCategory.FeaturePack)]
-    public void FeatureUpdates_AreSelectedOnEveryOs_WhenExplicitlyEnabled(UpdateCategory category)
+    public void FeatureUpdates_AreSelected_WhenExplicitlyEnabled(UpdateCategory category)
     {
         var policy = UpdatePolicy.Default with { IncludeFeatureUpdates = true };
 
-        foreach (var os in AllOsKinds())
-        {
-            Assert.True(
-                UpdatePolicyEvaluator.IsSelected(FeatureItem(category), policy, os).Selected,
-                $"{os.GroupId}: 명시적으로 켠 기능 업데이트가 선택되어야 합니다.");
-        }
+        Assert.True(UpdatePolicyEvaluator.IsSelected(FeatureItem(category), policy).Selected);
     }
 
     [Theory]
@@ -51,11 +30,8 @@ public sealed class FeatureUpdateUnlockTests
     [InlineData(UpdateCategory.FeaturePack)]
     public void FeatureUpdates_RemainExcludedByDefault(UpdateCategory category)
     {
-        foreach (var os in AllOsKinds())
-        {
-            Assert.False(UpdatePolicyEvaluator.IsSelected(
-                FeatureItem(category), UpdatePolicy.Default, os).Selected);
-        }
+        Assert.False(UpdatePolicyEvaluator.IsSelected(
+            FeatureItem(category), UpdatePolicy.Default).Selected);
     }
 
     [Fact]
@@ -68,7 +44,7 @@ public sealed class FeatureUpdateUnlockTests
         };
 
         Assert.False(UpdatePolicyEvaluator.IsSelected(
-            FeatureItem(UpdateCategory.FeaturePack), optionalPolicy, AllOsKinds().First()).Selected);
+            FeatureItem(UpdateCategory.FeaturePack), optionalPolicy).Selected);
     }
 
     [Fact]

@@ -4,7 +4,6 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>dotnet-UpdateAgent.Service-e2949fc3-6ebf-4cb0-9907-70b996b5ff3c</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

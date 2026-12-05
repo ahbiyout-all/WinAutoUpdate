@@ -142,7 +142,6 @@ public sealed class Audit50CoreTests
         {
             RequireMaestroManualConfirmation = false,
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "26H2",
         };
         var store = new FakeStore { Detail = Detail(state: UpdateJobState.Pending, policy: policy) };
         await using var runner = CreateRunner(store, wua);
@@ -152,7 +151,6 @@ public sealed class Audit50CoreTests
         await WaitUntilAsync(() => runner.Current?.Summary.IsTerminal == true);
 
         Assert.True(runner.Current!.Policy.IncludeFeatureUpdates);
-        Assert.Equal("26H2", runner.Current.Policy.ApprovedFeatureRelease);
         Assert.Equal(1, runner.Current.Summary.InstalledItems);
     }
 
@@ -294,7 +292,6 @@ public sealed class Audit50CoreTests
         var policy = UpdatePolicy.Default with
         {
             IncludeFeatureUpdates = true,
-            ApprovedFeatureRelease = "27H2",
         };
 
         var report = await new UpdateScanner(wua, Windows11).ScanAsync(policy);
@@ -401,14 +398,6 @@ public sealed class Audit50CoreTests
             string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>([]);
 
-        public Task AppendEventAsync(
-            string jobId, string level, string message, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-
-        public Task<IReadOnlyList<JobEventRecord>> GetEventsAsync(
-            string jobId, int limit = 200, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<JobEventRecord>>([]);
-
         public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default) =>
             Task.FromResult<string?>(null);
 
@@ -452,13 +441,6 @@ public sealed class Audit50CoreTests
 
         public Task<MaestroChecklist> ConfirmProtectionSuspendedAsync(
             string jobId, string confirmedBy, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new MaestroChecklist { JobId = jobId });
-
-        public Task<MaestroChecklist> ConfirmRestoredAsync(
-            string jobId,
-            bool stateSaved,
-            bool protectionRestored,
-            CancellationToken cancellationToken = default) =>
             Task.FromResult(new MaestroChecklist { JobId = jobId });
 
         public Task<RestoreMarker> WriteResumeMarkerAsync(
@@ -506,12 +488,12 @@ public sealed class Audit50CoreTests
             return Task.CompletedTask;
         }
 
-        public bool IsRebootPending() => false;
+        public RebootPendingProbeResult ProbeRebootPending() => RebootPendingProbeResult.Ok(false);
     }
 
     private sealed class FakeSessions : IUserSessionProbe
     {
-        public IReadOnlyList<InteractiveSession> GetInteractiveSessions() => [];
+        public UserSessionProbeResult Probe() => UserSessionProbeResult.Success([]);
 
         public bool HasInteractiveUser() => false;
     }

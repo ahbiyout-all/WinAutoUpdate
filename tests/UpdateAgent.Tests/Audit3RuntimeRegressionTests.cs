@@ -191,7 +191,6 @@ public sealed class Audit3RuntimeRegressionTests
         public Task ScheduleShutdownAsync(int delaySeconds, string reason, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        public bool IsRebootPending() => false;
 
         public RebootPendingProbeResult ProbeRebootPending() => RebootPendingProbeResult.Ok(false);
     }
