@@ -28,6 +28,7 @@ internal sealed class TrayApplication : ApplicationContext
     private string _connectionLabel = "확인 중";
     private bool _connectionRefreshInFlight;
     private bool _disposed;
+    private int _statusGeneration;
 
     public TrayApplication(TrayMode mode)
     {
@@ -97,6 +98,7 @@ internal sealed class TrayApplication : ApplicationContext
 
     private void RefreshStatus()
     {
+        var generation = ++_statusGeneration;
         ServiceControllerStatus? status = null;
         try
         {
@@ -131,7 +133,7 @@ internal sealed class TrayApplication : ApplicationContext
 
         if (status == ServiceControllerStatus.Running)
         {
-            _ = RefreshConnectionAsync();
+            _ = RefreshConnectionAsync(generation);
         }
         else
         {
@@ -144,7 +146,7 @@ internal sealed class TrayApplication : ApplicationContext
     /// 서비스의 로컬 제어 파이프에서 LabManager 연결 상태를 읽어 트레이 메뉴/도움말에 표시한다.
     /// 서비스가 중지됐거나 응답이 없으면 추측하지 않고 "확인 불가"로 둔다.
     /// </summary>
-    private async Task RefreshConnectionAsync()
+    private async Task RefreshConnectionAsync(int generation)
     {
         if (_connectionRefreshInFlight || _disposed) return;
         _connectionRefreshInFlight = true;
@@ -152,7 +154,8 @@ internal sealed class TrayApplication : ApplicationContext
         {
             var response = await new LocalControlPipeClient().SendAsync(
                 new LocalControlRequest { Action = LocalControlActions.GetStatus }).ConfigureAwait(true);
-            if (_disposed) return;
+            // 그 사이 서비스가 중지됐거나 새 조회가 시작됐으면 오래된 결과를 버린다.
+            if (_disposed || generation != Volatile.Read(ref _statusGeneration)) return;
 
             _connectionLabel = response.Success && response.Connection is { } connection
                 ? DescribeConnection(connection)
@@ -161,7 +164,7 @@ internal sealed class TrayApplication : ApplicationContext
         }
         catch
         {
-            if (!_disposed)
+            if (!_disposed && generation == Volatile.Read(ref _statusGeneration))
             {
                 _connectionLabel = "확인 불가";
                 RefreshConnectionText();
@@ -224,7 +227,7 @@ internal sealed class TrayApplication : ApplicationContext
 
         try
         {
-            Process.Start(new ProcessStartInfo(target)
+            using var started = Process.Start(new ProcessStartInfo(target)
             {
                 UseShellExecute = false,
                 WorkingDirectory = Path.GetDirectoryName(target) ?? AppContext.BaseDirectory
@@ -245,6 +248,7 @@ internal sealed class TrayApplication : ApplicationContext
         if (disposing)
         {
             _disposed = true;
+            _statusGeneration++;
             _timer.Dispose();
             _icon.Visible = false;
             _icon.Dispose();

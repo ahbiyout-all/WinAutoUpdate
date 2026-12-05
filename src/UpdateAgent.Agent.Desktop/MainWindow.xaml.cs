@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _startCts;
     private int _refreshGeneration;
     private bool _refreshInFlight;
+    private bool _refreshPending;
     private bool _startRequestInFlight;
     private bool _closing;
 
@@ -59,9 +60,33 @@ public partial class MainWindow : Window
     /// <summary>동시에 여러 조회가 돌아도 마지막 요청만 화면에 반영한다.</summary>
     private async Task RefreshAsync()
     {
-        // 자동 새로고침과 수동 새로고침이 겹쳐도 파이프 요청을 중복하지 않는다.
-        if (_refreshInFlight) return;
+        // 조회 중 들어온 후속 요청은 버리지 않고 끝나면 한 번 더 조회한다.
+        // 시작 직후의 새로고침이 진행 중 조회에 흡수돼 시작 전 스냅샷이 남는 것을 막는다.
+        if (_refreshInFlight)
+        {
+            _refreshPending = true;
+            return;
+        }
+
         _refreshInFlight = true;
+        try
+        {
+            while (true)
+            {
+                _refreshPending = false;
+                await RefreshOnceAsync().ConfigureAwait(true);
+                if (_closing || !_refreshPending) break;
+            }
+        }
+        finally
+        {
+            _refreshInFlight = false;
+            if (!_startRequestInFlight && !_closing) RefreshButton.IsEnabled = true;
+        }
+    }
+
+    private async Task RefreshOnceAsync()
+    {
         var generation = ++_refreshGeneration;
         RefreshButton.IsEnabled = false;
         try
@@ -122,9 +147,8 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _refreshInFlight = false;
             // 시작 요청 중이거나 더 최신 조회가 있으면 버튼 상태를 바꾸지 않는다.
-            if (generation == _refreshGeneration && !_startRequestInFlight && !_closing)
+            if (!_refreshPending && generation == _refreshGeneration && !_startRequestInFlight && !_closing)
                 RefreshButton.IsEnabled = true;
         }
     }
@@ -207,7 +231,8 @@ public partial class MainWindow : Window
         _startCts = new CancellationTokenSource();
         try
         {
-            var teacherPolicy = await _policyReader.ReadAsync().ConfigureAwait(true);
+            var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
+            if (_closing) return;
             var optionsWindow = new ManualUpdateOptionsWindow(teacherPolicy) { Owner = this };
             if (optionsWindow.ShowDialog() != true) return;
 

@@ -394,6 +394,92 @@ public sealed class Audit25LabManagerTests
         });
     }
 
+    [Fact]
+    public async Task CleanupRetention_PrunesTerminalJobsBeyondKeepLimit()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var baseTime = DateTimeOffset.UtcNow.AddDays(-30);
+            for (var i = 0; i < LabStore.MaxRetainedTerminalJobsPerAgent + 5; i++)
+            {
+                await store.SaveJobSummaryAsync(new JobSummary
+                {
+                    JobId = $"job-{i:D3}",
+                    AgentId = "pc-1",
+                    State = UpdateJobState.Completed,
+                    StartedAt = baseTime.AddMinutes(i),
+                    UpdatedAt = baseTime.AddMinutes(i),
+                }, "PC-01");
+            }
+
+            await store.CleanupRetentionAsync();
+
+            var jobs = await store.GetJobsAsync(1000);
+            Assert.Equal(LabStore.MaxRetainedTerminalJobsPerAgent, jobs.Count);
+            Assert.NotNull(await store.GetJobAsync($"job-{LabStore.MaxRetainedTerminalJobsPerAgent + 4:D3}"));
+            Assert.Null(await store.GetJobAsync("job-000"));
+        });
+    }
+
+    [Fact]
+    public async Task TrySaveJobSummaryIfState_OnlyUpdatesWhenStateMatches()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            await store.SaveJobSummaryAsync(new JobSummary
+            {
+                JobId = "job-cas",
+                AgentId = "pc-1",
+                State = UpdateJobState.Pending,
+                StartedAt = now,
+                UpdatedAt = now,
+            }, "PC-01");
+
+            var cancelled = new JobSummary
+            {
+                JobId = "job-cas",
+                AgentId = "pc-1",
+                State = UpdateJobState.Cancelled,
+                StartedAt = now,
+                UpdatedAt = now,
+                CompletedAt = now,
+            };
+            Assert.True(await store.TrySaveJobSummaryIfStateAsync(cancelled, "PC-01", UpdateJobState.Pending));
+
+            var completed = cancelled with { State = UpdateJobState.Completed, CompletedAt = now };
+            Assert.False(await store.TrySaveJobSummaryIfStateAsync(completed, "PC-01", UpdateJobState.Pending));
+            Assert.Equal(UpdateJobState.Cancelled, (await store.GetJobAsync("job-cas"))!.Summary.State);
+        });
+    }
+
+    [Fact]
+    public void JobStateGuard_RejectsStateChangeAtSameReportedTime()
+    {
+        var reportedAt = DateTimeOffset.UtcNow;
+        var stored = new JobSummary
+        {
+            JobId = "job-guard",
+            AgentId = "pc-1",
+            State = UpdateJobState.Pending,
+            StartedAt = reportedAt.AddMinutes(-1),
+            UpdatedAt = reportedAt,
+            ReportedAt = reportedAt,
+        };
+        var sameTimeInstalling = stored with { State = UpdateJobState.Installing };
+        var sameTimeHeartbeat = stored with { Phase = "계속" };
+        var laterInstalling = stored with
+        {
+            State = UpdateJobState.Installing,
+            ReportedAt = reportedAt.AddSeconds(1),
+            UpdatedAt = reportedAt.AddSeconds(1),
+        };
+
+        Assert.False(JobStateGuard.CanAccept(stored, sameTimeInstalling, "pc-1", reportedAt.AddSeconds(2)));
+        Assert.True(JobStateGuard.CanAccept(stored, sameTimeHeartbeat, "pc-1", reportedAt.AddSeconds(2)));
+        Assert.True(JobStateGuard.CanAccept(stored, laterInstalling, "pc-1", reportedAt.AddSeconds(2)));
+    }
+
     // ---------------- G. 외부 링크 정화 ----------------
 
     [Theory]

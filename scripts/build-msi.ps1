@@ -94,8 +94,12 @@ function Get-VersionFromBuildProps {
         throw "No <Version> element found in $Path."
     }
 
-    # MSI ProductVersion accepts digits only: drop '-' prerelease and '+commit' metadata.
-    return ($Matches[1] -split '[+-]')[0]
+    # Fail closed on suffixes instead of silently truncating them (CI does the same).
+    $raw = $Matches[1].Trim()
+    if ($raw -notmatch '^\d+\.\d+\.\d+$') {
+        throw "Version must look like Major.Minor.Build (digits only): $raw"
+    }
+    return $raw
 }
 
 function Assert-WixFallbackVersion {
@@ -148,9 +152,10 @@ function Remove-UnwantedStagedFiles {
     $blockedExtensions = @(
         ".pdb", ".xml", ".md", ".txt", ".rtf", ".pdf", ".doc", ".docx",
         ".log", ".tmp", ".msi", ".msix", ".cab", ".zip", ".7z", ".rar",
-        ".lnk", ".url"
+        ".lnk", ".url", ".br", ".gz"
     )
     $blockedFolders = @("docs", "doc", "samples", "examples", "portable")
+    $blockedNames = @("web.config", "updateagent.labmanager.staticwebassets.endpoints.json")
 
     $removed = New-Object System.Collections.Generic.List[string]
 
@@ -164,7 +169,9 @@ function Remove-UnwantedStagedFiles {
                 Where-Object { $blockedFolders -contains $_.ToLowerInvariant() })
         }
 
-        if ($inBlockedFolder -or $blockedExtensions -contains $_.Extension.ToLowerInvariant()) {
+        if ($inBlockedFolder -or
+            $blockedNames -contains $_.Name.ToLowerInvariant() -or
+            $blockedExtensions -contains $_.Extension.ToLowerInvariant()) {
             $removed.Add($relative)
             Remove-Item -LiteralPath $_.FullName -Force
         }
@@ -226,6 +233,7 @@ if ($FrameworkDependent) {
 Write-Host ""
 
 if (Test-Path -LiteralPath $StagingRoot) {
+    Assert-SafeRecurseDeletePath -Path $StagingRoot -ExpectedParent $repoRoot | Out-Null
     Remove-Item -LiteralPath $StagingRoot -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $StagingRoot | Out-Null
@@ -377,6 +385,7 @@ $buildInfo | ConvertTo-Json -Depth 5 |
     Set-Content -LiteralPath $buildInfoPath -Encoding UTF8
 
 if (-not $KeepStaging) {
+    Assert-SafeRecurseDeletePath -Path $StagingRoot -ExpectedParent $repoRoot | Out-Null
     Remove-Item -LiteralPath $StagingRoot -Recurse -Force
 }
 

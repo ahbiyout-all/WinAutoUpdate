@@ -61,7 +61,7 @@ C:\Program Files\UpdateAgent\
   unins000.exe        제거 프로그램
 
 C:\ProgramData\UpdateAgent\
-  agent.json            LabManager URL / 에이전트 토큰 (ACL 제한)
+  agent.json            LabManager URL (ACL 제한)
   power-schedule.json   예약 전원 규칙·발화 슬롯 (체크인 명령으로 갱신)
   power-schedule.json.bad  손상 파일 격리 시에만 생성
   logs\                 서비스 로그
@@ -82,7 +82,7 @@ C:\Program Files\UpdateAgent\LabManager\
   UpdateAgent.LabManager.exe          HTTP API 서버 + 런타임 DLL (Windows 서비스)
   Tray\                               UpdateAgent.Tray.exe + UpdateAgent.LabManager.ico
   wwwroot\                            대시보드/모니터(index.html, app.js, monitor.html, monitor.js, styles.css)
-  appsettings.json                    관리자/에이전트 토큰, 수신 URL
+  appsettings.json                    수신 URL (토큰 설정 없음)
   unins000.exe
 ```
 
@@ -93,10 +93,10 @@ C:\Program Files\UpdateAgent\LabManager\
   트레이 메뉴에서 대시보드를 Edge/Chrome 앱 모드로 엽니다.
 - 런처는 창 없이 동작하며, 서비스가 없으면 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
   이미 실행 중인 서버는 재사용합니다. 앱 모드 창을 닫아도 서버는 계속 실행됩니다.
-- 관리자 토큰은 전용 브라우저 프로필(`%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`)의
-  localStorage에 저장됩니다. 런처 설정은 같은 폴더의 `desktop-settings.json`에 저장됩니다.
+- 런처 설정은 전용 브라우저 프로필(`%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`)과
+  같은 폴더의 `desktop-settings.json`에 저장됩니다. 앱 토큰 인증은 없습니다.
 - 대시보드의 **작업 현황 모니터** 버튼 또는 런처 `--monitor` 인자로 전용 모니터 창(`/monitor.html`)을 열 수 있습니다.
-  모니터는 `GET /api/admin/live` SSE 스트림으로 작업/에이전트 변경을 실시간 수신하며, 같은 브라우저 프로필의 토큰을 공유합니다.
+  모니터는 `GET /api/admin/live` SSE 스트림으로 작업/에이전트 변경을 실시간 수신하며, 같은 브라우저 프로필을 사용합니다.
 - `appsettings.json`은 신규 설치 시에만 생성되며, 업그레이드 시 기존 설정을 덮어쓰지 않습니다.
   v0.1.51부터는 보존된 설정에 `LabManager:DataDirectory`가 없으면 `C:\ProgramData\UpdateAgent\LabManager`를
   추가하므로, v0.1.48 이하에서 업그레이드할 때 설치가 중단되지 않습니다.
@@ -129,7 +129,7 @@ C:\Program Files\UpdateAgent\LabManager\
      반환하면 이미 제거된 설치로 보고 경고(로그) 후 **계속 설치합니다.**
    - LabManager: 제거 프로그램을 찾지 못하면 **설치를 중단합니다**(fail-closed).
    - 제거 전 `appsettings.json`을 임시 폴더에 백업하고, 제거 후 복원합니다.
-     백업 삭제가 실패하면 이전 토큰이 임시 폴더에 남으므로 설치를 중단합니다.
+     백업 삭제가 실패하면 이전 설정이 임시 폴더에 남으므로 설치를 중단합니다.
    - 실제 제거 실행이 실패하면 새 설치를 중단하고 오류를 표시합니다.
      종료 대상 앱을 끝내지 못하면 방화벽 규칙이나 서비스 복구 설정을 바꾸지 않고 중단합니다.
 5. **설치**
@@ -140,7 +140,7 @@ C:\Program Files\UpdateAgent\LabManager\
    - `바로가기:` 작업에서 체크/해제할 수 있습니다(기본 체크).
 7. **서비스·방화벽·설정 적용**
    - Agent: 서비스 등록/갱신, 이전 버전 방화벽 규칙 정리, 선택적 `agent.json` 작성.
-   - LabManager: `UpdateAgentLabManager` 서비스 등록/갱신, TCP 5080 방화벽 규칙 적용, 실제 토큰이 있으면 서비스 시작까지 확인합니다.
+   - LabManager: `UpdateAgentLabManager` 서비스 등록/갱신, TCP 5080 방화벽 규칙 적용, 서비스 시작까지 확인합니다.
 8. **앱 실행**
    - Agent: 서비스를 시작한 뒤 `sc.exe query` 결과로 실제 `RUNNING` 상태를 확인합니다(v0.1.44).
      확인하지 못하면 설치를 중단합니다. 마지막 화면에서 `UpdateAgent 상태 확인` 데스크톱 앱을 실행할 수 있습니다.
@@ -151,13 +151,8 @@ C:\Program Files\UpdateAgent\LabManager\
       실행 중인 서비스에 작업을 요청합니다. 시작 전 **수동 업데이트 옵션** 창에서 프리셋과 세부 항목을 고를 수 있고,
       선택 값은 파이프 요청의 `options`로 전달됩니다. 학생 계정(UAC 필터링 토큰 포함)이 연결할 수 있도록 파이프 ACL에
       인증 사용자가 포함됩니다.
-   - LabManager: 첫 설치에는 **실제 AdminToken/AgentToken 두 개가 내장되어 있어야 합니다**.
-     값이 비어 있거나 `change-me-*`, `sample-*-replace-before-pilot`이면 설치가 중단됩니다(fail-closed).
-     공개된 샘플 값으로 서버가 뜨는 일은 없으므로, 토큰 secret을 설정해 빌드한 설치 파일을 사용하세요.
-     업데이트의 재사용/무인 설치는 내장 토큰을 읽지 않고 기존 `appsettings.json`을 그대로 유지합니다.
-     교체를 선택하면 릴리스 내장 두 줄(또는 명시한 외부 토큰 파일)로 교체합니다.
+   - LabManager: 앱 토큰 인증이 없어 내장 토큰 검사는 없습니다. 업데이트의 재사용/무인 설치는 기존 `appsettings.json`을 그대로 유지합니다.
      바로가기는 **런처**(`UpdateAgent.LabManager.Desktop.exe`)를 가리키며, 런처가 Edge/Chrome 앱 모드 창으로 대시보드를 엽니다.
-      기본/샘플 토큰이 남아 있으면 서비스 등록만 하고 시작은 건너뛰며, 트레이에는 중지됨/확인 불가가 표시됩니다.
       모든 사용자 시작 프로그램의 `UpdateAgent.Tray.exe --mode=labmanager`는 서비스 상태를 표시하고 대시보드를 엽니다.
 
 ## 5. 기존 설치 처리
@@ -188,11 +183,8 @@ C:\Program Files\UpdateAgent\LabManager\
   - Agent: `C:\Program Files\UpdateAgent\Service\appsettings.json`
   - LabManager: `C:\Program Files\UpdateAgent\LabManager\appsettings.json`
   - 설치 과정에서 생성된 기본 `appsettings.json`은 백업본으로 덮어씁니다.
-  - LabManager(v0.1.27 이상): 재사용/무인 업데이트에서는 복원된 설정의 토큰을 바꾸지 않습니다. `change-me-*` 또는
-    샘플 토큰(`sample-*-replace-before-pilot`)이 남아 있으면 서버가 시작을 거부하므로
-    대시보드에서 실제 토큰으로 교체해야 합니다(자동 치환 없음). 교체 선택 시에는 언인스톨 완료 직후
-    백업본의 **기존 토큰 값만 비우고** 설정 파일 자체는 복원합니다. 주소·로깅 등 다른 설정은 유지되고,
-    이후 새 토큰만 기록됩니다. 런타임 관리자 토큰 재정의 파일 삭제가 실패하면 설치를 중단합니다(fail-closed).
+  - LabManager: 재사용/무인 업데이트에서는 복원된 설정을 그대로 유지합니다.
+    구버전의 런타임 관리자 토큰 재정의 파일이 남아 있으면 설치가 정리하며, 삭제가 실패하면 설치를 중단합니다(fail-closed).
 - `C:\ProgramData\UpdateAgent\agent.json`은 제거 대상이 아니므로 그대로 유지됩니다.
 - 이전 버전 제거가 **실제로 실패하면** 오류를 표시하고 **새 설치를 중단합니다.** 덮어쓰기로 이어가지 않습니다.
   설치 관리자별 차이:
@@ -201,6 +193,8 @@ C:\Program Files\UpdateAgent\LabManager\
     정리 후 다시 실행하세요.
 
 ## 6. 무인 설치
+
+> 아래 토큰 관련 하위 절(내장 토큰, 교체 선택, 토큰 파일)은 v0.1.53 이하의 기록이며 현재 버전(v0.1.54~) 설치에는 적용되지 않습니다. 현재 무인 설치는 LabManager URL/INI만 사용합니다.
 
 ### 학생 PC
 
@@ -431,10 +425,10 @@ UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 
   `Desktop\UpdateAgent.Agent.Desktop.exe`, `Tray\UpdateAgent.Tray.exe`,
   `Tray\UpdateAgent.Agent.ico`, `Cli\UpdateAgent.Cli.exe`
 - LabManager 필수 파일: `UpdateAgent.LabManager.exe`, `UpdateAgent.LabManager.Desktop.exe`,
-  `wwwroot\index.html`, `appsettings.json`, `Tray\UpdateAgent.Tray.exe`,
+  `UpdateAgent.Guards.dll`, `wwwroot\index.html`, `appsettings.json`, `Tray\UpdateAgent.Tray.exe`,
   `Tray\UpdateAgent.LabManager.ico`
 
-최근 빌드 기준 포함 파일(WPF 런타임/리소스 포함으로 크기 증가):
+v0.1.51 시점 빌드 기준 포함 파일(WPF 런타임/리소스 포함으로 크기 증가):
 
 | 제품 | 파일 수 | 스테이징 크기 |
 |---|---|---|
@@ -550,7 +544,7 @@ build\agent\<버전>\
 - Agent 제거 시 서비스와 `UpdateAgent` 그룹에 남아 있는 이전 방화벽 규칙을 제거합니다.
 - `C:\ProgramData\UpdateAgent`는 제거 후에도 남습니다. 완전 삭제는 수동으로 폴더를 지웁니다.
 - LabManager의 `appsettings.json`은 업그레이드 시 백업/복원으로 유지됩니다.
-- LabManager 데이터베이스·로그·런타임 관리자 토큰은 `C:\ProgramData\UpdateAgent\LabManager`에 저장되어
+- LabManager 데이터베이스와 로그는 `C:\ProgramData\UpdateAgent\LabManager`에 저장되어
   서비스 계정(LocalSystem)에서도 접근할 수 있습니다. 구버전의 `%LOCALAPPDATA%` 데이터는 업그레이드 시
   한 번만 복사되며, 대상 데이터가 이미 있으면 덮어쓰지 않습니다.
 - 앱 모드 브라우저 프로필(`browser-profile`)과 `desktop-settings.json`은
@@ -582,7 +576,7 @@ build\agent\<버전>\
 - [ ] MSI 설치 후 Inno 설치 시 MSI가 자동 제거됨
 - [ ] LabManager 설치 후 바탕화면/시작 메뉴 바로가기가 런처를 실행함
 - [ ] 런처가 Edge/Chrome을 감지해 주소창/툴바 없는 `--app=` 창을 엽니다
-- [ ] 대시보드 첫 실행 시 토큰 입력창이 표시되고 브라우저 프로필에 저장됨
+- [ ] 대시보드가 토큰 입력 없이 바로 열리고 브라우저 프로필이 유지됨
 - [ ] 서버가 없을 때 런처가 헤드리스 서버를 자동 시작하고, 앱 창을 닫아도 서버가 유지됨
 - [ ] 설치 폴더에 `wwwroot\index.html`, `wwwroot\monitor.html`, `wwwroot\monitor.js`가 있음
 - [ ] 대시보드의 **작업 현황 모니터** 버튼과 런처 `--monitor`로 별도 창이 열리고 실시간 연결되는지 확인

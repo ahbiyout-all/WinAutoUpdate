@@ -31,6 +31,8 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
     private readonly string _pipeName;
     private readonly SemaphoreSlim _handlerGate = new(MaxConcurrentHandlers, MaxConcurrentHandlers);
     private readonly CancellationTokenSource _cts = new();
+    private readonly HashSet<Task> _handlerTasks = [];
+    private readonly object _handlerTasksGate = new();
     private Task? _acceptLoop;
 
     public LocalControlPipeServer(
@@ -89,7 +91,7 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
                 pipe = null; // 연결 소유권은 처리 태스크로 넘어간다.
                 // 이미 취소된 토큰을 Task.Run에 넘기면 대리자가 실행되지 않아 연결 핸들이 새므로
                 // 취소 여부는 핸들러가 linked token으로 판단하게 한다.
-                _ = Task.Run(() => HandleClientAsync(connected, cancellationToken));
+                TrackHandlerTask(Task.Run(() => HandleClientAsync(connected, cancellationToken)));
             }
             catch (OperationCanceledException)
             {
@@ -104,18 +106,35 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
         }
     }
 
+    private void TrackHandlerTask(Task task)
+    {
+        lock (_handlerTasksGate) _handlerTasks.Add(task);
+        _ = task.ContinueWith(
+            completed =>
+            {
+                lock (_handlerTasksGate) _handlerTasks.Remove(completed);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
     private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken serverToken)
     {
         await using (pipe.ConfigureAwait(false))
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
-            timeout.CancelAfter(HandlerTimeout);
-
             try
             {
-                var line = await PipeLines.ReadLineAsync(pipe, MaxRequestBytes, timeout.Token)
+                // 첫 줄 읽기에는 짧은 제한을 둔다. 보내지 않는 연결이 핸들러 제한시간까지
+                // 태스크를 붙잡지 않는다.
+                using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+                readTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+                var line = await PipeLines.ReadLineAsync(pipe, MaxRequestBytes, readTimeout.Token)
                     .ConfigureAwait(false);
                 if (line is null) return;
+
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+                timeout.CancelAfter(HandlerTimeout);
 
                 LocalControlRequest? request;
                 try
@@ -136,19 +155,26 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
                         Message = "요청 형식이 올바르지 않습니다.",
                     };
                 }
-                else if (!await _handlerGate.WaitAsync(0, timeout.Token).ConfigureAwait(false))
-                {
-                    response = new LocalControlResponse { Success = false, Message = BusyMessage };
-                }
                 else
                 {
+                    // 읽기 전용 조회는 변경 요청 게이트를 우회한다.
+                    var useGate = !LocalControlActions.IsReadOnly(request.Action);
+                    var gateAcquired = false;
                     try
                     {
-                        response = await _handler(request, timeout.Token).ConfigureAwait(false);
+                        if (useGate && !await _handlerGate.WaitAsync(0, timeout.Token).ConfigureAwait(false))
+                        {
+                            response = new LocalControlResponse { Success = false, Message = BusyMessage };
+                        }
+                        else
+                        {
+                            gateAcquired = useGate;
+                            response = await _handler(request, timeout.Token).ConfigureAwait(false);
+                        }
                     }
                     finally
                     {
-                        _handlerGate.Release();
+                        if (gateAcquired) _handlerGate.Release();
                     }
                 }
 
@@ -203,6 +229,16 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
             try { await _acceptLoop.ConfigureAwait(false); }
             catch { /* ignore */ }
         }
+
+        Task[] handlers;
+        lock (_handlerTasksGate) handlers = [.. _handlerTasks];
+        if (handlers.Length > 0)
+        {
+            // 진행 중 핸들러가 끝난 뒤 게이트/토큰 소스를 해제한다.
+            await Task.WhenAny(Task.WhenAll(handlers), Task.Delay(TimeSpan.FromSeconds(5)))
+                .ConfigureAwait(false);
+        }
+
         _cts.Dispose();
         _handlerGate.Dispose();
     }
@@ -281,6 +317,7 @@ public sealed class LocalControlPipeClient
             return new LocalControlResponse
             {
                 Success = false,
+                ConnectionFailed = true,
                 Message = "서비스에 연결할 수 없습니다.",
             };
         }

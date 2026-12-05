@@ -18,6 +18,8 @@ public sealed class OverlayPipeServer : IAsyncDisposable
 
     private readonly string _pipeName;
     private readonly ConcurrentDictionary<Guid, ClientConnection> _clients = new();
+    private readonly HashSet<Task> _broadcastTasks = [];
+    private readonly object _broadcastTasksGate = new();
     private readonly CancellationTokenSource _cts = new();
     private Task? _acceptLoop;
 
@@ -135,13 +137,28 @@ public sealed class OverlayPipeServer : IAsyncDisposable
         if (_clients.IsEmpty) return;
 
         var json = UpdateAgentJson.Serialize(message);
-        await BroadcastWithTimeoutAsync(
+        var broadcast = BroadcastWithTimeoutAsync(
             _clients,
             static (client, line, token) => client.WriteAsync(line, token),
             RemoveClient,
             json,
             ClientWriteTimeout,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
+        TrackBroadcastTask(broadcast);
+        await broadcast.ConfigureAwait(false);
+    }
+
+    private void TrackBroadcastTask(Task task)
+    {
+        lock (_broadcastTasksGate) _broadcastTasks.Add(task);
+        _ = task.ContinueWith(
+            completed =>
+            {
+                lock (_broadcastTasksGate) _broadcastTasks.Remove(completed);
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private void RemoveClient(Guid id)
@@ -169,8 +186,11 @@ public sealed class OverlayPipeServer : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(writeTimeout));
         }
 
-        foreach (var (id, client) in clients)
+        // 클라이언트별로 병렬 전송한다. 정체된 헬퍼 한 곳이 전체 브로드캐스트를
+        // 클라이언트 수 × 제한시간만큼 붙잡지 않는다.
+        var tasks = clients.Select(async entry =>
         {
+            var (id, client) = entry;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(writeTimeout);
 
@@ -182,7 +202,7 @@ public sealed class OverlayPipeServer : IAsyncDisposable
             catch
             {
                 removeClient(id);
-                continue;
+                return;
             }
 
             var completed = await Task.WhenAny(write, Task.Delay(writeTimeout, timeout.Token))
@@ -195,7 +215,7 @@ public sealed class OverlayPipeServer : IAsyncDisposable
                 // 남은 쓰기를 깨우고 예외는 관측해 미처리 예외로 남지 않게 한다.
                 removeClient(id);
                 ObserveFault(write);
-                continue;
+                return;
             }
 
             try
@@ -206,7 +226,9 @@ public sealed class OverlayPipeServer : IAsyncDisposable
             {
                 removeClient(id);
             }
-        }
+        }).ToList();
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
     private static void ObserveFault(Task task) =>
@@ -219,11 +241,6 @@ public sealed class OverlayPipeServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _cts.Cancel();
-        foreach (var client in _clients.Values)
-        {
-            client.Dispose();
-        }
-        _clients.Clear();
 
         if (_acceptLoop is not null)
         {
@@ -237,12 +254,26 @@ public sealed class OverlayPipeServer : IAsyncDisposable
             }
         }
 
+        Task[] broadcasts;
+        lock (_broadcastTasksGate) broadcasts = [.. _broadcastTasks];
+        if (broadcasts.Length > 0)
+        {
+            await Task.WhenAny(Task.WhenAll(broadcasts), Task.Delay(TimeSpan.FromSeconds(5)));
+        }
+
+        foreach (var client in _clients.Values)
+        {
+            client.Dispose();
+        }
+        _clients.Clear();
+
         _cts.Dispose();
     }
 
     private sealed class ClientConnection : IDisposable
     {
         private readonly SemaphoreSlim _writeLock = new(1, 1);
+        private int _disposed;
 
         public ClientConnection(NamedPipeServerStream pipe)
         {
@@ -271,6 +302,7 @@ public sealed class OverlayPipeServer : IAsyncDisposable
 
         public void Dispose()
         {
+            if (System.Threading.Interlocked.Exchange(ref _disposed, 1) == 1) return;
             try { Writer.Dispose(); } catch { }
             try { Pipe.Dispose(); } catch { }
             _writeLock.Dispose();

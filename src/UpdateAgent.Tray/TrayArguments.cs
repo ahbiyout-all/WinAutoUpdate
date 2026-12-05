@@ -91,7 +91,8 @@ internal static class TrayEnvironment
     {
         get
         {
-            var sessionId = Process.GetCurrentProcess().SessionId;
+            using var current = Process.GetCurrentProcess();
+            var sessionId = current.SessionId;
             if (!Environment.UserInteractive || sessionId == 0 || IsServerCore())
             {
                 return false;
@@ -100,7 +101,15 @@ internal static class TrayEnvironment
             // 다른 세션의 explorer가 있어도 현재 세션에 껍데기가 없으면 트레이를 띄우지 않는다.
             foreach (var process in Process.GetProcessesByName("explorer"))
             {
-                if (process.SessionId == sessionId) return true;
+                using var candidate = process;
+                try
+                {
+                    if (candidate.SessionId == sessionId) return true;
+                }
+                catch (InvalidOperationException)
+                {
+                    // 로그온 중 explorer가 종료되는 경합은 건너뛴다.
+                }
             }
 
             return false;
@@ -115,6 +124,9 @@ internal static class TrayEnvironment
         return string.Equals(installationType, "Server Core", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static string MutexName(TrayMode mode) =>
-        $@"Local\UpdateAgent.Tray.{mode}.{Process.GetCurrentProcess().SessionId}";
+    internal static string MutexName(TrayMode mode)
+    {
+        using var current = Process.GetCurrentProcess();
+        return $@"Local\UpdateAgent.Tray.{mode}.{current.SessionId}";
+    }
 }

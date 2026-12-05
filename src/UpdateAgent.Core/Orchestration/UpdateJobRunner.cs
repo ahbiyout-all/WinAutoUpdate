@@ -56,6 +56,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     private volatile bool _cancelRequested;
     private volatile bool _forceCancelled;
     private volatile bool _shutdownRequested;
+    private volatile bool _startupPauseRequested;
+    private volatile bool _startupCancelRequested;
     private volatile PauseReason _pauseReason;
     private DateTimeOffset? _pausedSince;
 
@@ -132,13 +134,32 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         await _control.WaitAsync(cancellationToken);
         try
         {
-            if (_isRunning && _current is { Summary.IsTerminal: false })
+            _startupPauseRequested = false;
+            _startupCancelRequested = false;
+
+            // _isRunning만으로는 부족하다. Paused/PendingReboot/Rebooting은 루프가 끝난 뒤에도
+            // 비종료 상태로 남으므로, 이전 루프가 아직 끝나지 않았거나 현재/DB에 비종료 작업이
+            // 있으면 새 작업을 시작하지 않고 기존 작업을 돌려준다.
+            if (_runTask is { IsCompleted: false } || _current is { Summary.IsTerminal: false })
             {
                 return new StartJobResult
                 {
                     Started = false,
                     Preflight = new PreflightResult(),
-                    Job = _current.Summary,
+                    Job = _current?.Summary,
+                    Message = "이미 업데이트 작업이 진행 중입니다.",
+                };
+            }
+
+            var activeInStore = await _store.GetActiveJobAsync(_options.AgentId, cancellationToken);
+            if (activeInStore is not null)
+            {
+                _current = activeInStore;
+                return new StartJobResult
+                {
+                    Started = false,
+                    Preflight = new PreflightResult(),
+                    Job = activeInStore.Summary,
                     Message = "이미 업데이트 작업이 진행 중입니다.",
                 };
             }
@@ -229,6 +250,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         await _control.WaitAsync(cancellationToken);
         try
         {
+            _startupPauseRequested = false;
+            _startupCancelRequested = false;
+
             if (_isRunning) return _current?.Summary;
 
             var detail = await _store.GetActiveJobAsync(_options.AgentId, cancellationToken);
@@ -327,6 +351,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         PauseReason reason = PauseReason.Manual,
         CancellationToken cancellationToken = default)
     {
+        // 시작(사전 점검)이 _control을 오래 쥐고 있어도 의도가 사라지지 않게 먼저 기록한다.
+        if (reason == PauseReason.Manual) _startupPauseRequested = true;
         await _control.WaitAsync(cancellationToken);
         try
         {
@@ -336,6 +362,12 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
             if (_activeContext is not null && !_activeContext.IsTerminal)
             {
+                // 재부팅이 이미 예약됐으면 상태만 Paused로 바꿔서는 막을 수 없다. 예약을 취소한다.
+                if (_activeContext.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting)
+                {
+                    await CancelScheduledRebootAsync();
+                }
+
                 _activeContext.PauseReason = reason;
                 _activeContext.Message = reason == PauseReason.Manual
                     ? "교사가 작업을 일시중지했습니다."
@@ -354,6 +386,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 var detail = await _store.GetActiveJobAsync(_options.AgentId, cancellationToken);
                 if (detail is not null)
                 {
+                    if (detail.Summary.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting)
+                    {
+                        await CancelScheduledRebootAsync();
+                    }
+
                     var context = JobContext.FromDetail(detail);
                     context.State = UpdateJobState.Paused;
                     context.Phase = "일시중지";
@@ -375,6 +412,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
     public async Task<JobSummary?> ResumeFromPauseAsync(CancellationToken cancellationToken = default)
     {
+        _startupPauseRequested = false;
         await _control.WaitAsync(cancellationToken);
         try
         {
@@ -437,6 +475,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         // 시작 요청이 사전 점검/저장을 위해 _control을 쥐고 있는 동안 취소 플래그를 먼저 세팅하면
         // StartRunLoop가 플래그를 초기화해 중단 요청이 사라진다. 플래그 설정과 런루프 취소를
         // 시작과 같은 임계구역에서 수행해 이 경쟁을 막는다.
+        // 다만 락 대기 중 호출자 시간 초과로 의도가 사라지지 않게 시작 전용 플래그를 먼저 기록한다.
+        _startupCancelRequested = true;
+        if (force) _forceCancelled = true;
         await _control.WaitAsync(cancellationToken);
         try
         {
@@ -497,6 +538,19 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
     }
 
+    private async Task CancelScheduledRebootAsync()
+    {
+        try
+        {
+            await _reboot.CancelRebootAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // 예약된 재부팅이 없을 때도 shutdown.exe /a는 실패한다. 상태 표시는 그대로 둔다.
+            _logger.LogDebug(ex, "일시중지 시 예약 재부팅 취소 실패");
+        }
+    }
+
     private void MarkCancelled(JobContext context)
     {
         context.State = UpdateJobState.Cancelled;
@@ -536,19 +590,24 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         _activeContext = context;
         _current = context.ToDetail();
         _isRunning = true;
-        _cancelRequested = false;
-        _forceCancelled = false;
+        // 시작(사전 점검) 중 도착한 취소/일시중지 의도는 루프 시작 시 지우지 않는다.
+        var startupCancel = _startupCancelRequested;
+        var startupPause = _startupPauseRequested;
+        _startupCancelRequested = false;
+        _startupPauseRequested = false;
+        _cancelRequested = startupCancel;
+        if (!startupCancel) _forceCancelled = false;
         // 서비스 재시작 후 복원된 수동 일시정지도 PauseUntil이 지나면 자동 재개한다.
         var resumePaused = context.State == UpdateJobState.Paused;
-        _pauseReason = resumePaused ? context.PauseReason : PauseReason.None;
+        _pauseReason = resumePaused ? context.PauseReason : startupPause ? PauseReason.Manual : PauseReason.None;
         // PauseUntil은 마감 시각이지 일시중지 시작 시각이 아니다. 저장된 마감을 그대로
         // _pausedSince로 쓰면 재시작할 때마다 최대 일시중지 시간이 다시 더해진다.
         _pausedSince = resumePaused
             ? context.PauseUntil.HasValue && EffectiveMaxPauseHours(context.Policy) > 0
                 ? SubtractHoursSafely(context.PauseUntil.Value, EffectiveMaxPauseHours(context.Policy))
                 : UtcClock.Now
-            : null;
-        _manualPause = resumePaused && context.PauseReason == PauseReason.Manual;
+            : startupPause ? UtcClock.Now : null;
+        _manualPause = startupPause || (resumePaused && context.PauseReason == PauseReason.Manual);
         _runCts = new CancellationTokenSource();
         var token = _runCts.Token;
         _runTask = Task.Run(() => RunJobAsync(context, token), CancellationToken.None);
@@ -556,6 +615,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
     private async Task RunJobAsync(JobContext context, CancellationToken cancellationToken)
     {
+        var installedThisRun = false;
         try
         {
             while (true)
@@ -563,7 +623,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 cancellationToken.ThrowIfCancellationRequested();
                 if (_forceCancelled) throw new OperationCanceledException(cancellationToken);
                 await WaitForResumeAsync(context, cancellationToken);
-                CheckRuntimeLimit(context);
+                if (_cancelRequested) throw new OperationCanceledException(cancellationToken);
 
                 if (context.RebootCount > context.MaxRebootCount)
                 {
@@ -618,9 +678,17 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                         return;
                     }
 
+                    // 이번 실행에서 아무것도 설치하지 못했고 이미 제한을 넘겼으면 실패한다.
+                    // 설치를 마친 뒤 제한을 넘긴 경우는 완료를 우선한다.
+                    if (!installedThisRun) CheckRuntimeLimit(context);
+
                     await CompleteAsync(context, cancellationToken);
                     return;
                 }
+
+                // 남은 작업이 없을 때의 완료는 실행 시간 제한보다 우선한다. 제한은
+                // 실제로 남은 업데이트가 있을 때만 실패로 적용한다.
+                CheckRuntimeLimit(context);
 
                 var nativeById = selected.ToDictionary(u => u.Info.UpdateId, u => u, StringComparer.OrdinalIgnoreCase);
 
@@ -767,13 +835,14 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 }
                 else
                 {
+                    installedThisRun = true;
                     context.PassesWithoutProgress = 0;
                 }
 
                 // 재부팅 없이 추가 업데이트가 있을 수 있으므로 다시 검색한다.
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _forceCancelled)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _forceCancelled || _cancelRequested)
         {
             if (_shutdownRequested && !_forceCancelled && !_cancelRequested)
             {
@@ -1005,6 +1074,27 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.JobId,
             context.RebootCount,
             context.Policy.RebootDelaySeconds);
+
+        // 스케줄 직전에 다시 확인한다. 그 사이 교사 취소/일시중지가 도착했으면 예약하지 않는다.
+        if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
+        {
+            context.RebootCount = Math.Max(0, context.RebootCount - 1);
+            if (_cancelRequested)
+            {
+                MarkCancelled(context);
+            }
+            else
+            {
+                context.State = UpdateJobState.Paused;
+                context.Phase = "일시중지";
+                context.PauseReason = PauseReason.Manual;
+                context.PauseUntil = PauseDeadline(context.Policy);
+                context.Message = "재부팅 예약 전에 일시중지되어 예약하지 않았습니다.";
+            }
+
+            await PersistAsync(context, CancellationToken.None);
+            return;
+        }
 
         try
         {
@@ -1251,18 +1341,22 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
     private async Task PersistAsync(JobContext context, CancellationToken cancellationToken)
     {
-        context.UpdatedAt = UtcClock.Now;
-        var detail = context.ToDetail();
-
         await _persistLock.WaitAsync(CancellationToken.None);
+        JobDetail detail;
         try
         {
+            // 스냅샷은 락 안에서 만든다. 락 밖에서 만든 오래된 스냅샷이 최신 상태를
+            // 덮어쓰는 순서 역전을 막는다.
+            context.UpdatedAt = UtcClock.Now;
+            detail = context.ToDetail();
             await _store.SaveJobAsync(detail, cancellationToken);
             _current = detail;
         }
         catch (OperationCanceledException)
         {
             // 취소 중에도 최종 상태는 저장한다.
+            context.UpdatedAt = UtcClock.Now;
+            detail = context.ToDetail();
             await _store.SaveJobAsync(detail, CancellationToken.None);
             _current = detail;
         }

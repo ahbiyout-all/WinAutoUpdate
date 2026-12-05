@@ -124,7 +124,7 @@ public static class LiveSnapshotBuilder
                 agent.Telemetry.State.ToString(),
                 current?.Phase ?? agent.Telemetry.CurrentPhase,
                 current?.ProgressPercent ?? 0,
-                agent.Online,
+                !LiveSnapshot.IsStale(agent.LastSeen, snapshotAt, staleThresholdSeconds),
                 agent.Agent.MaestroInstalled,
                 agent.Agent.MaestroDetectionFailed ||
                     agent.Telemetry.Maestro?.DetectionFailed == true,

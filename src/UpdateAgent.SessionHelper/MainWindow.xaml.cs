@@ -31,6 +31,7 @@ public partial class MainWindow : Window
     private DispatcherTimer? _noticeTimer;
     private KeyboardBlocker? _keyboardBlocker;
     private bool _allowClose;
+    private bool _emergencyNoticeActive;
 
     public MainWindow(int sessionId)
     {
@@ -82,9 +83,12 @@ public partial class MainWindow : Window
 
     private void ShowOverlay()
     {
-        _noticeTimer?.Stop();
-        // 이전 안내가 4초 타이머 중간에 남아 있으면 새 오버레이에 그대로 보인다.
-        _viewModel.ClearNotice();
+        // 긴급 중단 안내는 진행률 갱신으로 지우지 않는다. 일반 숨김 안내는 새 표시 때 정리한다.
+        if (!_emergencyNoticeActive)
+        {
+            _noticeTimer?.Stop();
+            _viewModel.ClearNotice();
+        }
         if (!IsVisible)
         {
             PositionWindow();
@@ -134,6 +138,7 @@ public partial class MainWindow : Window
         // 안내가 있으면 짧게 보여준 뒤 숨긴다. 안내가 없으면(자동 숨김/재동기화) 즉시 숨긴다.
         if (ApplyHideNotice(_viewModel, notice))
         {
+            _emergencyNoticeActive = false;
             // 창이 이미 숨겨져 있어도 안내를 잃지 않고 잠깐 표시한다.
             if (!IsVisible)
             {
@@ -161,6 +166,7 @@ public partial class MainWindow : Window
 
     private void FinishHide()
     {
+        _emergencyNoticeActive = false;
         _noticeTimer?.Stop();
         _viewModel.ClearNotice();
         Hide();
@@ -168,7 +174,10 @@ public partial class MainWindow : Window
 
     private void OnEmergencyArmed() =>
         Dispatcher.BeginInvoke(() =>
-            _viewModel.SetNotice("긴급 중단: Ctrl+Shift+U를 한 번 더 누르면 업데이트를 중단합니다."));
+        {
+            _emergencyNoticeActive = true;
+            _viewModel.SetNotice("긴급 중단: Ctrl+Shift+U를 한 번 더 누르면 업데이트를 중단합니다.");
+        });
 
     private void OnEmergencyStopTriggered() =>
         Dispatcher.BeginInvoke(() => _ = SendEmergencyStopAsync());
@@ -177,6 +186,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            _emergencyNoticeActive = true;
             _viewModel.SetNotice("긴급 중단 요청을 보냈습니다.");
             var response = await _localControl.SendAsync(new LocalControlRequest
             {

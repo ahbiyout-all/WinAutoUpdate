@@ -103,12 +103,15 @@ C:\Program Files\UpdateAgent\
   Desktop\
     UpdateAgent.Agent.Desktop.exe
     ... (self-contained 런타임, deps)
+  Tray\
+    UpdateAgent.Tray.exe
+    ... (self-contained 런타임, deps)
   Cli\                        ← 선택 기능
     UpdateAgent.Cli.exe
     ...
 
 C:\ProgramData\UpdateAgent\    ← MSI가 소유하지 않음 (제거해도 보존)
-  agent.json                  ← 래퍼가 생성/갱신. 토큰 포함. ACL 제한
+  agent.json                  ← 래퍼가 생성/갱신. LabManager URL 포함. ACL 제한
   agent.db                    ← 서비스가 생성
   resume-marker.json          ← 서비스가 생성
   power-schedule.json         ← 예약 전원 규칙/발화 슬롯. 업그레이드·제거 시 보존
@@ -122,11 +125,11 @@ C:\ProgramData\UpdateAgent\    ← MSI가 소유하지 않음 (제거해도 보�
 | 경로 | ACL | 이유 |
 |---|---|---|
 | `C:\Program Files\UpdateAgent` | 기본값 (Users: RX, Administrators/SYSTEM: F) | 코드 보호 |
-| `agent.json` | `Administrators:(F)`, `SYSTEM:(R)` | 토큰 노출 최소화. 서비스는 읽기만 필요 |
+| `agent.json` | `Administrators:(F)`, `SYSTEM:(R)` | 설정 노출 최소화. 서비스는 읽기만 필요 |
 | `C:\ProgramData\UpdateAgent` | 기본 상속 (SYSTEM/Administrators F) | 서비스가 DB/마커/로그 생성 |
 | `C:\ProgramData\UpdateAgent\logs` | 기본 상속 | 운영자가 로그 확인 |
 
-> 학생 계정이 로컬 관리자인 환경에서는 `Administrators` 그룹에 속하므로 토큰을 완전히 숨길 수 없습니다. 이는 기존 파일럿과 동일한 알려진 제한입니다.
+> 학생 계정이 로컬 관리자인 환경에서는 `Administrators` 그룹에 속하므로 설정을 완전히 숨길 수 없습니다. 이는 기존 파일럿과 동일한 알려진 제한입니다.
 
 > MSI는 `C:\ProgramData\UpdateAgent`를 **만들지 않습니다.** 래퍼(설치 시)와 서비스(최초 실행 시)가 만듭니다. MSI가 만들면 제거 시 데이터까지 지울 위험이 있습니다.
 
@@ -293,7 +296,7 @@ sc.exe failureflag UpdateAgentService 1
   - 설치 전 Maestro를 수동 복구/보호 해제로 전환
   - 설치 후 현재 상태 저장 + 자동 복구 재설정
   - 업데이트/재부팅 가능성
-  - 토큰/URL은 설치 후 래퍼가 설정한다는 점
+  - URL은 설치 후 래퍼가 설정한다는 점 (앱 토큰 없음)
 - `Language="1042"`(한국어)로 빌드합니다. WiX 5.0.2 UI 확장은 en-US 문자열만 포함하므로,
   `installer\UpdateAgent.Agent.Installer\ko-KR.wxl`에서 필요한 String Id를 한국어로 재정의합니다.
   - 번역 대상: `WixUI_Minimal`에서 도달 가능한 다이얼로그(WelcomeEula, Progress, Exit, Cancel, Fatal, FilesInUse, Maintenance*, VerifyReady, Resume, OutOf*Disk, WaitForCosting) + 공용 단추 + 주요 `ProgressText*`.
@@ -316,7 +319,7 @@ sc.exe failureflag UpdateAgentService 1
 | 파일 | 소유 | 비밀 포함 | 업그레이드 | 제거 |
 |---|---|---|---|---|
 | `C:\Program Files\UpdateAgent\Service\appsettings.json` | MSI | 아니오 | 교체됨 | 삭제됨 |
-| `%ProgramData%\UpdateAgent\agent.json` | 래퍼/운영자 | **예 (토큰)** | 보존됨 | 보존됨 |
+| `%ProgramData%\UpdateAgent\agent.json` | 래퍼/운영자 | 아니오 (LabManager URL/설정만) | 보존됨 | 보존됨 |
 
 ### 6-2. `agent.json` 스키마
 
@@ -324,7 +327,6 @@ sc.exe failureflag UpdateAgentService 1
 {
   "Agent": {
     "LabManagerUrl": "http://192.168.0.10:5080",
-    "AgentToken": "<agent-token>",
     "SessionHelperPath": "C:\\Program Files\\UpdateAgent\\SessionHelper\\UpdateAgent.SessionHelper.exe",
     "OverlayEnabled": true,
     "DryRun": false
@@ -344,8 +346,7 @@ sc.exe failureflag UpdateAgentService 1
 appsettings.json  <  agent.json  <  환경 변수
 ```
 
-`src/UpdateAgent.Service/Program.cs`는 토큰이 프로세스 목록에 노출되지 않도록
-`Host.CreateApplicationBuilder()`를 인자 없이 호출하고 명령줄 구성 공급자를 추가하지 않습니다.
+`src/UpdateAgent.Service/Program.cs`는 명령줄 구성 공급자를 추가하지 않습니다.
 
 ```csharp
 var builder = Host.CreateApplicationBuilder();
@@ -460,8 +461,8 @@ installer\
 artifacts\
   staging\                    ← build-msi.ps1이 만드는 임시 게시물
   msi\
-    UpdateAgent.Agent-0.1.61-x64.msi
-    UpdateAgent.Agent-0.1.61-x64.msi.sha256
+    UpdateAgent.Agent-0.1.62-x64.msi
+    UpdateAgent.Agent-0.1.62-x64.msi.sha256
     build-info.json
 ```
 
@@ -472,7 +473,7 @@ artifacts\
   <PropertyGroup>
     <OutputType>Package</OutputType>
     <Platform>x64</Platform>
-    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.61</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.62</ProductVersion>
     <PublishRoot Condition="'$(PublishRoot)' == ''">$(MSBuildThisFileDirectory)..\..\publish</PublishRoot>
     <DefineConstants>ProductVersion=$(ProductVersion);PublishRoot=$(PublishRoot)</DefineConstants>
   </PropertyGroup>
@@ -501,7 +502,7 @@ artifacts\
 
 ```powershell
 .\scripts\publish.ps1
-.\scripts\build-msi.ps1 -ProductVersion 0.1.61
+.\scripts\build-msi.ps1 -ProductVersion 0.1.62
 ```
 
 ```powershell
@@ -510,28 +511,28 @@ dotnet build .\installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer
   -c Release `
   -t:Rebuild `
   -p:Platform=x64 `
-  -p:ProductVersion=0.1.61 `
+  -p:ProductVersion=0.1.62 `
   -p:PublishRoot="$PWD\artifacts\staging"
 
 # 검증 (저장소 루트에서)
 dotnet tool restore
-dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.61-x64.msi
+dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.62-x64.msi
 ```
 
 ### 8-4. 버전 규칙
 
 - `Directory.Build.props`의 `<Version>`이 단일 원본입니다.
-- MSI `ProductVersion`은 **숫자 3자리**(`0.1.0`)만 허용합니다. `-beta`, `+commit` 같은 접미사는 제거합니다.
+- MSI `ProductVersion`은 **숫자 3자리**(`0.1.0`)만 허용합니다. `-beta`, `+commit` 같은 접미사는 허용하지 않으며 빌드가 중단됩니다.
 - 새 MSI를 배포할 때는 최소 `Build` 자리를 올립니다. 그래야 Major Upgrade가 동작합니다.
 - `UpgradeCode`는 고정, `ProductCode`는 빌드마다 자동 생성.
 
 ### 8-5. 산출물 크기
 
-self-contained 게시물이 약 413MB이므로, CAB 압축 후 MSI는 대략 150–220MB가 될 것으로 예상했습니다.
-초기 0.1.xx 시점 실측은 **82.2MB**(스테이징 304.8MB, 853개 파일)였습니다. 현재 작업 트리의
+self-contained 게시물이 수백 MB이므로, CAB 압축 후 MSI는 대략 150–220MB가 될 것으로 예상했습니다.
+초기 0.1.xx 시점 실측은 **82.2MB**(스테이징 304.8MB, 853개 파일)였습니다. v0.1.51 시점의
 `publish\agent` 4개 폴더(service/sessionhelper/desktop/tray) 기준 실측은 **1,353개 파일·485.6MB**이며,
-이 입력으로 만든 `UpdateAgent.Agent-0.1.51-x64.msi`는 **148.0MB**입니다. 수치는 게시 시점의
-게시물 구성에 따라 달라지므로, 배포 전에는 `-ConfirmMaestro` 없이 현재 `publish`를 기준으로 다시 확인합니다.
+이 입력으로 만든 `UpdateAgent.Agent-0.1.51-x64.msi`는 **148.0MB**였습니다. 수치는 게시 시점의
+게시물 구성에 따라 달라지므로, 배포 전에는 현재 `publish`를 기준으로 다시 확인합니다.
 어느 시점 값이든 USB 배포에는 충분한 크기입니다.
 
 ### 8-6. 재현성
@@ -588,7 +589,7 @@ Authenticode 흐름을 사용합니다. 서명은 **선택 사항(`-Sign`)** 이
 
 ### 9-2. 공통 서명 순서
 
-1. `publish.ps1` 게시물을 스테이징하고 정제된 설정/토큰 파일을 적용합니다.
+1. `publish.ps1` 게시물을 스테이징하고 정제된 설정 파일을 적용합니다.
 2. 스테이징된 `UpdateAgent.*.exe`/`.dll`에 서명하고 각 파일을
    `signtool verify /pa /all`로 검증합니다.
 3. MSI는 WiX로 빌드한 뒤 ICE 검증을 하고, Inno는 ISCC로 두 설치 EXE를 만듭니다.
@@ -617,9 +618,9 @@ $env:UPDATEAGENT_SIGN_THUMBPRINT = '<secret-store-value>'
 .\scripts\build-inno.ps1 -Sign -TimestampUrl "http://timestamp.digicert.com"
 
 # 수동 재검증(빌드 스크립트도 같은 명령을 모든 서명 파일에 실행합니다)
-signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.61-x64.msi
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.61-x64.exe
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.61-x64.exe
+signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.62-x64.msi
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.62-x64.exe
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.62-x64.exe
 ```
 
 - `/pa`는 Authenticode 검증 정책을 사용하고 `/all`은 타임스탬프를 포함한
@@ -632,7 +633,6 @@ signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.61-x6
 | 매개변수 | 필수 | 설명 |
 |---|---|---|
 | `-LabManagerUrl` | 최초 설치 시 | `http://<교사-PC-IP>:5080`. 기존 `agent.json`이 있으면 생략 가능 |
-| `-AgentTokenFile` | 최초 설치 시 | BOM 허용 토큰 파일. `UPDATEAGENT_AGENT_TOKEN` 환경 변수로 대체 가능. 기존 `agent.json`이 있으면 생략 가능 |
 | `-MsiPath` | 아니오 | 기본: `artifacts\msi\`에서 최신 MSI |
 | `-DryRun` | 아니오 | 에이전트 DRY RUN 모드 |
 | `-DisableOverlay` | 아니오 | 오버레이 비활성화 |
@@ -641,7 +641,7 @@ signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.61-x6
 | `-Quiet` | 아니오 | `/qn` 무인 설치. 기본은 최소 UI 표시 |
 | `-LogPath` | 아니오 | msiexec 로그 경로 |
 
-\* 최초 설치에서는 토큰을 `-AgentTokenFile` 또는 `UPDATEAGENT_AGENT_TOKEN` 중 하나로 제공해야 합니다. 업그레이드에서 생략하면 기존 `agent.json` 값을 유지합니다. 명시한 `-AgentTokenFile`이 비어 있으면 환경 변수로 대체하지 않고 설치를 중단합니다(fail-closed).
+\* 최초 설치 시 LabManager URL이 필요합니다. 업그레이드에서 생략하면 기존 `agent.json`의 URL을 유지합니다.
 
 동작 순서:
 
@@ -651,7 +651,7 @@ signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.61-x6
 4. `msiexec /i "<msi>"` 실행. `-Quiet`면 `/qn`, 아니면 최소 UI를 표시하고 `/norestart /l*v "<log>"`를 추가.
    기존 Inno 등록 정보가 남았지만 제거 프로그램 파일이 없으면 경고하고 제거를 건너뛴 뒤 설치를 계속합니다.
 5. 종료 코드 확인: `0`, `3010`, `1641` 성공으로 처리 (`3010`은 재부팅 권장).
-6. 토큰이 제공된 경우에만 BOM-safe로 읽고, 기존 `agent.json` 값과 병합해 원자적으로 기록.
+6. LabManagerUrl이 전달되면 기존 `agent.json` 값과 병합해 원자적으로 기록.
 7. `agent.json` ACL 적용.
 8. `sc.exe failureflag UpdateAgentService 1`.
 9. 서비스 시작/재시작, 3초 후 상태 확인.
@@ -660,7 +660,6 @@ signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.61-x6
 예시:
 
 ```powershell
-$env:UPDATEAGENT_AGENT_TOKEN = Get-Content ".\pilot-agent-token.txt" -Raw
 .\scripts\install-agent-msi.ps1 `
   -LabManagerUrl "http://192.168.0.10:5080" `
   -ConfirmMaestro
@@ -670,16 +669,16 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content ".\pilot-agent-token.txt" -Raw
 
 ```powershell
 # 최소 UI (수동 설치)
-msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.62-x64.msi" /norestart /l*v ".\install.log"
 
 # 무인 설치
-msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.62-x64.msi" /qn /norestart /l*v ".\install.log"
 
 # 무인 + CLI
-msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart ADDLOCAL=CliFeature
+msiexec /i ".\UpdateAgent.Agent-0.1.62-x64.msi" /qn /norestart ADDLOCAL=CliFeature
 ```
 
-- 토큰/URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
+- URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
 - MSI만 설치하면 서비스는 시작되지만 `LabManagerUrl`이 비어 있어 원격 체크인을 하지 않습니다.
 
 ### 10-3. 업그레이드
@@ -689,13 +688,13 @@ msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart ADDLOCAL=CliFeatu
 ```
 
 - 새 MSI의 버전이 높으면 자동으로 이전 버전을 제거하고 교체합니다.
-- `agent.json`은 보존되므로 토큰을 다시 넣지 않아도 됩니다. 래퍼는 기존 `agent.json`이 있으면 URL/토큰을 유지하고 전달된 값만 갱신합니다.
+- `agent.json`은 보존되므로 URL을 다시 넣지 않아도 됩니다. 래퍼는 기존 `agent.json`이 있으면 전달된 값만 갱신합니다.
 - 업그레이드 전에 Maestro 보호를 수동 모드로 전환해야 합니다.
 
 ### 10-4. 제거
 
 ```powershell
-msiexec /x ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\uninstall.log"
+msiexec /x ".\UpdateAgent.Agent-0.1.62-x64.msi" /qn /norestart /l*v ".\uninstall.log"
 ```
 
 또는:
@@ -707,9 +706,7 @@ msiexec /x ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\uninstall
 
 ### 10-5. 원격 배포 (2단계)
 
-- GPO/Intune/PDQ에서 MSI를 배포할 수 있습니다. 단, 토큰 주입은 별도 단계가 필요합니다.
-- 랩별로 동일한 에이전트 토큰을 사용하므로, 배포 도구의 “스크립트 후처리”로 `agent.json`을 배포하는 방식을 검토합니다.
-- 토큰이 포함된 파일을 네트워크 공유에 두지 말고, 배포 도구의 비밀 저장 기능을 사용합니다.
+- GPO/Intune/PDQ에서 MSI를 배포할 수 있습니다. LabManager URL은 설치 후 래퍼 또는 `configure-agent.ps1`로 `agent.json`에 기록합니다(앱 토큰 없음).
 
 ## 11. 레거시 마이그레이션
 
@@ -719,9 +716,9 @@ msiexec /x ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\uninstall
 2. 서비스 중지: `Stop-Service UpdateAgentService`.
 3. 기존 설정 백업:
    `Copy-Item C:\ProgramData\UpdateAgent\app\service\appsettings.json .\legacy-appsettings.json`
-4. 기존 `appsettings.json`에서 `LabManagerUrl`, `AgentToken`, `OverlayEnabled`, `DryRun` 값을 읽습니다.
+4. 기존 `appsettings.json`에서 `LabManagerUrl`, `OverlayEnabled`, `DryRun` 값을 읽습니다.
 5. MSI 설치 + `agent.json` 생성:
-   `.\scripts\install-agent-msi.ps1 -LabManagerUrl ... -AgentTokenFile ... -ConfirmMaestro`
+   `.\scripts\install-agent-msi.ps1 -LabManagerUrl ... -ConfirmMaestro`
 6. 확인:
    - `Get-Service UpdateAgentService` → `Running`
    - 서비스 경로가 `C:\Program Files\UpdateAgent\Service\UpdateAgent.Service.exe`
@@ -776,10 +773,10 @@ msiexec /x ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\uninstall
 
 | # | 시나리오 | 기대 결과 |
 |---|---|---|
-| 16 | 잘못된 토큰 | LabManager 401, 서비스는 계속 실행 |
-| 17 | 토큰 교체 | `agent.json` 갱신 + 재시작 후 정상 체크인 |
+| 16 | 잘못된 LabManager URL | 체크인 실패를 표시하고 서비스는 계속 실행 |
+| 17 | LabManager URL 교체 | `agent.json` 갱신 + 재시작 후 정상 체크인 |
 | 18 | `agent.json` ACL | Administrators F, SYSTEM R, 상속 해제 |
-| 19 | MSI 로그 검사 | 토큰 문자열 없음 |
+| 19 | MSI 로그 검사 | 비밀값 문자열 없음 |
 | 20 | 서비스 크래시 | 60초 후 자동 재시작 |
 | 21 | `failureflag` 확인 | `sc.exe qfailureflag` 결과 1 |
 | 22 | 레거시 마이그레이션 | 데이터 유지, 새 경로로 체크인 |
@@ -818,7 +815,7 @@ msiexec /x ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\uninstall
 | 위험 | 영향 | 완화 |
 |---|---|---|
 | Maestro 자동 복구가 설치 파일을 되돌림 | 서비스/파일 유실 | 설치 전 수동 모드, 래퍼 확인 |
-| 토큰이 MSI 로그/명령줄에 노출 | 인증 정보 유출 | 속성/명령줄 사용 금지, 로그 검사 |
+| 잘못된 설정값이 MSI 로그/명령줄에 노출 | 설정 정보 유출 | 속성/명령줄 사용 금지, 로그 검사 |
 | `failureflag` 누락 (MSI 단독 설치) | 비크래시 실패 시 재시작 안 됨 | 래퍼에서 설정, 2단계 CA 검토 |
 | 같은 버전 재빌드 | 업그레이드 대신 유지 관리 모드 | 배포마다 Build 버전 증가 |
 | self-contained 용량 | 배포 시간/저장 공간 | CAB 압축, 필요 시 FDD 옵션 |

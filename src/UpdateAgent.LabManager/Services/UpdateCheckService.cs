@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using UpdateAgent.Shared.Updates;
 
 namespace UpdateAgent.LabManager.Services;
@@ -13,7 +14,7 @@ public sealed class UpdateCheckService
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<UpdateCheckService> _logger;
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly ConcurrentDictionary<UpdateProduct, SemaphoreSlim> _gates = new();
     private readonly Dictionary<UpdateProduct, AppUpdateInfo> _cached = [];
 
     public UpdateCheckService(
@@ -33,13 +34,22 @@ public sealed class UpdateCheckService
         bool force,
         CancellationToken cancellationToken)
     {
-        // force 요청도 게이트를 통과해야 동시에 여러 번 GitHub를 호출하지 않는다.
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // 제품별로 게이트를 분리해 한 제품의 느린 확인이 다른 제품을 막지 않는다.
+        var gate = _gates.GetOrAdd(product, static _ => new SemaphoreSlim(1, 1));
+        var cachedBeforeWait = _cached.TryGetValue(product, out var before) ? before.CheckedAt : (DateTimeOffset?)null;
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (!force && TryGetCached(product, out var cached))
             {
                 return cached;
+            }
+
+            // 대기 중 다른 호출자가 갱신했으면 강제 요청도 그 결과를 재사용한다.
+            if (cachedBeforeWait.HasValue && TryGetCached(product, out var refreshed) &&
+                refreshed.CheckedAt != cachedBeforeWait.Value)
+            {
+                return refreshed;
             }
 
             // 대시보드가 링크를 열므로 GitHub 이외의 호스트/스킴은 저장소 상수로 되돌린다.
@@ -68,7 +78,7 @@ public sealed class UpdateCheckService
         }
         finally
         {
-            _gate.Release();
+            gate.Release();
         }
     }
 

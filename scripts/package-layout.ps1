@@ -22,6 +22,34 @@ $script:SelfContainedRuntimeMarkers = @(
     'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'clrjit.dll', 'System.Private.CoreLib.dll'
 )
 
+function Assert-SafeRecurseDeletePath {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$ExpectedParent = $null
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { throw "Refusing to delete an empty path." }
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $driveRoot = [IO.Path]::GetPathRoot($full).TrimEnd('\', '/')
+    if ($full -eq $driveRoot) { throw "Refusing to recursively delete a drive root: $full" }
+
+    foreach ($protectedPath in @($env:USERPROFILE, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:SystemRoot, $env:TEMP)) {
+        if (-not [string]::IsNullOrWhiteSpace($protectedPath) -and
+            $full -eq [IO.Path]::GetFullPath($protectedPath).TrimEnd('\', '/')) {
+            throw "Refusing to recursively delete a protected path: $full"
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedParent)) {
+        $parentFull = [IO.Path]::GetFullPath($ExpectedParent).TrimEnd('\', '/')
+        if (-not $full.StartsWith($parentFull + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to recursively delete a path outside the expected parent: $full (parent: $parentFull)"
+        }
+    }
+
+    return $full
+}
+
 function Get-PackageRuntimeConfigState {
     param([string]$Path)
 

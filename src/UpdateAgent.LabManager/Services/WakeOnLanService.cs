@@ -33,9 +33,15 @@ public sealed class WakeOnLanService
         var repeatCount = Math.Clamp(options.WakeRepeatCount, 1, 10);
         var results = new List<WakeResult>();
 
+        // 호출 전체에 제한시간을 둔다. 실패 반복이 요청을 오래 붙잡지 않는다.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
+        var sendToken = deadline.Token;
+
         var wakePorts = (options.WakePorts ?? [])
             .Where(port => port is >= 1 and <= 65535)
             .Distinct()
+            .Take(4)
             .ToArray();
         if (wakePorts.Length == 0) wakePorts = [9];
 
@@ -57,9 +63,12 @@ public sealed class WakeOnLanService
 
         targets = targets.Distinct().ToList();
 
+        using var client = new UdpClient(AddressFamily.InterNetwork) { EnableBroadcast = true };
+
         foreach (var macText in (macAddresses ?? [])
                      .Where(mac => !string.IsNullOrWhiteSpace(mac))
-                     .Distinct(StringComparer.OrdinalIgnoreCase))
+                     .Distinct(StringComparer.OrdinalIgnoreCase)
+                     .Take(32))
         {
             if (!TryParseMac(macText, out var mac))
             {
@@ -78,14 +87,19 @@ public sealed class WakeOnLanService
 
             for (var repeat = 0; repeat < repeatCount && succeeded.Count < targets.Count; repeat++)
             {
+                if (sendToken.IsCancellationRequested)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    message = "전송 제한 시간을 초과했습니다.";
+                    break;
+                }
+
                 foreach (var target in targets)
                 {
                     if (succeeded.Contains(target)) continue;
                     try
                     {
-                        using var client = new UdpClient(AddressFamily.InterNetwork);
-                        client.EnableBroadcast = true;
-                        await client.SendAsync(packet, target, cancellationToken);
+                        await client.SendAsync(packet, target, sendToken);
                         succeeded.Add(target);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -102,11 +116,16 @@ public sealed class WakeOnLanService
                 {
                     try
                     {
-                        await Task.Delay(150, cancellationToken);
+                        await Task.Delay(150, sendToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (OperationCanceledException)
                     {
-                        throw;
+                        message = "전송 제한 시간을 초과했습니다.";
+                        break;
                     }
                 }
             }

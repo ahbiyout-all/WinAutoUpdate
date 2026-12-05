@@ -257,13 +257,20 @@ public sealed class CommandExecutor
             }
 
             CommandResult result;
+            using var commandTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            commandTimeout.CancelAfter(CommandTimeout(command.Type));
             try
             {
-                result = await ExecuteOneAsync(command, cancellationToken);
+                result = await ExecuteOneAsync(command, commandTimeout.Token);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning("명령 실행 시간 초과: {Type} {CommandId}", command.Type, command.CommandId);
+                result = Fail(command, "명령 실행 시간이 초과되었습니다.");
             }
             catch (Exception ex)
             {
@@ -284,6 +291,18 @@ public sealed class CommandExecutor
             await PersistProcessedAsync(cancellationToken);
         }
     }
+
+    /// <summary>명령 타입별 협력적 실행 제한시간. 토큰을 존중하는 호출은 이 시간에 중단된다.</summary>
+    internal static TimeSpan CommandTimeout(CommandType type) => type switch
+    {
+        CommandType.Ping => TimeSpan.FromSeconds(30),
+        CommandType.StartJob => TimeSpan.FromMinutes(5),
+        CommandType.ScanNow => TimeSpan.FromMinutes(10),
+        CommandType.UpdateAgent => TimeSpan.FromMinutes(30),
+        CommandType.PauseJob or CommandType.ResumeJob or CommandType.CancelJob or CommandType.UnlockInput
+            => TimeSpan.FromMinutes(2),
+        _ => TimeSpan.FromMinutes(5),
+    };
 
     private async Task<CommandResult> ExecuteOneAsync(
         AgentCommand command,
@@ -366,6 +385,10 @@ public sealed class CommandExecutor
                     return Fail(command, payloadError);
                 payload ??= new RebootCommandPayload();
                 var rebootDelay = RebootDelay.Normalize(payload.DelaySeconds);
+                // 되돌릴 수 없는 전원 동작은 실행 의도를 먼저 저장한다. 저장 후 충돌하면
+                // 재전달돼도 다시 예약하지 않는다(at-most-once).
+                RememberCommand(command.CommandId);
+                await PersistProcessedAsync(cancellationToken);
                 await _reboot.ScheduleRebootAsync(rebootDelay, payload.Reason, cancellationToken);
                 return Ok(command, $"{rebootDelay}초 후 재부팅합니다.");
             }
@@ -376,6 +399,8 @@ public sealed class CommandExecutor
                     return Fail(command, payloadError);
                 payload ??= new ShutdownCommandPayload();
                 var shutdownDelay = RebootDelay.Normalize(payload.DelaySeconds);
+                RememberCommand(command.CommandId);
+                await PersistProcessedAsync(cancellationToken);
                 await _reboot.ScheduleShutdownAsync(shutdownDelay, payload.Reason, cancellationToken);
                 return Ok(command, $"{shutdownDelay}초 후 종료합니다.");
             }

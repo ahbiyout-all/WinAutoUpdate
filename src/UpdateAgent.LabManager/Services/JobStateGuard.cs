@@ -50,6 +50,8 @@ internal static class JobStateGuard
         var incomingReportedAt = ReportedAtOf(incoming, receivedAt);
         var storedReportedAt = stored.ReportedAt ?? stored.UpdatedAt;
         if (incomingReportedAt < storedReportedAt) return false;
+        // 상태 변경은 더 늦은 보고 시각이 있어야 한다. 같은 시각의 상태 반복은 거부한다.
+        if (incoming.State != stored.State && incomingReportedAt <= storedReportedAt) return false;
         if (receivedAt < stored.UpdatedAt) return false;
 
         return true;
@@ -99,6 +101,8 @@ internal static class JobStateGuard
             CurrentKb = merged.CurrentKb is null
                 ? null
                 : TextGuard.Truncate(merged.CurrentKb, 64),
+            // 새 작업의 StartedAt은 에이전트 보고값이다. 미래 시각은 수신 시각으로 자른다.
+            StartedAt = merged.StartedAt > receivedAt ? receivedAt : merged.StartedAt,
             ReportedAt = ReportedAtOf(incoming, receivedAt),
             UpdatedAt = receivedAt,
         };

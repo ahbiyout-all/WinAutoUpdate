@@ -27,6 +27,8 @@ public static class AgentCheckInHandler
     private static readonly object InvalidIdAuditGate = new();
     private static readonly Dictionary<string, DateTimeOffset> LastInvalidIdAuditAt =
         new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, DateTimeOffset> LastThrottledAuditAt =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public static async Task<CheckInProcessingResult> ProcessAsync(
         AgentCheckInRequest request,
@@ -47,6 +49,8 @@ public static class AgentCheckInHandler
         // 인증 없는 체크인에서 임의 ID를 무한 생성해 DB/메모리를 오염시키지 않는다.
         // 모든 서버 경로가 같은 정규화 ID를 쓰도록 체크인 진입점에서 한 번만 정규화한다.
         var agentId = AgentIdGuard.Canonical(request.Agent.AgentId);
+        // 원본 텔레메트리 ID를 덮어쓰기 전에 보관한다. 뒤의 불일치 검사가 실제로 동작하게 한다.
+        var originalTelemetryAgentId = AgentIdGuard.Canonical(request.Telemetry.AgentId);
         // 표시/감사/DB에 쓰이는 클라이언트 문자열은 저장 전에 길이를 제한한다.
         request = request with
         {
@@ -85,6 +89,16 @@ public static class AgentCheckInHandler
             Telemetry = request.Telemetry with
             {
                 AgentId = agentId,
+                Maestro = request.Telemetry.Maestro is { } maestroInfo
+                    ? maestroInfo with
+                    {
+                        ProductName = TextGuard.Truncate(maestroInfo.ProductName, TextGuard.MaxLabelLength),
+                        Evidence = TruncateList(maestroInfo.Evidence),
+                        Services = TruncateList(maestroInfo.Services),
+                        Processes = TruncateList(maestroInfo.Processes),
+                        InstallPaths = TruncateList(maestroInfo.InstallPaths),
+                    }
+                    : null,
                 CurrentPhase = TextGuard.Truncate(request.Telemetry.CurrentPhase, TextGuard.MaxLabelLength),
                 LastError = request.Telemetry.LastError is null
                     ? null
@@ -143,22 +157,29 @@ public static class AgentCheckInHandler
             .OfType<CommandResult>()
             .ToList();
 
-        if (!JobStateGuard.AgentIdsMatch(agentId, request.Telemetry.AgentId))
+        if (originalTelemetryAgentId.Length > 0 &&
+            !JobStateGuard.AgentIdsMatch(agentId, originalTelemetryAgentId))
         {
-            await labStore.AddAuditAsync(
-                "agent", "job-state-rejected",
-                $"{request.Agent.MachineName}/{request.Telemetry.AgentId}",
-                "에이전트 정보와 텔레메트리의 에이전트 ID 불일치", cancellationToken);
+            if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "job-state-rejected",
+                    $"{request.Agent.MachineName}/{originalTelemetryAgentId}",
+                    "에이전트 정보와 텔레메트리의 에이전트 ID 불일치", cancellationToken);
+            }
             return new CheckInProcessingResult(
                 StatusCodes.Status400BadRequest, Error: "에이전트 ID가 일치하지 않습니다.");
         }
 
         if (summary is not null && !TextGuard.IsSafeIdentifier(summary.JobId))
         {
-            await labStore.AddAuditAsync(
-                "agent", "job-state-rejected",
-                $"{request.Agent.MachineName}/{summary.JobId}",
-                "잘못된 작업 ID 형식", cancellationToken);
+            if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "job-state-rejected",
+                    $"{request.Agent.MachineName}/{summary.JobId}",
+                    "잘못된 작업 ID 형식", cancellationToken);
+            }
             return new CheckInProcessingResult(
                 StatusCodes.Status400BadRequest, Error: "작업 ID 형식이 올바르지 않습니다.");
         }
@@ -170,10 +191,13 @@ public static class AgentCheckInHandler
         // 거부 응답에도 모든 결과 ID를 ack로 돌려줘야 에이전트 큐가 영구히 막히지 않는다.
         if (commandResults.Count > MaxCommandResultsPerCheckIn)
         {
-            await labStore.AddAuditAsync(
-                "agent", "command-result-batch-rejected", request.Agent.MachineName,
-                $"명령 결과 {commandResults.Count}건이 상한 {MaxCommandResultsPerCheckIn}건을 초과",
-                cancellationToken);
+            if (ShouldAuditThrottled($"{agentId}|command-result-batch-rejected"))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "command-result-batch-rejected", request.Agent.MachineName,
+                    $"명령 결과 {commandResults.Count}건이 상한 {MaxCommandResultsPerCheckIn}건을 초과",
+                    cancellationToken);
+            }
             return AcknowledgeAll(
                 receivedAt, commandResults, "명령 결과 배치가 너무 큽니다.", effective);
         }
@@ -183,10 +207,13 @@ public static class AgentCheckInHandler
             .ToList();
         if (foreignResults.Count > 0)
         {
-            await labStore.AddAuditAsync(
-                "agent", "command-result-rejected",
-                $"{request.Agent.MachineName}/{foreignResults.Count}",
-                "다른 에이전트의 명령 결과 제출", cancellationToken);
+            if (ShouldAuditThrottled($"{agentId}|command-result-rejected"))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "command-result-rejected",
+                    $"{request.Agent.MachineName}/{foreignResults.Count}",
+                    "다른 에이전트의 명령 결과 제출", cancellationToken);
+            }
             return AcknowledgeAll(
                 receivedAt, commandResults, "자신의 명령 결과만 제출할 수 있습니다.", effective);
         }
@@ -208,10 +235,13 @@ public static class AgentCheckInHandler
         if (existing is not null &&
             !string.Equals(existing.Agent.MachineName, request.Agent.MachineName, StringComparison.OrdinalIgnoreCase))
         {
-            await labStore.AddAuditAsync(
-                "agent", "agent-name-changed", request.Agent.MachineName,
-                $"이전 컴퓨터 이름: {TextGuard.Truncate(existing.Agent.MachineName, TextGuard.MaxLabelLength)}",
-                cancellationToken);
+            if (ShouldAuditThrottled($"{agentId}|agent-name-changed"))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "agent-name-changed", request.Agent.MachineName,
+                    $"이전 컴퓨터 이름: {TextGuard.Truncate(existing.Agent.MachineName, TextGuard.MaxLabelLength)}",
+                    cancellationToken);
+            }
         }
 
         await labStore.UpsertAgentAsync(request.Agent, request.Telemetry, cancellationToken);
@@ -293,6 +323,18 @@ public static class AgentCheckInHandler
                 await FailJobForRejectedCommandAsync(
                     labStore, agentId, result, receivedAt, cancellationToken);
             }
+
+            // 재시도: 첫 제출이 커밋됐지만 응답 전에 끊긴 경우 명령은 이미 Failed다.
+            // 이때도 실패 정리를 다시 시도한다(Pending/소유자/중복 검사로 멱등하다).
+            foreach (var result in commandResults.Where(r => !r.Success && !accepted.Contains(r.CommandId)))
+            {
+                var storedCommand = await labStore.GetCommandAsync(result.CommandId, cancellationToken);
+                if (storedCommand is { Type: CommandType.StartJob, Status: CommandStatus.Failed })
+                {
+                    await FailJobForRejectedCommandAsync(
+                        labStore, agentId, result, receivedAt, cancellationToken);
+                }
+            }
         }
 
         JobSummary? displayCurrentJob = summary;
@@ -304,22 +346,28 @@ public static class AgentCheckInHandler
             {
                 displayCurrentJob = previous?.Summary;
                 displayDetailValid = false;
-                await labStore.AddAuditAsync(
-                    "agent", "job-state-rejected",
-                    $"{request.Agent.MachineName}/{summary.JobId}",
-                    $"소유자/종료 상태/시간 순서 검증 실패: {summary.State} ({summary.Phase})",
-                    cancellationToken);
+                if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+                {
+                    await labStore.AddAuditAsync(
+                        "agent", "job-state-rejected",
+                        $"{request.Agent.MachineName}/{summary.JobId}",
+                        $"소유자/종료 상태/시간 순서 검증 실패: {summary.State} ({summary.Phase})",
+                        cancellationToken);
+                }
             }
             else if (request.Telemetry.CurrentJobDetail is { } mismatchedDetail &&
                      !JobStateGuard.DetailSummaryMatches(summary, mismatchedDetail.Summary))
             {
                 displayCurrentJob = previous?.Summary;
                 displayDetailValid = false;
-                await labStore.AddAuditAsync(
-                    "agent", "job-state-rejected",
-                    $"{request.Agent.MachineName}/{summary.JobId}",
-                    $"작업 상세 요약 불일치: {mismatchedDetail.Summary.State}",
-                    cancellationToken);
+                if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+                {
+                    await labStore.AddAuditAsync(
+                        "agent", "job-state-rejected",
+                        $"{request.Agent.MachineName}/{summary.JobId}",
+                        $"작업 상세 요약 불일치: {mismatchedDetail.Summary.State}",
+                        cancellationToken);
+                }
             }
             else
             {
@@ -502,6 +550,34 @@ public static class AgentCheckInHandler
                 Policy = effective.Policy,
                 MaestroManualConfirmationRequired = effective.Policy.RequireMaestroManualConfirmation,
             });
+
+    private static IReadOnlyList<string> TruncateList(IReadOnlyList<string>? values) =>
+        (values ?? [])
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Take(20)
+            .Select(value => TextGuard.Truncate(value, 256))
+            .ToList();
+
+    /// <summary>반복 거부 감사 쓰기를 키당 1분 1건으로 제한한다(감사 증폭 방지).</summary>
+    private static bool ShouldAuditThrottled(string key)
+    {
+        var now = UtcTimestamps.Now;
+        lock (InvalidIdAuditGate)
+        {
+            if (LastThrottledAuditAt.TryGetValue(key, out var last) && now - last < TimeSpan.FromMinutes(1))
+            {
+                return false;
+            }
+
+            if (LastThrottledAuditAt.Count >= 1000)
+            {
+                LastThrottledAuditAt.Clear();
+            }
+
+            LastThrottledAuditAt[key] = now;
+            return true;
+        }
+    }
 
     /// <summary>잘못된 ID 감사 쓰기를 ID당 1분 1건으로 제한한다(감사 증폭 방지).</summary>
     private static bool ShouldAuditInvalidId(string agentId)

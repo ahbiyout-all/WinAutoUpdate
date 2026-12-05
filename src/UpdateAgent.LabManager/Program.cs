@@ -125,6 +125,35 @@ app.UseSerilogRequestLogging(options =>
     options.MessageTemplate = "{RequestMethod} {RequestPath} → {StatusCode} ({Elapsed:0.0} ms)";
 });
 
+// 본문 역직렬화 전에 전역 동시 체크인 수를 제한한다. PC별 게이트는 본문 처리 뒤라
+// 서로 다른 ID의 동시 대량 요청이 메모리 상한 전에 먼저 도착하는 것을 막지 못한다.
+using var checkInGate = new SemaphoreSlim(32, 32);
+app.Use(async (context, next) =>
+{
+    var isCheckIn = string.Equals(context.Request.Method, "POST", StringComparison.OrdinalIgnoreCase) &&
+                    context.Request.Path.Equals("/api/agents/checkin", StringComparison.OrdinalIgnoreCase);
+    if (!isCheckIn)
+    {
+        await next(context);
+        return;
+    }
+
+    if (!checkInGate.Wait(0))
+    {
+        context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        return;
+    }
+
+    try
+    {
+        await next(context);
+    }
+    finally
+    {
+        checkInGate.Release();
+    }
+});
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
@@ -204,7 +233,7 @@ app.MapGet("/api/admin/overview", async (LabStore labStore, CancellationToken ca
     return Results.Ok(new OverviewResponse
     {
         AgentCount = agents.Count,
-        OnlineCount = agents.Count(a => a.Online),
+        OnlineCount = agents.Count(a => !LiveSnapshot.IsStale(a.LastSeen, snapshotAt, thresholdSeconds)),
         BusyCount = agents.Count(a => UpdateAgent.Guards.JobStateRules.IsBusy(a.Telemetry.State.ToString())),
         ActiveJobs = active,
         CompletedJobs = completed,
@@ -669,11 +698,20 @@ app.MapPost("/api/admin/power/wake-roster", async (
         return Results.BadRequest(new { error = $"명단은 최대 {LabRosterParser.MaxRows}대까지 처리할 수 있습니다." });
 
     var results = new List<WakeResult>();
-    foreach (var device in devices.Where(device =>
-                 !string.IsNullOrWhiteSpace(device.Mac) && !string.IsNullOrWhiteSpace(device.Ip)))
+    using var rosterDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    rosterDeadline.CancelAfter(TimeSpan.FromSeconds(60));
+    try
     {
-        var sent = await wol.WakeAsync([device.Mac], device.Ip, cancellationToken);
-        results.AddRange(sent);
+        foreach (var device in devices.Where(device =>
+                     !string.IsNullOrWhiteSpace(device.Mac) && !string.IsNullOrWhiteSpace(device.Ip)))
+        {
+            var sent = await wol.WakeAsync([device.Mac], device.Ip, rosterDeadline.Token);
+            results.AddRange(sent);
+        }
+    }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+    {
+        // 명단 전체 제한 시간 초과. 지금까지 보낸 결과로 응답한다.
     }
 
     await labStore.AddAuditAsync(
@@ -696,7 +734,7 @@ app.MapPost("/api/admin/agents/{agentId}/reboot", async (
     var payload = UpdateAgentJson.Serialize(new RebootCommandPayload
     {
         DelaySeconds = delaySeconds,
-        Reason = request.Reason,
+        Reason = TextGuard.Truncate(request.Reason, TextGuard.MaxAuditTextLength),
     });
 
     var command = NewCommand(agentId, CommandType.Reboot, payload);
@@ -721,7 +759,7 @@ app.MapPost("/api/admin/agents/{agentId}/shutdown", async (
     var payload = UpdateAgentJson.Serialize(new ShutdownCommandPayload
     {
         DelaySeconds = delaySeconds,
-        Reason = request.Reason,
+        Reason = TextGuard.Truncate(request.Reason, TextGuard.MaxAuditTextLength),
     });
 
     var command = NewCommand(agentId, CommandType.Shutdown, payload);
@@ -1247,8 +1285,18 @@ static async Task<IResult> SendJobCommandAsync(
             ReportedAt = now,
             CompletedAt = now,
         };
-        await store.SaveJobSummaryAsync(cancelled, job.MachineName, cancellationToken);
-        job = job with { Summary = cancelled };
+        var cancelledSaved = await store.TrySaveJobSummaryIfStateAsync(
+            cancelled, job.MachineName, UpdateJobState.Pending, cancellationToken);
+        if (cancelledSaved)
+        {
+            job = job with { Summary = cancelled };
+        }
+        else
+        {
+            // 그 사이 에이전트가 작업을 진행시켰으면 시작 전 취소로 덮어쓰지 않는다.
+            cancelledBeforeStart = false;
+            job = await store.GetJobAsync(jobId, cancellationToken) ?? job;
+        }
     }
 
     var actionNote = cancelledBeforeStart

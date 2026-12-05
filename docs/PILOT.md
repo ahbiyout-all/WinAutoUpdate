@@ -25,7 +25,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
   .\scripts\configure-labmanager.ps1 -ListenUrl "http://0.0.0.0:5080"
   ```
 
-- [ ] **ACL 제한**: 실제 토큰이 들어 있는 `appsettings.json`은 Administrators, SYSTEM, 설치를 실행한 교사 계정만 읽을 수 있다.
+- [ ] **ACL 제한**: `appsettings.json`은 Administrators, SYSTEM, 설치를 실행한 교사 계정만 읽을 수 있다.
 
   ```powershell
   icacls 'C:\Program Files\UpdateAgent\LabManager\appsettings.json'
@@ -49,7 +49,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
   # 기대 결과: Running/Automatic, 예약 작업 출력 없음
   ```
 
-- [ ] **공유 데이터 경로**: DB·로그·런타임 토큰이 `%PROGRAMDATA%\UpdateAgent\LabManager`에 있고 Administrators/SYSTEM/설치 계정만 접근할 수 있다.
+- [ ] **공유 데이터 경로**: DB·로그가 `%PROGRAMDATA%\UpdateAgent\LabManager`에 있고 Administrators/SYSTEM/설치 계정만 접근할 수 있다.
 
   ```powershell
   icacls "$env:ProgramData\UpdateAgent\LabManager"
@@ -104,31 +104,19 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 | 저장 매체 | publish 결과와 scripts 폴더를 학생 PC로 옮길 USB/공유 폴더 |
 | 복구 수단 | 학생 PC 스냅샷/복원 지점 또는 재설치 이미지 |
 
-## 0. 토큰 준비
+## 0. LabManager 주소 준비
 
-관리자 토큰과 에이전트 토큰을 생성합니다. **기본값(`change-me-*`)과 샘플 값(`sample-*-replace-before-pilot`)은 파일럿에서도 사용할 수 없습니다.**
-v0.1.27부터 서버와 설치 관리자는 이 값들을 거부합니다(fail-closed). 실제 토큰만 사용하세요.
-아래 예시는 임시 폴더에 저장합니다. 파일럿 후 삭제하고, 실제 랩에서는 암호 관리 도구를 사용하세요.
+앱 토큰 인증은 없습니다(v0.1.54~). 준비할 토큰이나 토큰 파일은 없습니다.
+교사 PC의 IP 주소만 기록해 두세요. 학생 PC 설치 시 이 주소가 패키지 INI에 기록됩니다.
 
 ```powershell
-function New-Token {
-    $bytes = New-Object byte[] 32
-    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    [Convert]::ToBase64String($bytes).Replace('+','-').Replace('/','_').TrimEnd('=')
-}
-
-$secretDir = Join-Path $env:TEMP "updateagent-pilot"
-New-Item -ItemType Directory -Force $secretDir | Out-Null
-
-New-Token | Set-Content "$secretDir\admin-token.txt" -NoNewline
-New-Token | Set-Content "$secretDir\agent-token.txt" -NoNewline
-
-"Admin token file: $secretDir\admin-token.txt"
-"Agent token file: $secretDir\agent-token.txt"
+# 교사 PC에서 실행해 학생 PC에서 접근할 IP를 확인합니다.
+Get-NetIPAddress -AddressFamily IPv4 |
+  Where-Object { $_.IPAddress -notlike '127.*' } |
+  Select-Object IPAddress, InterfaceAlias
 ```
 
-두 토큰은 서로 달라야 하며, 에이전트 토큰은 **모든 학생 PC에 동일하게** 배포합니다.
+예: `http://192.168.0.10:5080`
 
 ## 1. 빌드 및 테스트 (개발 PC)
 
@@ -153,6 +141,10 @@ publish\labmanager
 publish\agent\service
 publish\agent\sessionhelper
 publish\agent\desktop
+publish\agent\tray
+publish\labmanager\tray
+publish\agent\powercontroller      (참조 도구 — 설치 파일에서 제외)
+publish\labmanager\powercontroller (참조 도구 — 설치 파일에서 제외)
 publish\cli
 ```
 
@@ -220,10 +212,8 @@ Get-NetIPAddress -AddressFamily IPv4 |
 
 ### 3-4. 실행 (브라우저 앱 모드)
 
-3-1에서 설정한 토큰이 `publish\labmanager\appsettings.json`에 있는지 확인합니다.
-기본 토큰(`change-me-*`)이나 샘플 토큰(`sample-*-replace-before-pilot`)이면 서버가 시작되지 않습니다.
-설치 마지막 단계의 런처 자동 실행도 기본/샘플 토큰이 남아 있으면 건너뛰고 토큰 변경 안내를 표시합니다.
-설치 관리자도 첫 설치에서 이 값들이 내장되어 있으면 중단되므로, 실제 토큰으로 빌드한 설치 파일을 사용하세요.
+3-1에서 설정한 LabManager URL이 `publish\labmanager\appsettings.json`에 있는지 확인합니다.
+앱 토큰 인증은 없어 토큰 값 검사나 토큰 입력 단계는 없습니다.
 
 `appsettings.json`을 읽도록 **게시 폴더에서** 런처를 실행합니다.
 
@@ -284,7 +274,6 @@ Phase 0 파일럿에서는 Inno Setup을 먼저 검증하고, 문제가 있으�
 ; agent-install.ini (설치 exe와 같은 폴더)
 [Agent]
 LabManagerUrl=http://<교사-PC-IP>:5080
-AgentTokenFile=agent-token.txt
 ```
 
 ```powershell
@@ -314,18 +303,14 @@ v0.1.47 배포 스크립트를 쓰면 IP를 직접 입력하거나 자동 검색
 - 설치 후 서비스(`UpdateAgentService`)가 자동 시작됩니다.
 - 로그온한 모든 사용자에게 `Tray\UpdateAgent.Tray.exe --mode=agent`가 자동 실행되어 서비스 상태를 표시하고
   상태 창을 엽니다. Server Core/헤드리스 세션에서는 조용히 종료됩니다.
-- INI/BOM, URL, 토큰 검증은 기존 설치 제거 전에 수행되며 실패 시 설치가 중단됩니다.
+- INI/BOM과 LabManager URL 검증은 기존 설치 제거 전에 수행되며 실패 시 설치가 중단됩니다.
   원인은 `%TEMP%\Setup Log <날짜>.txt`에서 확인하세요.
-- 릴리스 설치 exe에는 첫 설치와 교체 선택 업데이트에 사용하는 내장 토큰이 들어 있습니다.
-  외부 `agent-token.txt` 없이도 초기 설치가 가능합니다. **수동으로 exe만 실행할 때** 설정 파일/명령줄이
+- 설치 exe에는 토큰이 내장되지 않습니다. **수동으로 exe만 실행할 때** 설정 파일/명령줄이
   없으면 설치가 중단됩니다. 기본 DNS 별칭은 없습니다. 배포 스크립트로 생성한 패키지는
   위 INI에 **IP 주소**를 기록하므로 DNS 별칭이 없어도 연결됩니다.
   보다 자세한 내용은 [`DEPLOYMENT.md`](DEPLOYMENT.md)의 IP 자동 검색 절차를 참고하세요.
-  명시한 토큰 파일이 항상 우선합니다. 업데이트의 재사용/무인 설치는 내장 토큰을 무시하고 기존
-  토큰과 URL을 유지합니다. `기존 토큰을 삭제하고 새 토큰 기록`을 선택하면 릴리스 내장 토큰으로
-  교체하고(외부 토큰 파일 지정 시 그것이 우선), 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
-  v0.1.47의 고정 내장 토큰은 추출 가능하므로 파일럿 검증 직후 대시보드와 재배포로 교체하세요.
-- 토큰 파일이 삭제된 뒤 재설치할 때는 `install-agent.cmd /Upgrade`를 사용하거나 새 패키지를 생성하세요.
+  업데이트의 재사용/무인 설치는 기존 URL과 설정을 유지합니다. 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
+- 재설치할 때는 `install-agent.cmd`를 다시 실행하거나 새 패키지를 생성하세요.
 
 ### 4-B. MSI 설치 (대안)
 
@@ -343,7 +328,6 @@ v0.1.47 배포 스크립트를 쓰면 IP를 직접 입력하거나 자동 검색
 ```powershell
 Set-Location "<복사한 폴더>"
 
-$env:UPDATEAGENT_AGENT_TOKEN = Get-Content "<agent-token.txt 경로>" -Raw
 .\scripts\install-agent-msi.ps1 `
   -MsiPath ".\UpdateAgent.Agent-<버전>-x64.msi" `
   -LabManagerUrl "http://<교사-PC-IP>:5080" `
@@ -353,14 +337,13 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content "<agent-token.txt 경로>" -Raw
 스크립트가 수행하는 작업:
 
 1. MSI 설치 (최소 UI, `-Quiet`면 무인). 서비스는 `C:\Program Files\UpdateAgent\Service`
-2. `%ProgramData%\UpdateAgent\agent.json`에 URL/토큰/SessionHelper 경로 기록
+2. `%ProgramData%\UpdateAgent\agent.json`에 URL/SessionHelper 경로 기록
 3. `agent.json` ACL을 Administrators(전체) + SYSTEM(읽기)로 제한
 4. 서비스 실패 플래그(`failureflag`) 설정
 5. 서비스 재시작 및 상태 확인
 
-- 토큰은 `msiexec` 명령줄/로그에 남지 않습니다.
-- 기존 `agent.json`이 있으면 URL/토큰을 재사용하므로 업그레이드 시 생략할 수 있습니다.
-- 레거시 스크립트 설치가 있으면 그 URL/토큰을 자동으로 재사용합니다.
+- 기존 `agent.json`이 있으면 URL을 재사용하므로 업그레이드 시 생략할 수 있습니다.
+- 레거시 스크립트 설치가 있으면 그 URL을 자동으로 재사용합니다.
 
 ### 4-C. 스크립트 설치 (레거시)
 
@@ -380,7 +363,6 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content "<agent-token.txt 경로>" -Raw
 ```powershell
 Set-Location "<복사한 폴더>"
 
-$env:UPDATEAGENT_AGENT_TOKEN = Get-Content "<agent-token.txt 경로>" -Raw
 .\scripts\install-service.ps1 -LabManagerUrl "http://<교사-PC-IP>:5080"
 ```
 
@@ -388,7 +370,7 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content "<agent-token.txt 경로>" -Raw
 
 1. `C:\ProgramData\UpdateAgent\app\service`에 서비스 게시물 복사
 2. `C:\ProgramData\UpdateAgent\app\sessionhelper`에 오버레이 게시물 복사
-3. `appsettings.json`에 LabManager URL/토큰/SessionHelper 경로 기록
+3. `appsettings.json`에 LabManager URL/SessionHelper 경로 기록
 4. 설정 파일 ACL을 Administrators(전체) + SYSTEM(읽기)로 제한
 5. `UpdateAgentService`를 자동 시작 서비스로 등록 (LocalSystem)
 6. 서비스 시작 및 실패 시 자동 재시작 설정
@@ -462,7 +444,7 @@ Set-Location "<복사한 폴더>"
 
 ### 6-1. DRY RUN 연동 확인 (권장)
 
-Maestro 보호를 중지한 상태에서 실제 업데이트 전에 네트워크/토큰/작업 흐름을 먼저 확인합니다.
+Maestro 보호를 중지한 상태에서 실제 업데이트 전에 네트워크/작업 흐름을 먼저 확인합니다.
 
 ```powershell
 .\scripts\configure-agent.ps1 -EnableDryRun -RestartService
@@ -669,7 +651,7 @@ Stop-Process -Name UpdateAgent.SessionHelper -Force -ErrorAction SilentlyContinu
 | 에이전트 DB/마커 | `C:\ProgramData\UpdateAgent\agent.db`, `resume-marker.json` |
 | LabManager DB | `%PROGRAMDATA%\UpdateAgent\LabManager\labmanager.db` |
 | LabManager 로그 | `%PROGRAMDATA%\UpdateAgent\LabManager\logs\` |
-| 작업 상세 JSON | `GET /api/admin/jobs/{jobId}` (관리자 토큰) |
+| 작업 상세 JSON | `GET /api/admin/jobs/{jobId}` |
 | 감사 로그 | `GET /api/admin/audit` |
 | 화면 | 대시보드 작업 상세, 오버레이, Maestro 설정, Windows Update 기록 |
 | OS/빌드 | `winver`, `Get-ComputerInfo` |

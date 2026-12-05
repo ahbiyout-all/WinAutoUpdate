@@ -220,7 +220,7 @@ public sealed class Improvement02CodeSigningTests
 
         var release = Read("docs/RELEASE.md");
         Assert.Contains("signtool verify /pa /all", release);
-        Assert.Contains("CI secret 또는 로컬 인증서 저장소", release);
+        Assert.Contains("로컬 인증서 저장소", release);
         Assert.Contains("절대 기록하지 않습니다", release);
     }
 

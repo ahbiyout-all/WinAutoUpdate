@@ -35,6 +35,34 @@ function Assert-Administrator {
     }
 }
 
+function Assert-SafeDeletePath {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$ExpectedLeaf,
+        [string]$ExpectedParentLeaf = ""
+    )
+
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    if ($full -eq [IO.Path]::GetPathRoot($full).TrimEnd('\', '/')) {
+        throw "Refusing to recursively delete a drive root: $full"
+    }
+    foreach ($protectedPath in @($env:USERPROFILE, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:SystemRoot, $env:ProgramData, $env:TEMP)) {
+        if (-not [string]::IsNullOrWhiteSpace($protectedPath) -and
+            $full -eq [IO.Path]::GetFullPath($protectedPath).TrimEnd('\', '/')) {
+            throw "Refusing to recursively delete a protected path: $full"
+        }
+    }
+    if ((Split-Path -Leaf $full) -ne $ExpectedLeaf) {
+        throw "Refusing to delete an unexpected path (expected leaf '$ExpectedLeaf'): $full"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedParentLeaf)) {
+        $parentLeaf = Split-Path -Leaf (Split-Path -Parent $full)
+        if ($parentLeaf -ne $ExpectedParentLeaf) {
+            throw "Refusing to delete a path outside the expected parent folder: $full"
+        }
+    }
+}
+
 function Assert-64BitProcess {
     if (-not [Environment]::Is64BitProcess) {
         throw "Run the 64-bit PowerShell. The x64 MSI registers in the 64-bit uninstall view."
@@ -137,6 +165,7 @@ if (Test-Path -LiteralPath $programFilesRoot) {
 
 if ($RemoveData) {
     if (Test-Path -LiteralPath $DataRoot) {
+        Assert-SafeDeletePath -Path $DataRoot -ExpectedLeaf "UpdateAgent"
         Write-Host "Removing agent data: $DataRoot"
         Remove-Item -LiteralPath $DataRoot -Recurse -Force
     }

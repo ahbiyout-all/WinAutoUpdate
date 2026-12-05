@@ -98,7 +98,11 @@ if ($Sign) {
 # remains on disk. -KeepStaging explicitly opts out for debugging.
 trap {
     if (-not $KeepStaging -and (Test-Path -LiteralPath $StagingRoot)) {
-        Remove-Item -LiteralPath $StagingRoot -Recurse -Force -ErrorAction SilentlyContinue
+        try {
+            Assert-SafeRecurseDeletePath -Path $StagingRoot -ExpectedParent $repoRoot | Out-Null
+            Remove-Item -LiteralPath $StagingRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        catch { }
     }
     throw
 }
@@ -121,7 +125,11 @@ function Get-VersionFromBuildProps {
         throw "No <Version> element found in $Path."
     }
 
-    return ($Matches[1] -split '[+-]')[0]
+    $raw = $Matches[1].Trim()
+    if ($raw -notmatch '^\d+\.\d+\.\d+$') {
+        throw "Version must look like Major.Minor.Build (digits only): $raw"
+    }
+    return $raw
 }
 
 function ConvertTo-ThreePartVersion {
@@ -338,6 +346,10 @@ Assert-PublishFolder $agentTraySource "UpdateAgent.Agent.ico"
 Assert-PublishFolder $cliSource "UpdateAgent.Cli.exe"
 # 공통 Guard DLL은 실행 파일의 게시 폴더에 복사되어야 한다.
 Assert-PublishFolder $serviceSource "UpdateAgent.Guards.dll"
+Assert-PublishFolder $sessionHelperSource "UpdateAgent.Guards.dll"
+Assert-PublishFolder $agentDesktopSource "UpdateAgent.Guards.dll"
+Assert-PublishFolder $agentTraySource "UpdateAgent.Guards.dll"
+Assert-PublishFolder $cliSource "UpdateAgent.Guards.dll"
 if (-not $AgentOnly) {
     Assert-PublishFolder $labManagerSource "UpdateAgent.Guards.dll"
     Assert-PublishFolder $labManagerSource "UpdateAgent.LabManager.exe"
@@ -367,6 +379,7 @@ Write-Host "Inno compiler   : $iscc"
 Write-Host ""
 
 if (Test-Path -LiteralPath $StagingRoot) {
+    Assert-SafeRecurseDeletePath -Path $StagingRoot -ExpectedParent $repoRoot | Out-Null
     Remove-Item -LiteralPath $StagingRoot -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $StagingRoot | Out-Null
@@ -398,6 +411,7 @@ foreach ($folder in $stageFolders) {
 # The product uses check-in commands; never install these reference tools.
 $referenceFolder = Join-Path $labManagerStage "powercontroller"
 if (Test-Path -LiteralPath $referenceFolder) {
+    Assert-SafeRecurseDeletePath -Path $referenceFolder -ExpectedParent $labManagerStage | Out-Null
     Remove-Item -LiteralPath $referenceFolder -Recurse -Force
     Write-Host "Removed reference tool folder from product staging: $referenceFolder"
 }
@@ -407,6 +421,26 @@ if (-not (Test-Path -LiteralPath $payloadAppSettings)) {
     throw "Installer payload appsettings.json not found: $payloadAppSettings"
 }
 Copy-Item -LiteralPath $payloadAppSettings -Destination (Join-Path $agentStage "Service\appsettings.json") -Force
+
+# LabManager 설정에 남아 있는 구 토큰 키는 제거한다(현재 서버는 토큰 인증을 적용하지 않는다).
+if (-not $AgentOnly) {
+    $labManagerSettings = Join-Path $labManagerStage "appsettings.json"
+    if (Test-Path -LiteralPath $labManagerSettings) {
+        $settingsJson = Get-Content -LiteralPath $labManagerSettings -Raw | ConvertFrom-Json
+        $labSectionProperty = $settingsJson.PSObject.Properties["LabManager"]
+        $labSection = if ($null -ne $labSectionProperty) { $labSectionProperty.Value } else { $null }
+        if ($null -ne $labSection) {
+            foreach ($tokenName in @("AgentToken", "AdminToken")) {
+                $labSection.PSObject.Properties.Remove($tokenName)
+            }
+        }
+        foreach ($tokenName in @("AgentToken", "AdminToken")) {
+            $settingsJson.PSObject.Properties.Remove($tokenName)
+        }
+        $sanitized = $settingsJson | ConvertTo-Json -Depth 10
+        [IO.File]::WriteAllText($labManagerSettings, $sanitized, (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
 
 Get-ChildItem -LiteralPath $StagingRoot -Recurse -File -Filter "appsettings.Development.json" |
     Remove-Item -Force
@@ -435,10 +469,14 @@ if (-not $SkipValidation) {
         "Service\UpdateAgent.Guards.dll",
         "Service\appsettings.json",
         "SessionHelper\UpdateAgent.SessionHelper.exe",
+        "SessionHelper\UpdateAgent.Guards.dll",
         "Desktop\UpdateAgent.Agent.Desktop.exe",
+        "Desktop\UpdateAgent.Guards.dll",
         "Tray\UpdateAgent.Tray.exe",
         "Tray\UpdateAgent.Agent.ico",
-        "Cli\UpdateAgent.Cli.exe"
+        "Tray\UpdateAgent.Guards.dll",
+        "Cli\UpdateAgent.Cli.exe",
+        "Cli\UpdateAgent.Guards.dll"
     )
     if (-not $AgentOnly) {
         Assert-IncludedFileSet -Root $labManagerStage -Label "LabManager" -RequiredFiles @(
@@ -563,6 +601,7 @@ $buildInfoPath = Join-Path $OutputRoot "build-info.json"
 $buildInfo | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $buildInfoPath -Encoding UTF8
 
 if (-not $KeepStaging) {
+    Assert-SafeRecurseDeletePath -Path $StagingRoot -ExpectedParent $repoRoot | Out-Null
     Remove-Item -LiteralPath $StagingRoot -Recurse -Force
 }
 

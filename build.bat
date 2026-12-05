@@ -8,6 +8,7 @@ rem
 rem  What this does
 rem    1) Reads the version from Directory.Build.props (single version source).
 rem    2) Publishes only the student-PC apps: Service, SessionHelper, Desktop, Tray, Cli.
+rem       (publish also produces PowerController reference tools; installers exclude them.)
 rem    3) Builds the Agent Inno Setup installer, whose file name carries the
 rem       version: UpdateAgent.Agent-Setup-<version>-x64.exe
 rem    4) Collects the result in a per-version folder and opens it in Explorer.

@@ -98,7 +98,7 @@ public sealed class PowerScheduleWorker : BackgroundService
                 _logger.LogInformation("예약 전원 건너뜀(규칙 변경): {Label}", rule.Label);
                 continue;
             }
-            if (!GatesOpen(gates, rule.IdleOnly))
+            if (!GatesOpen(ReadGates(), rule.IdleOnly))
             {
                 _fired.Remove(FireKey(action.RuleId, action.Slot));
                 _logger.LogInformation(

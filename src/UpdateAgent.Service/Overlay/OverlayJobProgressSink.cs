@@ -21,6 +21,7 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
     private JobSummary? _lastSummary;
     private UpdatePolicy? _lastPolicy;
     private string? _suppressedJobId;
+    private readonly SemaphoreSlim _resyncGate = new(1, 1);
 
     public OverlayJobProgressSink(
         OverlayPipeServer pipe,
@@ -97,6 +98,21 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
 
     /// <summary>서비스 시작 시 연결된 헬퍼를 현재 상태로 맞춘다.</summary>
     public async Task ResyncAsync(CancellationToken cancellationToken = default)
+    {
+        // 재연결이 몰려도 재동기화는 한 번만 진행한다. 진행 중이면 새 헬퍼는
+        // 다음 진행률 갱신으로 상태를 받는다.
+        if (!await _resyncGate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) return;
+        try
+        {
+            await ResyncCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _resyncGate.Release();
+        }
+    }
+
+    private async Task ResyncCoreAsync(CancellationToken cancellationToken)
     {
         JobSummary? summary;
         UpdatePolicy? policy;
@@ -197,5 +213,6 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
     public void Dispose()
     {
         CancelHide();
+        _resyncGate.Dispose();
     }
 }

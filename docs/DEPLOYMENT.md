@@ -56,27 +56,26 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 | 필드 | 의미 |
 |---|---|
 | `generatedAtUtc`, `version` | UTC 생성 시각, 제품 버전(`Directory.Build.props`)과 스크립트 버전 |
-| `parameters` | URL/대수/기간/간격/동시성/토큰 파일 경로. **토큰 값은 없음** |
+| `parameters` | URL/대수/기간/간격/동시성. **비밀값 없음** (앱 토큰 인증 없음) |
 | `preflight` | `/api/health` 결과(2xx 여부) 또는 `skipped` |
 | `counts` | `completedRequests`, `success`, `httpFailure`, `transportFailure`, `serverError5xx`, `unauthorized`, `throttled`, 비율 |
 | `statusDistribution` | HTTP 상태 코드별 건수(전송 실패는 `transport`) |
 | `latencyMs` | `minMs`/`avgMs`/`p95Ms`/`maxMs`, `sampleCount`(완료된 모든 시도) |
 | `recovery` | 연속 실패 후 성공으로 회복된 가상 PC 수, 최대 연속 실패, 미회복 ID |
 | `failures` | 최대 50건의 정제된 실패 메시지. 토큰/원시 헤더 없음. 50건을 넘어 생략된 건수만 `truncatedFailureCount`에 명시 |
-| `liveStream` | 관리자 토큰이 있으면 SSE 2회 연결/재연결 확인. 없으면 `skipped` + 사유 |
-| `jobChecks` | 관리자 토큰이 있으면 소수 작업 시작 후 취소 결과. 없으면 `skipped` + 사유 |
+| `liveStream` | SSE 2회 연결/재연결 확인을 항상 시도한 결과 |
+| `jobChecks` | 소수 작업 시작 후 취소 결과를 항상 시도한 결과 |
 | `artifacts` | 리허설이 만든 입력 JSON의 SHA-256. 보고서 자체 해시는 기록 직후 콘솔에 출력(자기 참조 방지) |
 | `cancellation` | 하드 타임아웃 도달 여부, 사용자 취소 여부, 취소 시점의 미완료 요청 수 |
 
-`liveStream`/`jobChecks`가 `skipped`인 것은 실패가 아니라 **확인 불가**입니다.
-관리자 토큰을 넘겼는데 `reconnectVerified=false`거나 `cancelledJobs`가
-`startedJobs`보다 적으면 원인을 확인해야 합니다.
+`liveStream`/`jobChecks`가 `skipped`이거나 확인이 실패하면 원인을 확인해야 합니다.
+`reconnectVerified=false`거나 `cancelledJobs`가 `startedJobs`보다 적으면 실패로 봅니다.
 
 ### 합격 기준(종료 코드)
 
 | 조건 | 결과 |
 |---|---|
-| 사전 점검 실패, 토큰 파일/플레이스홀더 오류, 취소·치명 오류 | 종료 코드 1 |
+| 사전 점검 실패, 취소·치명 오류 | 종료 코드 1 |
 | HTTP 5xx 1건 이상 | 종료 코드 2 (0건 요구) |
 | 전송 실패율 > 5% | 종료 코드 3 |
 | 성공률 < 95%, 또는 401/403/429 1건 이상 | 종료 코드 4 |
@@ -93,7 +92,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
      └─ UpdateAgentService (LocalSystem)                  ├─ UpdateAgentLabManager (LocalSystem, 자동 시작)
         ├─ SessionHelper → 소프트 입력 잠금 오버레이       ├─ 대시보드 + 전용 모니터
      └─ UpdateAgent.Tray (사용자 세션)             │
-                                                          └─ %PROGRAMDATA%\UpdateAgent\LabManager (DB/로그/런타임 토큰)
+                                                          └─ %PROGRAMDATA%\UpdateAgent\LabManager (DB/로그)
 
 학생 → 학생 통신 없음. 학생 PC 인바운드 규칙 없음.
 방화벽: 교사 PC Domain/Private 프로필에서만 TCP 5080 허용.
@@ -111,8 +110,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 | 교사 PC IP | 고정 IP 또는 DHCP 예약 (예: `192.168.0.10`) |
 | 포트 | TCP 5080 |
 | 폴링 주기 | 30초 (최소 15초), 온라인 판정 90초 |
-| 에이전트 토큰 | 모든 학생 PC에 **동일**하게 배포 |
-| 관리자 토큰 | 교사 PC에만 보관 (대시보드/API 로그인) |
+| 인증 | 앱 토큰 인증 없음. LabManager는 랩 LAN에서만 노출 |
 
 > 기본 배포는 IP 방식입니다. `-LabManagerUrl http://<교사-PC-IP>:5080`으로 명시하거나
 > `-DiscoverLabManager`로 같은 서브넷에서 TCP 5080 헬스체크에 응답하는 교사 PC를 찾으면
@@ -134,27 +132,10 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
       이루어지고, 오버레이는 로그온 뒤 표시됩니다(8-A 참고).
 - [ ] 복구 수단(스냅샷/이미지) 확보
 
-## 2. 토큰 준비 (개발 PC 또는 교사 PC)
+## 2. LabManager 주소 준비 (개발 PC 또는 교사 PC)
 
-기본값(`change-me-*`)과 샘플 값(`sample-*-replace-before-pilot`)은 서버가 거부하므로
-절대 사용할 수 없습니다. 실제 토큰 두 개를 준비하고 서로 다르게 설정하세요.
-
-```powershell
-function New-Token {
-    $bytes = New-Object byte[] 32
-    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    [Convert]::ToBase64String($bytes).Replace('+','-').Replace('/','_').TrimEnd('=')
-}
-
-$secretDir = Join-Path $env:TEMP "updateagent-lab"
-New-Item -ItemType Directory -Force $secretDir | Out-Null
-New-Token | Set-Content "$secretDir\admin-token.txt" -NoNewline
-New-Token | Set-Content "$secretDir\agent-token.txt" -NoNewline
-```
-
-`admin-token.txt`는 교사 PC에서만, `agent-token.txt`는 배포 도구에서만 사용합니다.
-실제 운영에서는 암호 관리 도구에 보관하고 파일럿 후 임시 폴더를 삭제하세요.
+앱 토큰 인증은 없습니다(v0.1.54~). 준비할 토큰은 없으며, 교사 PC의 고정 IP 또는
+DHCP 예약 주소만 확인하면 됩니다. 학생 PC 패키지에는 이 주소만 기록합니다.
 
 ## 3. 교사 PC 구성 (한 번)
 
@@ -375,7 +356,7 @@ Test-NetConnection -ComputerName <교사-PC-IP> -Port 5080
 `logs`가 있어야 합니다. 학생 PC 트레이는 로그온 세션에서 한 개만 실행됩니다.
 `Test-NetConnection`이 실패하면 `agent-install.ini`의 교사 PC IP(또는 사용한 DNS 별칭),
 교사 PC 방화벽 프로필, 스위치/VLAN을 확인하세요.
-TCP는 성공하는데 대시보드에 안 보이면 에이전트 토큰 불일치 또는 서비스 로그를 확인하세요.
+TCP는 성공하는데 대시보드에 안 보이면 서비스 로그와 체크인 상태를 확인하세요.
 
 ## 8. 운영
 
@@ -385,13 +366,10 @@ TCP는 성공하는데 대시보드에 안 보이면 에이전트 토큰 불일�
   오버레이에서는 **Ctrl+Shift+U를 2초 안에 두 번** 눌러 긴급 중단할 수 있습니다(아래 8-B 참고).
 - **잠금 화면**: 오버레이는 로그온 데스크톱에만 표시됩니다. 잠금/secure desktop 위에는
   나타나지 않지만 작업은 계속 진행되고, 잠금 해제 후 다시 표시됩니다.
-- **토큰 교체**: 관리자 토큰은 대시보드의 **서버 토큰 변경**에서 즉시 적용됩니다.
-  에이전트 토큰을 바꾸면 모든 학생 PC에 같은 값을 다시 배포해야 합니다.
 - **재부팅/절전**: 서비스는 자동 시작되고 `ResumeOnStartup=true`라 **로그온 여부와 무관하게 부팅 직후** 작업을 재개합니다. 오버레이는 사용자가 로그온한 뒤 표시됩니다(아래 8-A 참고).
 - **WoL**: 같은 서브넷에서 동작합니다. VLAN을 넘으려면 라우터에서 UDP 9/7 전달/릴레이가 필요합니다.
-- **버전 업그레이드**: `deploy-agents.ps1`로 새 패키지를 생성해 설치하세요. 토큰 파일이 없는
-  기존 패키지라면 `install-agent.cmd /Upgrade`로 실행합니다. 기존 설치가 감지되면
-  `agent.json`의 나머지 설정을 유지한 채 주소/토큰/헬퍼 경로만 갱신합니다.
+- **버전 업그레이드**: `deploy-agents.ps1`로 새 패키지를 생성해 설치하세요. 기존 패키지라면 `install-agent.cmd`를 다시 실행합니다. 기존 설치가 감지되면
+  `agent.json`의 나머지 설정을 유지한 채 주소/헬퍼 경로만 갱신합니다.
 
 ### 8-A. 재부팅 후 로그온 암호가 있는 경우
 
@@ -606,8 +584,8 @@ Invoke-RestMethod -Method Put `
 건너뛰며, 취소 전에 이미 시작된 다른 PC의 작업에는 영향이 없습니다.
 
 > 기능 업데이트는 기본 꺼짐이며 명시적으로 켤 때만 설치하고, Server Core의 전체화면 오버레이는 계속
-> 비활성입니다. 예약 명령 본문에는 토큰이 저장되지 않고, 감사 로그에도 토큰을
-> 기록하지 않습니다. 기본/샘플 토큰은 여전히 서버 시작 단계에서 거부됩니다.
+> 비활성입니다. 앱 토큰 인증은 없으며 예약 명령 본문과 감사 로그에 토큰을
+> 기록하지 않습니다.
 
 ### 8-E. 작업 타임라인·관측 (교사용)
 
@@ -643,9 +621,8 @@ JSONL 한 줄 이벤트(UTC 시각, 수준, 이벤트명, 작업/에이전트 ID
 최대 5개까지 보관되고 기존 콘솔/일반 파일 로깅은 그대로 유지됩니다. 디렉터리에
 쓰지 못하면 한 번만 경고하고 서버는 계속 동작합니다.
 
-> 토큰 값, 요청 본문, 원시 헤더는 관측 로그·리포트·화면·감사에 남기지 않습니다.
-> 리포트 호출도 관리자 토큰이 필요한 `/api/admin` 경로에 있으며, 토큰은 헤더로만
-> 전달하고 응답에는 포함하지 않습니다.
+> 요청 본문과 원시 헤더는 관측 로그·리포트·화면·감사에 남기지 않습니다.
+> 리포트 호출도 `/api/admin` 경로를 사용하며, 응답에 자격증명 정보를 포함하지 않습니다.
 
 ### 8-F. 에이전트 변조·이탈 탐지 (교사용)
 
@@ -754,10 +731,9 @@ Invoke-RestMethod `
 (source id)로 무시하고, 원격에서 받은 필터는 다시 브로드캐스트하지 않으므로 메아리 루프가
 생기지 않습니다.
 
-> **토큰은 절대 URL·쿼리·클립보드·브로드캐스트·필터 저장 값에 넣지 않습니다.**
-> 관리자 토큰은 대시보드에서 기존처럼 브라우저 로컬 저장소에만 보관하고, 각 창에서
-> 따로 입력합니다. 링크를 받은 사람이 토큰을 함께 전달받지 않으므로 다른 프로필에서는
-> 토큰 입력 화면이 나타날 수 있습니다. 이는 정상 동작입니다.
+> **자격증명 정보는 절대 URL·쿼리·클립보드·브로드캐스트·필터 저장 값에 넣지 않습니다.**
+> 앱 토큰 인증은 없어 별도 로그인/토큰 입력 단계가 없습니다. 링크를 받은 사람은
+> 같은 대시보드를 바로 볼 수 있으므로, 공유 링크는 랩 LAN 안에서만 취급하세요.
 
 공유 링크에 알 수 없는 필터 값이 있으면 `확인 불가` 안내를 보여 주고 해당 값은 무시하며
 `없음`/`전체`로 표시합니다. 정상 데이터라고 추측하지 않습니다. 복구 방법은 다음과 같습니다.

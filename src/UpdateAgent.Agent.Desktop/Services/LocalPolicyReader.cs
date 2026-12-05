@@ -23,6 +23,10 @@ public sealed class LocalPolicyReader
                 ? UpdatePolicy.Default
                 : UpdateAgentJson.Deserialize<UpdatePolicy>(json) ?? UpdatePolicy.Default;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             return UpdatePolicy.Default;

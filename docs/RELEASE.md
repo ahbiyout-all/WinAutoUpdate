@@ -17,7 +17,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.61</Version>
+<Version>0.1.62</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.
@@ -41,7 +41,7 @@
 | `installer\InnoSetup\UpdateAgent.LabManager.iss` | `#define AppVersion` |
 | `installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer.wixproj` | `ProductVersion` |
 
-버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.61`).
+버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.62`).
 `0.1.0-beta` 같은 접두/접미사는 릴리스 파일 이름과 Inno `VersionInfoVersion`을 깨뜨리므로 사용하지 않습니다.
 
 ## 2. 릴리스 흐름
@@ -77,10 +77,11 @@ LabManager는 30분마다(강제 확인 시 즉시) GitHub Releases API를 조�
 - 앱 토큰 인증은 없습니다(v0.1.54~). 설치 파일에 토큰을 내장하지 않으므로
   `UPDATEAGENT_*_TOKEN` 같은 토큰 secret을 등록하지 않습니다.
   LabManager 주소만 설치 시점에 전달하면 됩니다.
-- 서명 빌드는 인증서를 **CI secret 또는 로컬 인증서 저장소에서만** 가져옵니다.
-  지문은 `UPDATEAGENT_SIGN_THUMBPRINT`(또는 `-CertificateThumbprint`)로,
-  비밀번호는 CI secret/로컬 저장소로 전달하며 **저장소·스크립트·릴리스 노트에
-  절대 기록하지 않습니다.** `-Sign`은 선택 사항이며 인증서가 없는 파일럿은
+- GitHub 릴리스 워크플로는 서명하지 않습니다(미서명 게시). 로컬 서명 빌드는
+  인증서를 **로컬 인증서 저장소에서만** 가져옵니다.
+  지문은 `UPDATEAGENT_SIGN_THUMBPRINT`(또는 `-CertificateThumbprint`)로 전달하며,
+  비밀번호 전달 방식은 없습니다. 지문은 **저장소·스크립트·릴리스 노트에
+  절대 기록하지 않습니다.** `-Sign`은 로컬 빌드에서 선택 사항이며 인증서가 없는 파일럿은
   미서명으로 진행할 수 있습니다.
 - 저장소 원격(`origin`)은 스크립트가 없으면 자동 추가합니다.
   `https://github.com/ahbiyout-all/WinAutoUpdate.git`
@@ -89,11 +90,11 @@ LabManager는 30분마다(강제 확인 시 즉시) GitHub Releases API를 조�
 
 > `github-push.ps1`은 `Directory.Build.props`, 두 `.iss`, `.wixproj` 네 곳만 자동 갱신합니다.
 > 버전을 올릴 때 **현재 버전을 서술하는 문서**(`docs/RELEASE.md`, `docs/PURE-DLL.md`,
-> `docs/NEXT-STAGE-FEATURES.md`)도 함께 확인하세요. `docs/WORKLOG.md`와 설치 예제 파일명은
+> `docs/NEXT-STAGE-FEATURES.md`, `docs/MSI.md`, `docs/IMPROVEMENT-ROADMAP.md`)도 함께 확인하세요. `docs/WORKLOG.md`와 설치 예제 파일명은
 > 이력이므로 기계적으로 바꾸지 않습니다. 버전 테스트는 단일 소스에서 값을 읽으므로 수정이 필요 없습니다.
 
 ```powershell
-# 패치 버전 올림: 0.1.60 -> 0.1.61 (항상 +1)
+# 패치 버전 올림: 0.1.61 -> 0.1.62 (항상 +1)
 .\scripts\github-push.ps1 -Bump patch -Message "Fix firewall rule cleanup"
 
 # 마이너/메이저
@@ -207,7 +208,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 ## 6. 태그와 릴리스 규칙
 
-- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.61`)
+- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.62`)
 - 태그와 `Directory.Build.props` 버전은 **반드시 같아야** 합니다.
 - 같은 버전으로 다시 릴리스하지 않습니다. 수정은 Build 번호를 올립니다.
 - 릴리스 노트에는 최소한 아래를 포함합니다.
@@ -235,7 +236,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 5. 30분마다 다시 확인하며, 상단 버전 배지를 누르면 즉시 강제 확인할 수 있습니다.
    서버 캐시는 성공 결과를 10분, 실패 결과를 1분간 유지합니다. 강제 확인은 캐시를 우회합니다.
 
-업데이트 확인은 **읽기 전용**입니다. 자동으로 설치 파일을 내려받아 실행하지 않으며,
+LabManager 자체 업데이트 확인은 **읽기 전용**입니다. 자동으로 설치 파일을 내려받아 실행하지 않으며,
 교사가 다운로드 버튼을 눌러 설치 파일을 받은 뒤 직접 실행합니다.
 
 ### 원격 에이전트 업데이트
@@ -282,8 +283,8 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 - [ ] `dotnet test` 전체 통과
 - [ ] 서명 빌드였다면 스테이징 어셈블리와 최종 설치 파일 모두에 대해
       `signtool verify /pa /all` 검증이 통과했는가 (빌드가 자동 검증하고 실패 시 중단)
-- [ ] 인증서/비밀번호가 CI secret 또는 로컬 인증서 저장소에서만 공급되었는가
-      (저장소·로그·릴리스 노트에 지문/비밀번호 없음)
+- [ ] 인증서가 로컬 인증서 저장소에서만 공급되었는가
+      (저장소·로그·릴리스 노트에 지문 없음)
 - [ ] `scripts\build-inno.ps1`로 두 설치 파일 생성
 - [ ] `scripts\build-msi.ps1`로 MSI 생성(필요 시)
 - [ ] `artifacts\inno\build-info.json`의 `containsSecrets`가 `false`인가

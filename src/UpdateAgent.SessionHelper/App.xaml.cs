@@ -58,7 +58,16 @@ public partial class App : Application
         var client = new OverlayPipeClient();
         client.MessageReceived += message =>
         {
-            Dispatcher.Invoke(() => window.ApplyMessage(message));
+            try
+            {
+                Dispatcher.Invoke(() => window.ApplyMessage(message));
+            }
+            catch (Exception ex)
+            {
+                // 메시지 하나 처리 실패가 연결 전체를 끊어 잠금이 해제되지 않게 한다.
+                Debug.WriteLine($"[UpdateAgent.SessionHelper] 오버레이 메시지 처리 실패: {ex.GetType().Name}");
+            }
+
             return Task.CompletedTask;
         };
 

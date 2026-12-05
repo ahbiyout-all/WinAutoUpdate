@@ -56,6 +56,13 @@ function Remove-DirectoryWithRetry {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return }
 
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+    $installFull = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\', '/')
+    if ((Split-Path -Parent $full) -ne $installFull -or
+        (Split-Path -Leaf $full) -notin @("service", "sessionhelper")) {
+        throw "Refusing to recursively delete an unexpected path: $full"
+    }
+
     for ($attempt = 1; $attempt -le 5; $attempt++) {
         try {
             Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop

@@ -100,6 +100,9 @@ public sealed class LabStore
     /// </summary>
     public const int MaxActiveJobs = 500;
 
+    /// <summary>PC별로 보존하는 종료 작업의 최대 개수. 오래된 종료 작업부터 정리한다.</summary>
+    public const int MaxRetainedTerminalJobsPerAgent = 200;
+
     private readonly int _onlineThresholdSeconds;
     private readonly string _connectionString;
 
@@ -395,39 +398,81 @@ public sealed class LabStore
     {
         var canonicalId = AgentIdGuard.Canonical(agentId);
         await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM agents WHERE agent_id = $id;";
-        command.Parameters.AddWithValue("$id", canonicalId);
-        var deleted = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
 
-        await using var settingCommand = connection.CreateCommand();
-        settingCommand.CommandText = "DELETE FROM settings WHERE key = $key;";
-        settingCommand.Parameters.AddWithValue("$key", "agent-policy:" + canonicalId);
-        await settingCommand.ExecuteNonQueryAsync(cancellationToken);
+        // 중간에 끊기면 같은 ID 재등록 시 옛 명령/롤아웃이 살아날 수 있어 한 트랜잭션으로 묶는다.
+        await using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            await begin.ExecuteNonQueryAsync(cancellationToken);
+        }
 
-        // 폐기/재이미징된 PC의 미전달 명령이 같은 ID로 다시 등록된 PC에 실행되지 않게 한다.
-        await using var commandCleanup = connection.CreateCommand();
-        commandCleanup.CommandText = """
-            DELETE FROM commands
-            WHERE agent_id = $id AND status IN ($pending, $delivered);
-            """;
-        commandCleanup.Parameters.AddWithValue("$id", canonicalId);
-        commandCleanup.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
-        commandCleanup.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
-        await commandCleanup.ExecuteNonQueryAsync(cancellationToken);
+        try
+        {
+            bool deleted;
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "DELETE FROM agents WHERE agent_id = $id;";
+                command.Parameters.AddWithValue("$id", canonicalId);
+                deleted = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+            }
 
-        // 아직 발송되지 않은 단계적 롤아웃도 취소한다. 그대로 두면 같은 ID로
-        // 재등록된 PC에 예약된 StartJob이 나중에 발급될 수 있다.
-        await using var rolloutCleanup = connection.CreateCommand();
-        rolloutCleanup.CommandText = """
-            UPDATE job_rollout
-            SET cancelled_at = $now
-            WHERE agent_id = $id AND dispatched_at IS NULL AND cancelled_at IS NULL;
-            """;
-        rolloutCleanup.Parameters.AddWithValue("$id", canonicalId);
-        rolloutCleanup.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
-        await rolloutCleanup.ExecuteNonQueryAsync(cancellationToken);
-        return deleted;
+            await using (var settingCommand = connection.CreateCommand())
+            {
+                settingCommand.CommandText = "DELETE FROM settings WHERE key = $key;";
+                settingCommand.Parameters.AddWithValue("$key", "agent-policy:" + canonicalId);
+                await settingCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            // 폐기/재이미징된 PC의 미전달 명령이 같은 ID로 다시 등록된 PC에 실행되지 않게 한다.
+            await using (var commandCleanup = connection.CreateCommand())
+            {
+                commandCleanup.CommandText = """
+                    DELETE FROM commands
+                    WHERE agent_id = $id AND status IN ($pending, $delivered);
+                    """;
+                commandCleanup.Parameters.AddWithValue("$id", canonicalId);
+                commandCleanup.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+                commandCleanup.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+                await commandCleanup.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            // 아직 발송되지 않은 단계적 롤아웃도 취소한다. 그대로 두면 같은 ID로
+            // 재등록된 PC에 예약된 StartJob이 나중에 발급될 수 있다.
+            await using (var rolloutCleanup = connection.CreateCommand())
+            {
+                rolloutCleanup.CommandText = """
+                    UPDATE job_rollout
+                    SET cancelled_at = $now
+                    WHERE agent_id = $id AND dispatched_at IS NULL AND cancelled_at IS NULL;
+                    """;
+                rolloutCleanup.Parameters.AddWithValue("$id", canonicalId);
+                rolloutCleanup.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
+                await rolloutCleanup.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var commit = connection.CreateCommand())
+            {
+                commit.CommandText = "COMMIT;";
+                await commit.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            return deleted;
+        }
+        catch
+        {
+            try
+            {
+                await using var rollback = connection.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                await rollback.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // 이미 커밋됐거나 트랜잭션이 없을 때의 롤백 실패는 무시한다.
+            }
+
+            throw;
+        }
     }
 
     public async Task<IReadOnlyList<AgentRecord>> GetAgentsAsync(CancellationToken cancellationToken = default)
@@ -575,6 +620,48 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$summary", UpdateAgentJson.Serialize(summary));
         command.Parameters.AddWithValue("$correlation", string.IsNullOrWhiteSpace(correlationId) ? DBNull.Value : correlationId);
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 저장된 작업 상태가 기대값일 때만 요약을 갱신한다. 그 사이 에이전트가 상태를
+    /// 진행시켰으면 덮어쓰지 않고 false를 돌려준다.
+    /// </summary>
+    public async Task<bool> TrySaveJobSummaryIfStateAsync(
+        JobSummary summary,
+        string machineName,
+        UpdateJobState expectedState,
+        CancellationToken cancellationToken = default,
+        string? correlationId = null)
+    {
+        summary = ToUtc(summary with { AgentId = AgentIdGuard.Canonical(summary.AgentId) });
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO jobs(job_id, agent_id, machine_name, state, phase, progress,
+                             created_at, updated_at, summary_json, detail_json, correlation_id)
+            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, NULL, $correlation)
+            ON CONFLICT(job_id) DO UPDATE SET
+                machine_name = excluded.machine_name,
+                state = excluded.state,
+                phase = excluded.phase,
+                progress = excluded.progress,
+                updated_at = excluded.updated_at,
+                summary_json = excluded.summary_json,
+                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id)
+            WHERE jobs.state = $expected;
+            """;
+        command.Parameters.AddWithValue("$id", summary.JobId);
+        command.Parameters.AddWithValue("$agent", summary.AgentId);
+        command.Parameters.AddWithValue("$machine", machineName);
+        command.Parameters.AddWithValue("$state", (int)summary.State);
+        command.Parameters.AddWithValue("$phase", summary.Phase);
+        command.Parameters.AddWithValue("$progress", summary.ProgressPercent);
+        command.Parameters.AddWithValue("$created", UtcTimestamps.Format(summary.StartedAt));
+        command.Parameters.AddWithValue("$updated", UtcTimestamps.Format(summary.UpdatedAt));
+        command.Parameters.AddWithValue("$summary", UpdateAgentJson.Serialize(summary));
+        command.Parameters.AddWithValue("$correlation", string.IsNullOrWhiteSpace(correlationId) ? DBNull.Value : correlationId);
+        command.Parameters.AddWithValue("$expected", (int)expectedState);
+        return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
     public async Task<IReadOnlyList<LabJobRecord>> GetJobsAsync(
@@ -1897,13 +1984,54 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$clearPower", (int)CommandType.ClearPowerSchedule);
         command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
         command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        var removed = await command.ExecuteNonQueryAsync(cancellationToken);
+
+        // PC별 종료 작업은 최신 N건만 보존한다. 완료를 반복 보고해 새 작업을 계속 만드는
+        // 에이전트가 DB를 무한히 키우는 것을 막는다(비종료 작업 상한과 별개).
+        await using var prune = connection.CreateCommand();
+        prune.CommandText = """
+            DELETE FROM job_transitions WHERE job_id IN (
+                SELECT job_id FROM (
+                    SELECT job_id,
+                           ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY updated_at DESC) AS rn
+                    FROM jobs WHERE state IN ($completed, $failed, $cancelled)
+                ) WHERE rn > $keep);
+            DELETE FROM maestro WHERE job_id IN (
+                SELECT job_id FROM (
+                    SELECT job_id,
+                           ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY updated_at DESC) AS rn
+                    FROM jobs WHERE state IN ($completed, $failed, $cancelled)
+                ) WHERE rn > $keep);
+            DELETE FROM job_rollout WHERE job_id IN (
+                SELECT job_id FROM (
+                    SELECT job_id,
+                           ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY updated_at DESC) AS rn
+                    FROM jobs WHERE state IN ($completed, $failed, $cancelled)
+                ) WHERE rn > $keep);
+            DELETE FROM jobs WHERE job_id IN (
+                SELECT job_id FROM (
+                    SELECT job_id,
+                           ROW_NUMBER() OVER (PARTITION BY agent_id ORDER BY updated_at DESC) AS rn
+                    FROM jobs WHERE state IN ($completed, $failed, $cancelled)
+                ) WHERE rn > $keep);
+            """;
+        prune.Parameters.AddWithValue("$completed", (int)UpdateJobState.Completed);
+        prune.Parameters.AddWithValue("$failed", (int)UpdateJobState.Failed);
+        prune.Parameters.AddWithValue("$cancelled", (int)UpdateJobState.Cancelled);
+        prune.Parameters.AddWithValue("$keep", MaxRetainedTerminalJobsPerAgent);
+        removed += await prune.ExecuteNonQueryAsync(cancellationToken);
+        return removed;
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
+        // busy_timeout은 연결별 설정이라 매 연결마다 적용한다. 초기화 연결에만 걸면
+        // 풀에서 재사용되는 다른 연결은 잠금 대기 없이 바로 실패한다.
+        await using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        await pragma.ExecuteNonQueryAsync(cancellationToken);
         return connection;
     }
 }

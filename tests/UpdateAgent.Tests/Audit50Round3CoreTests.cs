@@ -110,6 +110,62 @@ public sealed class Audit50Round3CoreTests
         Assert.NotEqual(PauseReason.Manual, runner.Current!.Summary.PauseReason);
     }
 
+    [Fact]
+    public async Task StartAsync_ReturnsExistingNonTerminalJobFromStore()
+    {
+        var store = new FakeStore
+        {
+            Detail = Detail(
+                state: UpdateJobState.Paused,
+                pauseReason: PauseReason.Manual,
+                policy: UpdatePolicy.Default with { RequireMaestroManualConfirmation = false }),
+        };
+        await using var runner = CreateRunner(store, dryRun: true);
+        await runner.InitializeAsync();
+
+        var result = await runner.StartAsync(
+            UpdatePolicy.Default with { RequireMaestroManualConfirmation = false },
+            maestroConfirmed: false);
+
+        Assert.False(result.Started);
+        Assert.Equal("job-round3", result.Job?.JobId);
+    }
+
+    [Fact]
+    public async Task PauseAsync_CancelsScheduledReboot()
+    {
+        var reboot = new FakeReboot();
+        var store = new FakeStore
+        {
+            Detail = Detail(
+                state: UpdateJobState.Rebooting,
+                policy: UpdatePolicy.Default with { RequireMaestroManualConfirmation = false }),
+        };
+        var runner = new UpdateJobRunner(
+            new FakeWua(),
+            store,
+            new FakePreflight(),
+            new FakeMaestro(),
+            reboot,
+            new FakeSessions(),
+            NullJobProgressSink.Instance,
+            NullLogger<UpdateJobRunner>.Instance,
+            new UpdateJobRunnerOptions
+            {
+                AgentId = "agent-round3",
+                AgentName = "Round3",
+                DryRun = true,
+                OsOverride = Windows11,
+            });
+        await using var owned = runner;
+        await runner.InitializeAsync();
+
+        var summary = await runner.PauseAsync(PauseReason.Manual);
+
+        Assert.Equal(1, reboot.CancelCount);
+        Assert.Equal(UpdateJobState.Paused, summary?.State);
+    }
+
     private static UpdateJobRunner CreateRunner(
         IJobStore store,
         IUserSessionProbe? sessions = null,
@@ -281,7 +337,13 @@ public sealed class Audit50Round3CoreTests
             int delaySeconds, string reason, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
-        public Task CancelRebootAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CancelRebootAsync(CancellationToken cancellationToken = default)
+        {
+            CancelCount++;
+            return Task.CompletedTask;
+        }
+
+        public int CancelCount { get; private set; }
 
         public Task ScheduleShutdownAsync(
             int delaySeconds, string reason, CancellationToken cancellationToken = default) =>

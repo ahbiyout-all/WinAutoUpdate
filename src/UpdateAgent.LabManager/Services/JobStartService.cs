@@ -110,6 +110,10 @@ public sealed class JobStartService
         for (var i = 0; i < targets.Count; i++)
         {
             var agentId = targets[i];
+            string? createdJobId = null;
+            string? compensationMachineName = null;
+            var commandPersisted = false;
+            int? compensationBatch = null;
             try
             {
             var agent = await _store.GetAgentAsync(agentId, cancellationToken);
@@ -118,6 +122,7 @@ public sealed class JobStartService
                 errors.Add($"{agentId}: 등록되지 않은 PC");
                 continue;
             }
+            compensationMachineName = agent.Agent.MachineName;
 
             // Maestro가 설치된 PC와 감지 자체가 실패한 PC는 모두 보호 해제 확인을 건너뛸 수 없다.
             if (AgentPolicyService.RequiresMaestroConfirmation(agent) && !request.MaestroConfirmed)
@@ -133,11 +138,13 @@ public sealed class JobStartService
                 continue;
             }
 
+            // 정책 저장은 실제 발급 성공 뒤로 미룬다. 오프라인/실패한 대상의 정책이
+            // 미리 저장돼 다음 시작에 영향을 주지 않게 한다.
             var resolved = await _policies.ResolveForStartAsync(
                 agentId,
                 agent.Agent.Os,
                 request.Policy,
-                request.SaveAsAgentPolicy,
+                saveAsPolicy: false,
                 agent.Agent.MachineName,
                 cancellationToken);
             warnings.AddRange(resolved.Warnings);
@@ -150,7 +157,9 @@ public sealed class JobStartService
 
             var policy = rollout.ApplyTo(resolved.Policy);
             var batch = rollout.BatchIndexOf(i);
+            compensationBatch = batch;
             var jobId = JobIdGuard.Create(utcNow, Guid.NewGuid());
+            createdJobId = jobId;
 
             await _store.SaveJobSummaryAsync(new JobSummary
             {
@@ -206,6 +215,7 @@ public sealed class JobStartService
             {
                 firstCommand = NewStartCommand(agentId, payload, utcNow);
                 await _store.AddCommandAsync(firstCommand, cancellationToken);
+                commandPersisted = true;
             }
             else
             {
@@ -223,6 +233,7 @@ public sealed class JobStartService
                     DueAt = dueTimes[i],
                     PayloadJson = payload,
                 }, firstCommand, cancellationToken);
+                commandPersisted = true;
             }
 
             // 실제로 즉시 발급/예약된 배치만 응답에 반영한다(앞선 배치가 전부 실패할 수 있음).
@@ -256,6 +267,11 @@ public sealed class JobStartService
                 cancellationToken,
                 correlationId);
 
+            if (request.SaveAsAgentPolicy && request.Policy is not null)
+            {
+                await _policies.SaveAsync(agentId, request.Policy, agent.Agent.Os, cancellationToken);
+            }
+
             jobIds.Add(jobId);
             jobCorrelations.Add(new JobCorrelation(jobId, correlationId));
             _observability?.Write(new ObservabilityEvent(
@@ -263,11 +279,17 @@ public sealed class JobStartService
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
+                await CompensateIssuanceAsync(
+                    createdJobId, compensationMachineName, commandPersisted, compensationBatch,
+                    jobIds, jobCorrelations, scheduledBatchIndexes, correlationId);
                 throw;
             }
             catch (Exception ex)
             {
                 errors.Add($"{agentId}: {TextGuard.Truncate(ex.Message, TextGuard.MaxAuditTextLength)}");
+                await CompensateIssuanceAsync(
+                    createdJobId, compensationMachineName, commandPersisted, compensationBatch,
+                    jobIds, jobCorrelations, scheduledBatchIndexes, correlationId);
             }
         }
 
@@ -306,6 +328,74 @@ public sealed class JobStartService
                 JobCorrelations = jobCorrelations,
             },
             errors);
+    }
+
+    /// <summary>
+    /// 발급 도중 실패한 대상을 보상한다. 명령이 저장됐으면 작업 ID를 응답에 포함해
+    /// 교사가 이미 발급된 작업을 알 수 있게 하고, 저장 전 실패면 Pending 작업을 실패로 정리해
+    /// 명령 없는 고아 작업을 남기지 않는다. 취소 중에도 best-effort로 시도한다.
+    /// </summary>
+    private async Task CompensateIssuanceAsync(
+        string? jobId,
+        string? machineName,
+        bool commandPersisted,
+        int? batch,
+        List<string> jobIds,
+        List<JobCorrelation> jobCorrelations,
+        HashSet<int> scheduledBatchIndexes,
+        string correlationId)
+    {
+        if (jobId is null) return;
+        try
+        {
+            if (commandPersisted)
+            {
+                if (!jobIds.Contains(jobId))
+                {
+                    jobIds.Add(jobId);
+                    jobCorrelations.Add(new JobCorrelation(jobId, correlationId));
+                }
+
+                return;
+            }
+
+            var existing = await _store.GetJobAsync(jobId, CancellationToken.None);
+            if (existing is null || existing.Summary.IsTerminal) return;
+
+            var failedAt = UtcClock.Now;
+            var failed = existing.Summary with
+            {
+                State = UpdateJobState.Failed,
+                Phase = "시작 실패",
+                Message = "작업 발급 중 오류가 발생했습니다.",
+                LastError = "작업 발급 중 오류가 발생했습니다.",
+                UpdatedAt = failedAt,
+                ReportedAt = failedAt,
+                CompletedAt = failedAt,
+            };
+            await _store.SaveJobSummaryAsync(
+                failed, machineName ?? existing.MachineName, CancellationToken.None, correlationId);
+            await _store.AddJobTransitionAsync(new JobTransition
+            {
+                JobId = jobId,
+                Timestamp = failedAt,
+                Event = "job-failed",
+                FromState = existing.Summary.State.ToString(),
+                ToState = UpdateJobState.Failed.ToString(),
+                Phase = failed.Phase,
+                Message = failed.Message,
+                Actor = "system",
+                CorrelationId = correlationId,
+                DedupeKey = $"issue-failed:{jobId}",
+            }, CancellationToken.None);
+            await _store.AddAuditAsync(
+                "system", "job-failed", $"{machineName ?? existing.MachineName}/{jobId}",
+                "작업 발급 실패 보상", CancellationToken.None, correlationId);
+        }
+        catch
+        {
+            // 보상 실패가 원래 오류/취소를 가리지 않는다.
+        }
     }
 
     private static AgentCommand NewStartCommand(

@@ -15,6 +15,17 @@ internal static class JobDetailGuard
 
     public static JobDetail Sanitize(JobDetail detail) => detail with
     {
+        Policy = detail.Policy is { } policy
+            ? policy with
+            {
+                MaintenanceWindowStart = policy.MaintenanceWindowStart is { } start
+                    ? TextGuard.Truncate(start, 16)
+                    : null,
+                MaintenanceWindowEnd = policy.MaintenanceWindowEnd is { } end
+                    ? TextGuard.Truncate(end, 16)
+                    : null,
+            }
+            : UpdatePolicy.Default,
         Items = (detail.Items ?? [])
             .OfType<JobItem>()
             .Take(MaxItems)

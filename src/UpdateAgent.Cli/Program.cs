@@ -129,6 +129,17 @@ internal static class Program
         CancellationToken ct,
         bool resumeOnly = false)
     {
+        // 서비스가 실행 중이면 별도 러너가 같은 DB를 쓰지 않는다. 두 프로세스가 같은 작업을
+        // 저장하면 상태가 서로 덮어쓰인다. 서비스가 응답하면 시작/재개를 거부한다.
+        var serviceProbe = await TrySendLocalControlAsync(LocalControlActions.GetStatus, ct);
+        if (serviceProbe is not null)
+        {
+            Console.Error.WriteLine(
+                "UpdateAgent 서비스가 실행 중입니다. 서비스가 작업을 관리하므로 CLI로 시작/재개하지 않습니다. " +
+                "서비스를 중지한 뒤 CLI를 사용하세요.");
+            return 2;
+        }
+
         using var wua = new WuaClient();
         var runner = CreateRunner(wua, options, new DelegateJobProgressSink(PrintProgress));
         await runner.InitializeAsync(ct);
@@ -165,7 +176,9 @@ internal static class Program
         }
 
         // 재부팅이 예약되면 프로세스는 종료된다.
-        var lastState = string.Empty;
+        var lastPausedKey = string.Empty;
+        try
+        {
         while (true)
         {
             if (ct.IsCancellationRequested)
@@ -190,12 +203,22 @@ internal static class Program
 
             if (current.Summary.State == UpdateJobState.Paused)
             {
-                Console.WriteLine();
-                Console.WriteLine($"일시중지: {current.Summary.Message}");
-                if (current.Summary.PauseReason == PauseReason.UserLoggedOn)
+                var pauseKey = $"{current.Summary.JobId}|{current.Summary.PauseReason}|" +
+                               $"{current.Summary.Message}|{current.Summary.PauseUntil:o}";
+                if (pauseKey != lastPausedKey)
                 {
-                    Console.WriteLine("사용자 로그오프 후 자동 재개됩니다. 계속 대기하려면 Ctrl+C를 누르세요.");
+                    lastPausedKey = pauseKey;
+                    Console.WriteLine();
+                    Console.WriteLine($"일시중지: {current.Summary.Message}");
+                    if (current.Summary.PauseReason == PauseReason.UserLoggedOn)
+                    {
+                        Console.WriteLine("사용자 로그오프 후 자동 재개됩니다. 계속 대기하려면 Ctrl+C를 누르세요.");
+                    }
                 }
+            }
+            else
+            {
+                lastPausedKey = string.Empty;
             }
 
             if (current.Summary.IsTerminal)
@@ -207,6 +230,15 @@ internal static class Program
             }
 
             await Task.Delay(1500, ct);
+        }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 폴링 지연 중 Ctrl+C면 루프 상단 검사를 거치지 못하므로 여기서 취소한다.
+            try { await runner.CancelAsync(CancellationToken.None); }
+            catch { /* 취소 중 예외는 원래 취소 요청을 가리지 않는다. */ }
+            Console.WriteLine("취소되었습니다. 작업을 취소했습니다.");
+            return 130;
         }
 
         return 0;
@@ -321,8 +353,7 @@ internal static class Program
     }
 
     private static bool IsLocalConnectionFailure(LocalControlResponse response) =>
-        !response.Success &&
-        string.Equals(response.Message, "서비스에 연결할 수 없습니다.", StringComparison.Ordinal);
+        !response.Success && response.ConnectionFailed;
 
     private static UpdateJobRunner CreateRunner(
         IWuaClient wua,

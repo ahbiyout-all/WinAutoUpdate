@@ -17,17 +17,17 @@ internal static class BrowserLauncher
     {
         if (!UrlGuard.IsSafeLabManagerUrl(url)) return false;
 
-        var browser = FindBrowser();
-        if (browser is null)
-        {
-            return false;
-        }
-
         try
         {
+            var browser = FindBrowser();
+            if (browser is null)
+            {
+                return false;
+            }
+
             var startInfo = BuildStartInfo(browser, url, width, height);
-            Process.Start(startInfo);
-            return true;
+            using var started = Process.Start(startInfo);
+            return started is not null;
         }
         catch
         {

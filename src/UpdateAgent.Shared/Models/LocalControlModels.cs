@@ -95,4 +95,10 @@ public sealed record LocalControlResponse
 
     /// <summary>GetStatus 응답에서만 채워지는 LabManager 연결 상태.</summary>
     public LabManagerConnectionStatus? Connection { get; init; }
+
+    /// <summary>
+    /// 클라이언트 파이프 연결 자체가 실패했음을 나타낸다. 서버 응답 시간 초과와 구분해
+    /// 호출자가 "서비스 없음"으로 폴백해도 되는지 판단할 수 있게 한다.
+    /// </summary>
+    public bool ConnectionFailed { get; init; }
 }

@@ -137,12 +137,14 @@ if ($AgentOnly) {
 if (-not $NoClean -and -not $AgentOnly) {
     $labManagerOutput = Join-Path $OutputRoot "labmanager"
     if (Test-Path -LiteralPath $labManagerOutput) {
+        Assert-SafeRecurseDeletePath -Path $labManagerOutput -ExpectedParent $OutputRoot | Out-Null
         Remove-Item -LiteralPath $labManagerOutput -Recurse -Force
     }
 }
 
 foreach ($project in $projects) {
     if (-not $NoClean -and $project.Clean -and (Test-Path -LiteralPath $project.Output)) {
+        Assert-SafeRecurseDeletePath -Path $project.Output -ExpectedParent $OutputRoot | Out-Null
         Remove-Item -LiteralPath $project.Output -Recurse -Force
     }
     New-Item -ItemType Directory -Force -Path $project.Output | Out-Null
