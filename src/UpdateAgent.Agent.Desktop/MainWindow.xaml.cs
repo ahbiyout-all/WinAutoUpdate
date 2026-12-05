@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using UpdateAgent.Agent.Desktop.Services;
+using UpdateAgent.Guards;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Agent.Desktop;
@@ -99,9 +100,17 @@ public partial class MainWindow : Window
             AgentIdText.Text = status.AgentId;
             // 서비스가 실제로 사용하는 URL(환경 변수 포함 최종 설정)이 파일에서 읽은 값보다
             // 우선한다. 연결 상태가 없으면(서비스 중지 등) 파일 값을 보여준다.
-            UrlText.Text = !string.IsNullOrWhiteSpace(status.Connection?.LabManagerUrl)
+            var displayedUrl = !string.IsNullOrWhiteSpace(status.Connection?.LabManagerUrl)
                 ? status.Connection!.LabManagerUrl!
                 : status.LabManagerUrl;
+            var presetSuffix = string.Empty;
+            if (Uri.TryCreate(displayedUrl, UriKind.Absolute, out var displayedUri) &&
+                displayedUri is not null &&
+                LabManagerPortPresets.TryGetByPort(displayedUri.Port, out var displayedPreset))
+            {
+                presetSuffix = $" ({displayedPreset.DisplayName})";
+            }
+            UrlText.Text = displayedUrl + presetSuffix;
             ApplyConnection(status.ServiceStatus, status.Connection);
 
             var hasError = !string.IsNullOrWhiteSpace(status.Error);

@@ -10,9 +10,11 @@ For each ComputerName in the CSV, creates <OutputDir>\<ComputerName>\ containing
 
 The installer reads agent-install.ini from its own folder, so no settings are
 passed on the command line.
-The INI always carries an IP-based LabManager URL (http://<teacher-IP>:5080).
+The INI always carries an IP-based LabManager URL (http://<teacher-IP>:<classroom-port>).
 Use -DiscoverLabManager to find the teacher PC on the local subnet, or pass
--LabManagerUrl explicitly.
+-LabManagerUrl explicitly. When several LabManagers share one subnet, give each
+classroom its own -PortPreset (class-a 5080 .. class-e 5084); discovery then
+scans only that preset port instead of every preset port.
 Generation is the default and performs
 no remote action apart from a preflight check of LabManager /api/health.
 Packages can be copied to each PC (USB/RDP) or wrapped by PsExec/WinRM.
@@ -42,9 +44,16 @@ with -ExecuteLocal.
 
 .PARAMETER DiscoverLabManager
 When -LabManagerUrl is not supplied, scan the local IPv4 subnet for a LabManager
-listening on TCP 5080 whose /api/health returns product "UpdateAgent". Exactly
-one match is written to agent-install.ini as http://<IP>:5080. Zero or multiple
-matches fail closed. An explicit -LabManagerUrl always wins and skips discovery.
+whose /api/health returns product "UpdateAgent". Without -PortPreset every
+preset port (5080-5084) is scanned; with -PortPreset only that classroom port
+is scanned. Exactly one IP:port match is written to agent-install.ini. Zero or
+multiple matches fail closed. An explicit -LabManagerUrl always wins and skips discovery.
+
+.PARAMETER PortPreset
+Named classroom port preset: class-a (5080, default), class-b (5081),
+class-c (5082), class-d (5083), class-e (5084). Restricts discovery to that
+port and applies that port to an explicit -LabManagerUrl that has no port.
+An explicit URL port that disagrees with the preset fails closed.
 
 .PARAMETER LabManagerUrl
 Teacher PC base URL, for example http://192.168.0.10:5080. Required unless
@@ -86,6 +95,8 @@ param(
 
     [string]$InstallerPath,
     [string]$LabManagerUrl,
+    [ValidateSet('class-a', 'class-b', 'class-c', 'class-d', 'class-e')]
+    [string]$PortPreset,
     [string]$OutputDir,
     [string]$ComputerName,
     [switch]$ExecuteLocal
@@ -296,14 +307,36 @@ function Test-TcpPortOpen {
     return $open
 }
 
+function Get-LabManagerPortPresetPort {
+    param([Parameter(Mandatory = $true)][string]$Preset)
+
+    switch ($Preset) {
+        'class-a' { return 5080 }
+        'class-b' { return 5081 }
+        'class-c' { return 5082 }
+        'class-d' { return 5083 }
+        'class-e' { return 5084 }
+        default { throw "Unknown port preset: $Preset (class-a..class-e)" }
+    }
+}
+
+function Get-LabManagerDiscoveryPorts {
+    if (-not [string]::IsNullOrWhiteSpace($PortPreset)) {
+        return @(Get-LabManagerPortPresetPort -Preset $PortPreset)
+    }
+    return @(5080, 5081, 5082, 5083, 5084)
+}
+
 function Find-LabManagerAddresses {
     $addresses = @(Get-SubnetScanAddresses)
-    $openPorts = @(Test-TcpPortOpen -Addresses $addresses -Port 5080 -TimeoutMs 400)
     $matches = @()
-    foreach ($address in $openPorts) {
-        $health = Get-LabManagerHealthPayload -Url "http://${address}:5080/api/health" -TimeoutSeconds 3
-        if ($null -ne $health) {
-            $matches += $address
+    foreach ($port in @(Get-LabManagerDiscoveryPorts)) {
+        $openPorts = @(Test-TcpPortOpen -Addresses $addresses -Port $port -TimeoutMs 400)
+        foreach ($address in $openPorts) {
+            $health = Get-LabManagerHealthPayload -Url "http://${address}:$port/api/health" -TimeoutSeconds 3
+            if ($null -ne $health) {
+                $matches += "${address}:$port"
+            }
         }
     }
     return $matches
@@ -472,16 +505,17 @@ if ($ExecuteLocal) { Assert-Administrator }
 $discoveryMode = 'explicit'
 if ($DiscoverLabManager -and -not $PSBoundParameters.ContainsKey('LabManagerUrl')) {
     $discoveryMode = 'discovered'
-    Write-Host 'Discovering LabManager on TCP 5080 in the local subnet...' -ForegroundColor Cyan
+    $discoveryPorts = @(Get-LabManagerDiscoveryPorts)
+    Write-Host "Discovering LabManager on TCP ports $($discoveryPorts -join ', ') in the local subnet..." -ForegroundColor Cyan
     $found = @(Find-LabManagerAddresses)
     if ($found.Count -eq 0) {
-        throw 'LabManager discovery found no matching host on TCP 5080. Pass -LabManagerUrl http://<IP>:5080 explicitly.'
+        throw "LabManager discovery found no matching host on TCP ports $($discoveryPorts -join ', '). Pass -LabManagerUrl http://<IP>:<port> explicitly or -PortPreset class-a..class-e."
     }
     if ($found.Count -gt 1) {
-        throw ("LabManager discovery found {0} candidates ({1}). Pass -LabManagerUrl http://<IP>:5080 explicitly." -f
+        throw ("LabManager discovery found {0} candidates ({1}). Pass -LabManagerUrl http://<IP>:<port> explicitly or -PortPreset class-a..class-e." -f
             $found.Count, ($found -join ', '))
     }
-    $LabManagerUrl = "http://$($found[0]):5080"
+    $LabManagerUrl = "http://$($found[0])"
     Write-Host "  Found LabManager: $LabManagerUrl" -ForegroundColor Green
 }
 elseif ($DiscoverLabManager) {
@@ -500,6 +534,18 @@ if (-not [Uri]::TryCreate($LabManagerUrl, [UriKind]::Absolute, [ref]$uri) -or
 }
 if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
     throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to agent-install.ini.'
+}
+if (-not [string]::IsNullOrWhiteSpace($PortPreset)) {
+    $presetPort = Get-LabManagerPortPresetPort -Preset $PortPreset
+    if ($uri.IsDefaultPort) {
+        $uriBuilder = [UriBuilder]::new($uri)
+        $uriBuilder.Port = $presetPort
+        $LabManagerUrl = $uriBuilder.Uri.AbsoluteUri.TrimEnd('/')
+        $uri = $uriBuilder.Uri
+    }
+    elseif ($uri.Port -ne $presetPort) {
+        throw "-LabManagerUrl port $($uri.Port) does not match -PortPreset $PortPreset ($presetPort)."
+    }
 }
 $safeLabManagerUrl = Get-SafeLabManagerUrl -Url $LabManagerUrl
 

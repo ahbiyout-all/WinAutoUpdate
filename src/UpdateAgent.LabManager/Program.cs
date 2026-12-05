@@ -160,13 +160,19 @@ app.UseStaticFiles();
 var store = app.Services.GetRequiredService<LabStore>();
 await store.InitializeAsync();
 
-app.MapGet("/api/health", () => Results.Ok(new
+app.MapGet("/api/health", (HttpContext context) =>
 {
-    status = "ok",
-    product = UpdateAgentConstants.ProductName,
-    version = UpdateAgentConstants.AgentVersion,
-    serverTime = DateTimeOffset.UtcNow,
-}));
+    var port = context.Connection.LocalPort;
+    return Results.Ok(new
+    {
+        status = "ok",
+        product = UpdateAgentConstants.ProductName,
+        version = UpdateAgentConstants.AgentVersion,
+        serverTime = DateTimeOffset.UtcNow,
+        port,
+        portPreset = port > 0 ? LabManagerPortPresets.DescribePort(port) : null,
+    });
+});
 
 // ---------------- 앱 업데이트 확인 ----------------
 

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using UpdateAgent.Guards;
 using UpdateAgent.LabManager.Desktop.Services;
 
 namespace UpdateAgent.LabManager.Desktop;
@@ -20,6 +21,18 @@ public partial class App : Application
             arg.Equals("--monitor", StringComparison.OrdinalIgnoreCase));
 
         var settings = new DesktopSettings();
+
+        if (TryParsePortPresetArg(e.Args, out var presetId))
+        {
+            if (!settings.TryApplyPortPreset(presetId))
+            {
+                var available = string.Join(", ", LabManagerPortPresets.All.Select(p => $"{p.Id} ({p.Port})"));
+                ShowError($"알 수 없는 포트 프리셋입니다: {presetId}\n\n사용 가능: {available}");
+                Shutdown();
+                return;
+            }
+        }
+
         var server = new LabManagerServer(settings);
 
         bool ready;
@@ -63,6 +76,37 @@ public partial class App : Application
 
         // 의도적으로 Stop()을 호출하지 않는다. 서버는 백그라운드에 남는다.
         Shutdown();
+    }
+
+    /// <summary>--preset=class-b / --preset class-b / --port-preset=class-b 인수에서 프리셋 ID를 읽는다.</summary>
+    internal static bool TryParsePortPresetArg(string[] args, out string? presetId)
+    {
+        presetId = null;
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg.StartsWith("--preset=", StringComparison.OrdinalIgnoreCase))
+            {
+                presetId = arg["--preset=".Length..];
+                return presetId.Length > 0;
+            }
+
+            if (arg.StartsWith("--port-preset=", StringComparison.OrdinalIgnoreCase))
+            {
+                presetId = arg["--port-preset=".Length..];
+                return presetId.Length > 0;
+            }
+
+            if ((arg.Equals("--preset", StringComparison.OrdinalIgnoreCase) ||
+                 arg.Equals("--port-preset", StringComparison.OrdinalIgnoreCase)) &&
+                i + 1 < args.Length)
+            {
+                presetId = args[++i];
+                return presetId.Length > 0;
+            }
+        }
+
+        return false;
     }
 
     private static void ShowError(string message) =>

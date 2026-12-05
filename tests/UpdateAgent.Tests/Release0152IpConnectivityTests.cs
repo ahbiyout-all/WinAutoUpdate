@@ -172,8 +172,9 @@ public sealed class Release0152IpConnectivityTests
     {
         var configure = Read("scripts/configure-labmanager.ps1");
 
-        Assert.Contains("$uri.Port -ne 5080", configure);
-        Assert.Contains("the teacher firewall only opens TCP 5080", configure);
+        // 포트는 프리셋(5080-5084) 또는 커스텀 1025-65535만 허용한다.
+        Assert.Contains("$uri.Port -lt 1025", configure);
+        Assert.Contains("[string]$PortPreset", configure);
         Assert.Contains("userinfo (user:password@host)", configure);
     }
 

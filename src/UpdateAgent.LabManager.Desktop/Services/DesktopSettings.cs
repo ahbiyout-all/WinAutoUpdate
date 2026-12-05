@@ -39,6 +39,40 @@ public sealed class DesktopSettings
     /// <summary>앱 모드 창 크기.</summary>
     public WindowPlacement Window { get; set; } = new();
 
+    /// <summary>현재 서버 주소의 포트가 프리셋이면 그 프리셋을 돌려준다.</summary>
+    public LabManagerPortPreset? CurrentPortPreset =>
+        UrlGuard.IsHttpUrl(ServerUrl, out var uri) && uri is not null &&
+        LabManagerPortPresets.TryGetByPort(uri.Port, out var preset)
+            ? preset
+            : null;
+
+    /// <summary>
+    /// 프리셋 ID로 서버 주소의 포트만 바꿔 적용한다(호스트와 경로는 유지).
+    /// 알 수 없는 프리셋이면 false를 돌려주고 기존 설정을 바꾸지 않는다.
+    /// </summary>
+    public bool TryApplyPortPreset(string? presetId, bool persist = true)
+    {
+        if (!LabManagerPortPresets.TryGetById(presetId, out var preset)) return false;
+        if (!UrlGuard.IsHttpUrl(ServerUrl, out var uri) || uri is null) return false;
+
+        var builder = new UriBuilder(uri) { Port = preset.Port };
+        ServerUrl = builder.Uri.GetLeftPart(UriPartial.Authority) +
+                    (uri.AbsolutePath == "/" ? string.Empty : uri.AbsolutePath);
+        if (persist) Save();
+        return true;
+    }
+
+    /// <summary>현재 설정을 로컬 설정 파일에 원자적으로 저장한다.</summary>
+    public void Save()
+    {
+        Directory.CreateDirectory(_directory);
+        var dto = new SettingsDto { ServerUrl = ServerUrl, Window = Window };
+        var json = JsonSerializer.Serialize(dto, JsonOptions);
+        var temp = _settingsPath + ".tmp";
+        File.WriteAllText(temp, json);
+        File.Move(temp, _settingsPath, true);
+    }
+
     public bool IsLocalServer
     {
         get

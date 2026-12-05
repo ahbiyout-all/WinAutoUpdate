@@ -280,7 +280,10 @@ dotnet run --project src/UpdateAgent.Service
 설치 파일은 개별 파일(Unpacked Multi-File) 구조로 `C:\Program Files\UpdateAgent`에 배치하고,
 서비스 등록을 설치 단계에서 조용히 처리합니다. 학생용 설치 파일은 수신 대기 구성 요소가 없으므로
 새 인바운드 규칙을 만들지 않고, 이전 버전이 만든 `UpdateAgent` 그룹 규칙만 제거합니다.
-교사 PC의 TCP 5080 인바운드 규칙(기본/버전 이름)은 LabManager 설치 파일이 등록합니다.
+교사 PC의 TCP 인바운드 규칙(기본/버전 이름)은 LabManager 설치 파일이 등록합니다.
+같은 대역에 교실별 서버가 여러 대이면 포트 프리셋(class-a 5080 ~ class-e 5084)으로 구분합니다.
+교사 PC에서는 `setup-labmanager-lab.ps1 -PortPreset class-b`처럼 설정하고, 학생 배포 시
+`deploy-agents.ps1 -DiscoverLabManager -PortPreset class-b`로 해당 교실 포트만 찾습니다.
 
 학생 PC 배포는 설치 파일과 **같은 폴더**에 `agent-install.ini`를 두는 방식을 권장합니다.
 INI에는 LabManager URL만 기록합니다.
@@ -401,7 +404,7 @@ CLI 옵션은 별도로 명령줄 인자를 해석합니다.
 | `OnlineThresholdSeconds` | `90` | 온라인 판정 기준 |
 | `WakePorts` | `[9, 7]` | WoL 매직 패킷 포트 |
 | `WakeRepeatCount` | `3` | WoL 반복 횟수 |
-| `Urls` | `http://0.0.0.0:5080` | 수신 주소 |
+| `Urls` | `http://0.0.0.0:5080` | 수신 주소. 교실별 포트 프리셋 class-a(5080)~class-e(5084) 또는 커스텀 1025-65535 |
 
 ### Service (`Agent` 섹션)
 

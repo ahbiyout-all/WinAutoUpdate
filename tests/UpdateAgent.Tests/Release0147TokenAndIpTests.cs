@@ -18,7 +18,7 @@ public sealed class Release0147TokenAndIpTests
         Assert.Contains("function Get-SubnetScanAddresses", text);
         Assert.Contains("function Test-TcpPortOpen", text);
         Assert.Contains("function Find-LabManagerAddresses", text);
-        Assert.Contains("LabManager discovery found no matching host on TCP 5080", text);
+        Assert.Contains("LabManager discovery found no matching host on TCP ports", text);
         Assert.Contains("LabManager discovery found {0} candidates", text);
         Assert.Contains("Explicit -LabManagerUrl supplied; skipping discovery.", text);
         Assert.Contains("DiscoveryMode       = $discoveryMode", text);
@@ -30,16 +30,40 @@ public sealed class Release0147TokenAndIpTests
     {
         var text = Read("scripts/deploy-agents.ps1");
 
-        Assert.Contains("Test-TcpPortOpen -Addresses $addresses -Port 5080 -TimeoutMs 400", text);
+        Assert.Contains("Test-TcpPortOpen -Addresses $addresses -Port $port -TimeoutMs 400", text);
         Assert.Contains("/api/health", text);
         Assert.Contains("function Get-LabManagerHealthPayload", text);
         Assert.Contains("$statusProperty.Value -ne 'ok'", text);
         Assert.Contains("$productProperty.Value -ne 'UpdateAgent'", text);
         Assert.Contains("IsNullOrWhiteSpace([string]$versionProperty.Value)", text);
-        Assert.Contains("$LabManagerUrl = \"http://$($found[0]):5080\"", text);
+        Assert.Contains("$LabManagerUrl = \"http://$($found[0])\"", text);
         Assert.Contains("LabManagerUrl=__URL__", text);
         Assert.Contains("agent-install.ini uses an IP-based LabManager URL", text);
         Assert.Contains("file hashes and metadata only", text);
+    }
+
+    [Fact]
+    public void PortPresets_ScriptsAcceptClassroomPorts()
+    {
+        var configure = Read("scripts/configure-labmanager.ps1");
+        Assert.Contains("[string]$PortPreset", configure);
+        Assert.Contains("Get-LabManagerPortPresetPort", configure);
+        Assert.DoesNotContain("$uri.Port -ne 5080", configure);
+
+        var allow = Read("scripts/allow-labmanager.ps1");
+        Assert.Contains("[string]$PortPreset", allow);
+        Assert.Contains("'class-b' { return 5081 }", allow);
+
+        var setup = Read("scripts/setup-labmanager-lab.ps1");
+        Assert.Contains("[string]$PortPreset", setup);
+        Assert.Contains("Get-LabManagerPortPresetPort", setup);
+
+        var deploy = Read("scripts/deploy-agents.ps1");
+        Assert.Contains("Get-LabManagerDiscoveryPorts", deploy);
+        Assert.Contains("5080, 5081, 5082, 5083, 5084", deploy);
+
+        var labInstaller = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
+        Assert.Contains("LoadStringsFromFile(LabManagerConfigFile", labInstaller);
     }
 
     [Fact]

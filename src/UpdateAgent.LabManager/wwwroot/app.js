@@ -1287,10 +1287,12 @@ function setExternalAnchor(anchor, value, fallback) {
   anchor.rel = 'noopener noreferrer';
 }
 
+let serverPortLabel = '';
+
 function applyUpdateInfo(info) {
   if (!info) return;
 
-  $('#version-text').textContent = `v${info.currentVersion || '?'}`;
+  $('#version-text').textContent = `v${info.currentVersion || '?'}${serverPortLabel ? ` · ${serverPortLabel}` : ''}`;
   $('#version-button').title = info.checkSucceeded
     ? `현재 v${info.currentVersion} · 최신 v${info.latestVersion}`
     : `현재 v${info.currentVersion} · 업데이트 확인 실패`;
@@ -1432,6 +1434,23 @@ wirePolicyForm('p-');
 wirePolicyForm('ap-');
 wireEvents();
 setupUpdateDialog();
+
+// 같은 대역의 다른 교실 서버와 구분할 수 있게 현재 서버의 포트 프리셋을 배지에 표시한다.
+async function loadPortLabel() {
+  try {
+    const info = await api('/api/health');
+    serverPortLabel = info?.portPreset || (info?.port ? `포트 ${info.port}` : '');
+    if (serverPortLabel) {
+      const versionText = $('#version-text');
+      if (versionText && versionText.textContent && !versionText.textContent.includes('·')) {
+        versionText.textContent = `${versionText.textContent} · ${serverPortLabel}`;
+      }
+    }
+  } catch {
+    // 표시 전용 정보이므로 실패해도 대시보드 동작을 막지 않는다.
+  }
+}
+loadPortLabel();
 applyDashboardFilters(readDashboardFilters(location.search), { writeUrl: false });
 pendingJobId = new URLSearchParams(location.search).get('job');
 refresh();

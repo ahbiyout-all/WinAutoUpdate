@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.62"
+  #define AppVersion "0.1.63"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -846,12 +846,38 @@ begin
     주소·로깅 등 기존 설정은 백업에서 복원된다. }
 end;
 
-{ 교사 PC 방화벽은 TCP 5080만 Domain/Private 프로필로 연다.
-  appsettings.json의 Urls/ListenUrl 값을 따르면 오래된 설정이 임의 포트를 열 수 있으므로
-  설정 파일과 무관하게 고정한다. }
+{ 교사 PC 방화벽은 복원된 appsettings.json의 Urls 포트(기본 5080, 프리셋 5080-5084 또는
+  커스텀 1025-65535)를 Domain/Private 프로필로 연다. 파싱할 수 없는 값은 5080으로 되돌린다. }
 function GetConfiguredFirewallPort: String;
+var
+  Lines: TArrayOfString;
+  I, J, P, PortValue: Integer;
+  UrlLine, Digits: String;
 begin
   Result := '5080';
+  if not LoadStringsFromFile(LabManagerConfigFile, Lines) then Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    UrlLine := Trim(Lines[I]);
+    if Pos('"Urls"', UrlLine) = 1 then
+    begin
+      P := 0;
+      for J := 1 to Length(UrlLine) do
+        if UrlLine[J] = ':' then P := J;
+      if P = 0 then Exit;
+      Digits := '';
+      J := P + 1;
+      while (J <= Length(UrlLine)) and (UrlLine[J] >= '0') and (UrlLine[J] <= '9') do
+      begin
+        Digits := Digits + UrlLine[J];
+        J := J + 1;
+      end;
+      PortValue := StrToIntDef(Digits, 0);
+      if (PortValue >= 1025) and (PortValue <= 65535) then
+        Result := IntToStr(PortValue);
+      Exit;
+    end;
+  end;
 end;
 
 function PsLiteral(const Value: String): String;
@@ -867,7 +893,7 @@ var
   Lines: TArrayOfString;
   Code: Integer;
 begin
-  { 오래된 설정이 임의 포트를 열지 못하도록 복원된 설정과 무관하게 5080으로 고정한다. }
+  { 복원된 설정의 포트를 따른다. 잘못된 값이면 GetConfiguredFirewallPort가 5080으로 되돌린다. }
   FirewallPort := GetConfiguredFirewallPort;
   ScriptPath := ExpandConstant('{tmp}\UpdateAgentLabManagerFirewall.ps1');
   SetArrayLength(Lines, 4);

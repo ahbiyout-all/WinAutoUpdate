@@ -108,18 +108,43 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 | 이름 | DNS 별칭은 기본값이 아니며, 명시적으로 지정한 경우에만 사용 |
 | 주소 | `http://<교사-PC-IP>:5080` (기본 배포). 다른 주소는 `-LabManagerUrl`로 명시 |
 | 교사 PC IP | 고정 IP 또는 DHCP 예약 (예: `192.168.0.10`) |
-| 포트 | TCP 5080 |
+| 포트 | TCP 5080 (프리셋 class-a). 교실별 프리셋은 아래 참고 |
 | 폴링 주기 | 30초 (최소 15초), 온라인 판정 90초 |
 | 인증 | 앱 토큰 인증 없음. LabManager는 랩 LAN에서만 노출 |
 
 > 기본 배포는 IP 방식입니다. `-LabManagerUrl http://<교사-PC-IP>:5080`으로 명시하거나
-> `-DiscoverLabManager`로 같은 서브넷에서 TCP 5080 헬스체크에 응답하는 교사 PC를 찾으면
-> `agent-install.ini`에 `http://<검색된-IP>:5080`이 자동으로 기록됩니다.
+> `-DiscoverLabManager`로 같은 서브넷에서 헬스체크에 응답하는 교사 PC를 찾으면
+> `agent-install.ini`에 `http://<검색된-IP>:<포트>`가 자동으로 기록됩니다.
 > 검색 대상이 0대거나 2대 이상이면 수동 지정을 요구하고 패키지를 만들지 않습니다.
 > DNS 별칭을 쓰려면 `-LabManagerUrl http://<확인된-이름>:5080`을 명시해야 합니다.
 > `-LabManagerUrl`이나 `-DiscoverLabManager`가 없으면 패키지를 만들지 않습니다(fail-closed).
 > 명시한 URL은 항상 자동 검색보다 우선합니다. 학생 PC의 시스템 프록시 설정과 무관하게
-> 교사 PC IP:5080으로 직접 연결하도록 배포 헬스체크와 서비스 체크인은 프록시를 우회합니다.
+> 교사 PC IP:포트로 직접 연결하도록 배포 헬스체크와 서비스 체크인은 프록시를 우회합니다.
+
+### 같은 대역에 서버가 여러 대일 때 (포트 프리셋)
+
+교사 PC가 여러 대 같은 IP 대역에 있으면, 교실마다 아래 프리셋 포트를 하나씩 배정해 구분합니다.
+IP가 바뀌거나 PC를 교체해도 포트가 교실을 구분합니다.
+
+| 프리셋 | 포트 | 비고 |
+|---|---|---|
+| `class-a` | 5080 | 기본값(기존 배포와 동일) |
+| `class-b` | 5081 | 두 번째 교실 |
+| `class-c` | 5082 | 세 번째 교실 |
+| `class-d` | 5083 | 네 번째 교실 |
+| `class-e` | 5084 | 다섯 번째 교실 |
+
+- 교사 PC: `setup-labmanager-lab.ps1 -PortPreset class-b`를 실행하면 수신 URL 포트와 방화벽 규칙이 함께 바뀝니다.
+  Inno 설치 파일도 복원된 설정의 포트를 따라 방화벽을 등록하므로, 업그레이드 후에도 프리셋이 유지됩니다.
+  프리셋이 아닌 포트(1025-65535)도 `-Port`/`-ListenUrl`로 직접 지정할 수 있습니다.
+- 교사 런처 바로가기: 대상에 `--preset=class-b`를 붙이면 런처 설정의 서버 포트가 그 프리셋으로 바뀝니다.
+  모니터 전용 바로가기는 `--monitor --preset=class-b`처럼 함께 쓸 수 있습니다.
+- 학생 배포: `-DiscoverLabManager`는 프리셋 포트(5080-5084)를 모두 스캔합니다.
+  후보가 둘 이상이면 IP:포트 목록을 보여 주고 중단하므로, `-PortPreset class-b`로 해당 교실 포트만 스캔하세요.
+  `-LabManagerUrl http://<IP>`처럼 포트를 생략하면 프리셋 포트가 적용되고, 명시한 포트와 프리셋이 다르면 중단합니다.
+- 대시보드 버전 배지에 현재 서버의 프리셋 이름이 표시되고, 학생용 상태 앱과 트레이에도 연결 프리셋이 표시됩니다.
+- 한 대의 교사 PC에 서버를 여러 개 띄우는 것은 지원하지 않습니다(서비스/데이터가 한 인스턴스 기준입니다).
+  프리셋은 교사 PC 여러 대를 구분하는 용도입니다.
 
 ## 1. 사전 확인
 
@@ -209,7 +234,7 @@ Runtime(win-x64)이 설치되어 있다는 전제에서만 경량 패키지를 �
   -InventoryCsv ".\inventory.csv" `
   -LabManagerUrl "http://192.168.0.10:5080"
 
-# IP 자동 검색: 같은 서브넷의 TCP 5080 헬스체크로 교사 PC를 찾아 INI에 기록
+# IP 자동 검색: 같은 서브넷의 프리셋 포트(5080-5084) 헬스체크로 교사 PC를 찾아 INI에 기록
 .\scripts\deploy-agents.ps1 `
   -InventoryCsv ".\inventory.csv" `
   -DiscoverLabManager
@@ -269,11 +294,11 @@ SHA-256이 들어갑니다. **비밀값은 기록하지 않습니다.**
 
 ### 자동 검색 문제 해결 (v0.1.48)
 
-- `LabManager discovery found no matching host`: 교사 PC 방화벽 TCP 5080 인바운드(Domain/Private)을
+- `LabManager discovery found no matching host`: 교사 PC 방화벽의 해당 프리셋 포트 인바운드(Domain/Private)를
   확인하고, 배포 실행 PC와 학생 PC가 같은 브로드캐스트 도메인에 있는지 확인하세요. 라우터/ VLAN으로
-  분리됐다면 `-LabManagerUrl http://<교사-PC-IP>:5080`을 명시하세요.
-- `LabManager discovery found N candidates`: 교사 PC가 2대 이상 응답하면 자동 선택하지 않습니다.
-  `-LabManagerUrl`로 대상 IP를 지정하세요.
+  분리됐다면 `-LabManagerUrl http://<교사-PC-IP>:<포트>`를 명시하세요.
+- `LabManager discovery found N candidates`: 교사 PC가 2대 이상(IP/포트) 응답하면 자동 선택하지 않습니다.
+  `-LabManagerUrl`로 대상 IP를 지정하거나 `-PortPreset`으로 교실 포트만 스캔하세요.
 - `Subnet ... is too large to scan`: /15 이하의 광범위 서브넷은 검색하지 않습니다. 명시적 IP를 사용하세요.
 - `must not contain userinfo`: URL에 `user:password@`를 넣을 수 없습니다. 자격증명은 INI에 기록되지 않습니다.
 - `did not return a valid UpdateAgent response`: 교사 PC의 LabManager 서비스가 실행 중인지,

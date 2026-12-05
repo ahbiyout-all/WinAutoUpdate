@@ -18,11 +18,17 @@ Run on the teacher PC from an elevated PowerShell.
 
 .EXAMPLE
 .\scripts\setup-labmanager-lab.ps1 -ConfigPath "C:\Program Files\UpdateAgent\LabManager\appsettings.json" -Port 5080 -DryRun
+
+.EXAMPLE
+# Several LabManagers on one subnet: give this classroom its own preset port.
+.\scripts\setup-labmanager-lab.ps1 -PortPreset class-b
 #>
 [CmdletBinding()]
 param(
     [string]$ConfigPath,
     [int]$Port = 5080,
+    [ValidateSet('class-a', 'class-b', 'class-c', 'class-d', 'class-e')]
+    [string]$PortPreset,
     [string]$HealthUrl,
     # Legacy task name is kept only so older at-logon autostart can be removed.
     [string]$TaskName = 'UpdateAgent LabManager (headless)',
@@ -44,6 +50,19 @@ function Assert-Administrator {
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'This script must run from an elevated PowerShell (Run as administrator).'
+    }
+}
+
+function Get-LabManagerPortPresetPort {
+    param([Parameter(Mandatory = $true)][string]$Preset)
+
+    switch ($Preset) {
+        'class-a' { return 5080 }
+        'class-b' { return 5081 }
+        'class-c' { return 5082 }
+        'class-d' { return 5083 }
+        'class-e' { return 5084 }
+        default { throw "Unknown port preset: $Preset (class-a..class-e)" }
     }
 }
 
@@ -166,6 +185,14 @@ function Set-LabManagerSharedDataDirectory {
 }
 
 Assert-Administrator
+
+if (-not [string]::IsNullOrWhiteSpace($PortPreset)) {
+    $presetPort = Get-LabManagerPortPresetPort -Preset $PortPreset
+    if ($PSBoundParameters.ContainsKey('Port') -and $Port -ne $presetPort) {
+        throw "-Port $Port does not match -PortPreset $PortPreset ($presetPort)."
+    }
+    $Port = $presetPort
+}
 
 if ($Port -lt 1 -or $Port -gt 65535) {
     throw "Port must be between 1 and 65535: $Port"

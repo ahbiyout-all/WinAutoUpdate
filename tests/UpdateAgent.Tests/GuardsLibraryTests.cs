@@ -104,6 +104,31 @@ public sealed class GuardsLibraryTests
     }
 
     [Fact]
+    public void LabManagerPortPresets_ResolveByIdLetterAndPort()
+    {
+        Assert.Equal(5080, LabManagerPortPresets.DefaultPort);
+        Assert.Equal(5, LabManagerPortPresets.All.Count);
+
+        Assert.True(LabManagerPortPresets.TryGetById("class-b", out var byId));
+        Assert.Equal(5081, byId.Port);
+        Assert.True(LabManagerPortPresets.TryGetById("C", out var byLetter));
+        Assert.Equal(5082, byLetter.Port);
+        Assert.False(LabManagerPortPresets.TryGetById("class-z", out _));
+        Assert.False(LabManagerPortPresets.TryGetById(null, out _));
+
+        Assert.True(LabManagerPortPresets.TryGetByPort(5084, out var byPort));
+        Assert.Equal("class-e", byPort.Id);
+        Assert.Equal("교실 E · 5084", LabManagerPortPresets.DescribePort(5084));
+        Assert.Equal("커스텀 포트 8080", LabManagerPortPresets.DescribePort(8080));
+
+        Assert.True(LabManagerPortPresets.IsAllowedPort(5080));
+        Assert.True(LabManagerPortPresets.IsAllowedPort(65535));
+        Assert.False(LabManagerPortPresets.IsAllowedPort(80));
+        Assert.False(LabManagerPortPresets.IsAllowedPort(1024));
+        Assert.False(LabManagerPortPresets.IsAllowedPort(65536));
+    }
+
+    [Fact]
     public void TextGuard_ValidatesIdentifiersAndTruncatesAuditText()
     {
         Assert.True(TextGuard.IsSafeIdentifier("pc-01"));

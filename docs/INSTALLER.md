@@ -100,7 +100,10 @@ C:\Program Files\UpdateAgent\LabManager\
 - `appsettings.json`은 신규 설치 시에만 생성되며, 업그레이드 시 기존 설정을 덮어쓰지 않습니다.
   v0.1.51부터는 보존된 설정에 `LabManager:DataDirectory`가 없으면 `C:\ProgramData\UpdateAgent\LabManager`를
   추가하므로, v0.1.48 이하에서 업그레이드할 때 설치가 중단되지 않습니다.
-- API/대시보드 기본 포트: **5080/TCP**. 예약 전원 API도 같은 포트를 사용하며,
+- API/대시보드 기본 포트: **5080/TCP**(프리셋 class-a). 같은 대역에 서버가 여러 대이면
+  `setup-labmanager-lab.ps1 -PortPreset class-b` 등으로 교실별 포트(5080-5084)를 배정합니다.
+  설치 파일의 방화벽 등록은 복원된 설정의 포트를 따르므로 업그레이드 후에도 프리셋이 유지됩니다.
+  예약 전원 API도 같은 포트를 사용하며,
   별도 수신 서비스나 포트 9988/9985/9986은 설치하지 않습니다.
 - `publish.ps1`이 게시하는 `powercontroller` 폴더는 와이어 호환 참조 도구입니다.
   `build-inno.ps1`이 스테이징에서 제외하고 LabManager Inno 스크립트도 설치하지 않습니다.

@@ -3,6 +3,7 @@ using System.Drawing;
 using System.ServiceProcess;
 using System.Windows.Forms;
 using UpdateAgent.Core.Comms;
+using UpdateAgent.Guards;
 using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 
@@ -160,6 +161,14 @@ internal sealed class TrayApplication : ApplicationContext
             _connectionLabel = response.Success && response.Connection is { } connection
                 ? DescribeConnection(connection)
                 : "확인 불가";
+            if (_connectionLabel == "연결됨" &&
+                response.Connection?.LabManagerUrl is { } connectionUrl &&
+                Uri.TryCreate(connectionUrl, UriKind.Absolute, out var connectionUri) &&
+                connectionUri is not null &&
+                LabManagerPortPresets.TryGetByPort(connectionUri.Port, out var connectionPreset))
+            {
+                _connectionLabel += $" ({connectionPreset.Label})";
+            }
             RefreshConnectionText();
         }
         catch

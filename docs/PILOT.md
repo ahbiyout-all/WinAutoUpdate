@@ -108,6 +108,9 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 
 앱 토큰 인증은 없습니다(v0.1.54~). 준비할 토큰이나 토큰 파일은 없습니다.
 교사 PC의 IP 주소만 기록해 두세요. 학생 PC 설치 시 이 주소가 패키지 INI에 기록됩니다.
+같은 대역에 교사 PC가 여러 대이면 교실별 포트 프리셋(class-a 5080 ~ class-e 5084)을 하나씩 배정하세요.
+교사 PC에서는 `setup-labmanager-lab.ps1 -PortPreset class-b`로 설정하고, 학생 배포 시
+`deploy-agents.ps1 -DiscoverLabManager -PortPreset class-b`로 그 포트만 자동 검색합니다.
 
 ```powershell
 # 교사 PC에서 실행해 학생 PC에서 접근할 IP를 확인합니다.

@@ -1,3 +1,4 @@
+using UpdateAgent.LabManager.Desktop;
 using UpdateAgent.LabManager.Desktop.Services;
 using UpdateAgent.LabManager.Live;
 using UpdateAgent.LabManager.Services;
@@ -56,6 +57,37 @@ public sealed class MonitorLiveTests
         var settings = new DesktopSettings { ServerUrl = "https://lab.example.com:8443/ua/" };
 
         Assert.Equal("https://lab.example.com:8443/ua/monitor.html", settings.MonitorUrl);
+    }
+
+    [Fact]
+    public void DesktopSettings_TryApplyPortPreset_ReplacesPortAndKeepsHost()
+    {
+        var settings = new DesktopSettings { ServerUrl = "http://192.168.0.10:5080" };
+
+        Assert.True(settings.TryApplyPortPreset("class-b", persist: false));
+        Assert.Equal("http://192.168.0.10:5081", settings.ServerUrl);
+        Assert.Equal("class-b", settings.CurrentPortPreset?.Id);
+        Assert.Equal("http://192.168.0.10:5081/", settings.DashboardUrl);
+    }
+
+    [Fact]
+    public void DesktopSettings_TryApplyPortPreset_UnknownPresetLeavesUrlUnchanged()
+    {
+        var settings = new DesktopSettings { ServerUrl = "http://localhost:5080" };
+
+        Assert.False(settings.TryApplyPortPreset("class-z", persist: false));
+        Assert.Equal("http://localhost:5080", settings.ServerUrl);
+    }
+
+    [Fact]
+    public void AppTryParsePortPresetArg_ReadsEqualsAndSeparateForms()
+    {
+        Assert.True(App.TryParsePortPresetArg(["--preset=class-c"], out var equalsForm));
+        Assert.Equal("class-c", equalsForm);
+        Assert.True(App.TryParsePortPresetArg(["--monitor", "--port-preset", "class-d"], out var separateForm));
+        Assert.Equal("class-d", separateForm);
+        Assert.False(App.TryParsePortPresetArg(["--monitor"], out _));
+        Assert.False(App.TryParsePortPresetArg(["--preset="], out _));
     }
 
     [Fact]
