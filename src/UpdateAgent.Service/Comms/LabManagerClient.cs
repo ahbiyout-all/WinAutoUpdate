@@ -64,7 +64,9 @@ public sealed class LabManagerClient
                 hasConfiguredUrl,
                 hasValidUrl,
                 LastSuccess,
-                ConsecutiveFailures),
+                ConsecutiveFailures,
+                DateTimeOffset.UtcNow,
+                Math.Max(90, options.EffectivePollSeconds * 3)),
             CheckInEnabled = options.CheckInEnabled,
             LabManagerUrl = hasValidUrl ? SafeEndpoint(baseAddress!) : null,
             LastSuccess = LastSuccess,
@@ -147,17 +149,17 @@ public sealed class LabManagerClient
                 cancellationToken);
 
             // HTTP 응답을 받은 시점부터는 실패 연쇄가 끊긴다. 응답 본문이 비어 있어도
-            // 다음 체크인을 지연할 이유는 없으므로 재시도 상태를 초기화한다.
+            // 서버에 닿은 것은 사실이므로 연결 성공 시각으로 기록한다.
             var previousFailures = ConsecutiveFailures;
             ConsecutiveFailures = 0;
             LastFailureAt = null;
             LastError = previousFailures > 0
                 ? $"오프라인 복구: 이전 체크인 실패 {previousFailures}회"
                 : null;
+            LastSuccess = DateTimeOffset.Now;
 
             if (result is not null)
             {
-                LastSuccess = DateTimeOffset.Now;
                 // 응답의 ServerTime은 서버가 요청을 처리한 시각이다. 네트워크 지연만큼
                 // 오차가 있지만, 로컬 시계가 크게 틀어진 경우보다 안전하다.
                 ServerTimeOffset = ComputeServerTimeOffset(result.ServerTime, DateTimeOffset.Now);

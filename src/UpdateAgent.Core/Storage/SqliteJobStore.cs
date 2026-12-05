@@ -162,6 +162,10 @@ public sealed class SqliteJobStore : IJobStore
     {
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
+        // busy_timeout은 연결별 설정이라 매 연결마다 적용한다(데스크톱/CLI 동시 접속 대비).
+        await using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA busy_timeout=5000;";
+        await pragma.ExecuteNonQueryAsync(cancellationToken);
         return connection;
     }
 }

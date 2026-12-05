@@ -35,7 +35,7 @@ Python Tkinter 화면(위젯 투명도, 폰트, 정각 채임 등)은 1:1로 옮
 | 명단 기반 WOL | `LabManager` | `LabRosterParser`로 행별 MAC/IP를 읽어 기존 `WakeOnLanService`에 전달. 기존의 단일 `--mac` 재사용 문제를 해소 |
 | 안전 게이트 | `UpdateAgent.Service` | `UpdateJobRunner.IsRunning`, `IRebootManager.ProbeRebootPending()`, 로그온 사용자를 확인하고 **유예 시간 만료 직전에 다시 확인** |
 | 재부팅/종료 실행 | 기존 `IRebootManager` | 지연 최소 10초, 사유 기록, 취소 규칙을 업데이트 재부팅과 동일하게 적용 |
-| 토큰/감사 | 기존 미들웨어 | 모든 신규 API는 `/api/admin` 아래이며 관리자 토큰·고정 시간 비교·감사 로그를 재사용 |
+| 감사 | 기존 감사 로그 | 모든 신규 API는 `/api/admin` 아래이며 기존 감사 로그를 재사용합니다. 앱 토큰 인증은 없습니다(v0.1.54~) |
 
 **통합 서비스 경로에서 제외한 기능**: `lock`, `logout`, `screenOff`, `alarm`, `pre_command`, 임의 토큰 설정,
 공개 HMAC 키 기반 자체 서명 채널, UDP 9986 비콘. 세션 0 서비스에서 사용자 세션을
@@ -100,7 +100,7 @@ Python Tkinter 화면(위젯 투명도, 폰트, 정각 채임 등)은 1:1로 옮
 - 체크인/명령 결과/작업 상세의 null·과도한 문자열을 거부·절단하고, 작업 항목 수와 Kestrel 본문을
   제한해 대시보드 렌더링과 DB 팽창을 막습니다.
 - 에이전트 삭제 시 미전달 명령과 미발송 롤아웃을 함께 정리하고, `GetAgentAsync`를 단건 조회로 바꿨습니다.
-- 평문 HTTP·공유 토큰·`MachineGuid` 복제·90초 stale vs 300초 백오프의 잔여 위험을
+- 평문 HTTP·무인증 LAN 사칭·`MachineGuid` 복제·90초 stale vs 300초 백오프의 잔여 위험을
   `DEPLOYMENT.md` 9-A에 문서화했습니다.
 
 ### 관리자 API
@@ -160,7 +160,7 @@ Canonical JSON은 Python `json.dumps(sort_keys=True, ensure_ascii=False)`와 동
 | 항목 | 경로 |
 |---|---|
 | 예약 규칙 | `%ProgramData%\UpdateAgent\power-schedule.json` (손상 시 `.bad`로 격리) |
-| 서비스/관리자 토큰 | `%ProgramData%\UpdateAgent\agent.json`, LabManager `appsettings.json` (기존 인증 재사용) |
+| 인증 | 앱 토큰 인증 없음. LabManager URL은 `%ProgramData%\UpdateAgent\agent.json`, LabManager `appsettings.json`에 기록 |
 | 로그 | `%ProgramData%\UpdateAgent\logs` |
 | 통신 | 교사 PC TCP 5080 + 학생 PC 기존 체크인 명령. **새 포트/마스터 키 없음** |
 
@@ -215,6 +215,8 @@ New-NetFirewallRule -DisplayName 'WinAutoUpdate PowerController UDP 9986' -Direc
 이미 같은 PC에서 에이전트 서비스가 9986을 점유 중이면 Commander는 허브 없이 직접 채널로만 동작합니다.
 
 ## Commander 사용 예
+
+아래 `--token`·`set-token`은 참조 도구(원본 프로토콜) 전용 인수이며, WinAutoUpdate 제품 경로에는 앱 토큰이 없습니다.
 
 ```powershell
 $cmd = '.\publish\labmanager\powercontroller\WinAutoUpdate.PowerController.Commander.exe'

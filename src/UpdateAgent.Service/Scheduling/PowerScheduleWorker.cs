@@ -74,6 +74,7 @@ public sealed class PowerScheduleWorker : BackgroundService
         var now = DateTime.Now; // 교실 예약은 로컬 벽시계 기준이다. 저장 시각은 UtcClock을 사용한다.
         var gates = ReadGates();
         var rules = _store.Rules;
+        PruneFiredSlots(rules, now);
 
         // 유예 시간 동안에도 안전 게이트를 다시 확인한다. 예약 직후 업데이트가 시작되면 실행하지 않는다.
         var due = _pending.Where(action => action.DueAt <= now).ToList();
@@ -199,6 +200,25 @@ public sealed class PowerScheduleWorker : BackgroundService
     }
 
     private static string FireKey(string id, string slot) => id + "|" + slot;
+
+    /// <summary>
+    /// 삭제된 규칙의 발화 기록과 어제 이전의 날짜 슬롯을 정리한다. 규칙이 남아 있는
+    /// interval 숫자 슬롯은 슬롯 번호가 단조 증가해 다시 맞지 않으므로 그대로 둔다.
+    /// </summary>
+    private void PruneFiredSlots(IReadOnlyList<PowerScheduleRule> rules, DateTime now)
+    {
+        var activeIds = rules.Select(rule => rule.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _fired.RemoveWhere(key =>
+        {
+            var separator = key.IndexOf('|');
+            if (separator <= 0) return true;
+            if (!activeIds.Contains(key[..separator])) return true;
+            var slot = key[(separator + 1)..];
+            return DateTime.TryParseExact(
+                    slot, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var slotAt)
+                && slotAt.Date < now.Date;
+        });
+    }
 
     /// <summary>shutdown.exe 최소 지연 10초를 제외한 대기 시간. 총 경고 시간은 grace_period_sec이다.</summary>
     internal static int GraceWaitSeconds(int gracePeriodSec) =>

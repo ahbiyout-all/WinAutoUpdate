@@ -178,6 +178,9 @@ public sealed class Audit50Round3InstallerTests
         Assert.Contains(
             "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">" + version + "</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
+        var pureDll = Read("docs/PURE-DLL.md");
+        Assert.Contains("적용 버전: `" + version + "`", pureDll);
+        Assert.Contains("(현재 `" + version + "`)", pureDll);
     }
 
     private static int Count(string text, string pattern)

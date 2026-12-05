@@ -30,6 +30,7 @@ public sealed class WakeOnLanService
         CancellationToken cancellationToken = default)
     {
         var options = _options.CurrentValue;
+        var repeatCount = Math.Clamp(options.WakeRepeatCount, 1, 10);
         var results = new List<WakeResult>();
 
         var wakePorts = (options.WakePorts ?? [])
@@ -56,7 +57,9 @@ public sealed class WakeOnLanService
 
         targets = targets.Distinct().ToList();
 
-        foreach (var macText in macAddresses.Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var macText in (macAddresses ?? [])
+                     .Where(mac => !string.IsNullOrWhiteSpace(mac))
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (!TryParseMac(macText, out var mac))
             {
@@ -73,7 +76,7 @@ public sealed class WakeOnLanService
             var succeeded = new HashSet<IPEndPoint>();
             string message = "";
 
-            for (var repeat = 0; repeat < Math.Max(1, options.WakeRepeatCount) && succeeded.Count < targets.Count; repeat++)
+            for (var repeat = 0; repeat < repeatCount && succeeded.Count < targets.Count; repeat++)
             {
                 foreach (var target in targets)
                 {
@@ -95,7 +98,7 @@ public sealed class WakeOnLanService
                     }
                 }
 
-                if (succeeded.Count < targets.Count && repeat < options.WakeRepeatCount - 1)
+                if (succeeded.Count < targets.Count && repeat < repeatCount - 1)
                 {
                     try
                     {

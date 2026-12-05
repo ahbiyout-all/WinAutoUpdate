@@ -17,6 +17,10 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
     internal const int MaxRequestBytes = 8192;
     internal const string ResponseTimeoutMessage =
         "서비스 응답 시간이 초과되었습니다. 상태를 새로고침해 작업 시작 여부를 확인하세요.";
+    internal const string BusyMessage = "서비스가 바쁩니다. 잠시 후 다시 시도하세요.";
+
+    // 로컬 사용자가 연결을 쏟아도 느린 시작 요청 핸들러가 무한히 쌓이지 않게 상한을 둔다.
+    private const int MaxConcurrentHandlers = 8;
 
     // 사전 점검/WUA가 느린 PC에서도 응답을 기다릴 수 있도록 클라이언트보다 서버를 먼저 끝낸다.
     // 테스트에서 짧게 조정할 수 있도록 readonly 대신 속성을 사용한다.
@@ -25,6 +29,7 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
 
     private readonly Func<LocalControlRequest, CancellationToken, Task<LocalControlResponse>> _handler;
     private readonly string _pipeName;
+    private readonly SemaphoreSlim _handlerGate = new(MaxConcurrentHandlers, MaxConcurrentHandlers);
     private readonly CancellationTokenSource _cts = new();
     private Task? _acceptLoop;
 
@@ -122,13 +127,30 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
                     request = null;
                 }
 
-                var response = request is null
-                    ? new LocalControlResponse
+                LocalControlResponse response;
+                if (request is null)
+                {
+                    response = new LocalControlResponse
                     {
                         Success = false,
                         Message = "요청 형식이 올바르지 않습니다.",
+                    };
+                }
+                else if (!await _handlerGate.WaitAsync(0, timeout.Token).ConfigureAwait(false))
+                {
+                    response = new LocalControlResponse { Success = false, Message = BusyMessage };
+                }
+                else
+                {
+                    try
+                    {
+                        response = await _handler(request, timeout.Token).ConfigureAwait(false);
                     }
-                    : await _handler(request, timeout.Token).ConfigureAwait(false);
+                    finally
+                    {
+                        _handlerGate.Release();
+                    }
+                }
 
                 // 작업이 저장된 뒤 응답 쓰기가 취소되더라도 즉시 체크인 알림은 보낸다.
                 // 상태 조회는 작업을 바꾸지 않으므로 체크인을 앞당기지 않는다.
@@ -182,6 +204,7 @@ public sealed class LocalControlPipeServer : IAsyncDisposable
             catch { /* ignore */ }
         }
         _cts.Dispose();
+        _handlerGate.Dispose();
     }
 }
 
@@ -216,6 +239,8 @@ public sealed class LocalControlPipeClient
                 string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase)
                     ? TimeSpan.FromSeconds(3)
                     : string.Equals(request.Action, LocalControlActions.CancelUpdate, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(request.Action, LocalControlActions.RequestCancel, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(request.Action, LocalControlActions.PauseUpdate, StringComparison.OrdinalIgnoreCase)
                         ? TimeSpan.FromSeconds(10)
                         : LocalControlPipeServer.ResponseTimeout;
             timeout.CancelAfter(responseTimeout);

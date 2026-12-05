@@ -35,6 +35,24 @@ public sealed class LabManagerServiceTests
         Assert.Equal(2, handler.RequestCount);
     }
 
+    [Fact]
+    public async Task UpdateCheckService_CachesFailedChecksBrieflyUnlessForced()
+    {
+        using var handler = new FailingHandler();
+        using var http = new HttpClient(handler);
+        var factory = new SingleClientFactory(http);
+        var service = new UpdateCheckService(factory, NullLogger<UpdateCheckService>.Instance);
+
+        var first = await service.GetAsync(force: false, CancellationToken.None);
+        var second = await service.GetAsync(force: false, CancellationToken.None);
+        var forced = await service.GetAsync(force: true, CancellationToken.None);
+
+        Assert.False(first.CheckSucceeded);
+        Assert.Same(first, second);
+        Assert.NotSame(first, forced);
+        Assert.Equal(2, handler.RequestCount);
+    }
+
     private sealed class SingleClientFactory : IHttpClientFactory
     {
         private readonly HttpClient _client;
@@ -50,6 +68,19 @@ public sealed class LabManagerServiceTests
         {
             CreateCount++;
             return _client;
+        }
+    }
+
+    private sealed class FailingHandler : HttpMessageHandler
+    {
+        public int RequestCount { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            RequestCount++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
         }
     }
 

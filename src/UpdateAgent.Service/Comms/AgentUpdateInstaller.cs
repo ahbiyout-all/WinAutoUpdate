@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using UpdateAgent.Guards;
+using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Service.Comms;
@@ -36,17 +37,28 @@ internal static class AgentUpdateInstaller
         if (!Uri.TryCreate(payload.DownloadUrl, UriKind.Absolute, out var uri) ||
             uri is null ||
             !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-            !uri.AbsolutePath.Contains("/releases/download/", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
         {
             error = "다운로드 주소가 GitHub 릴리스 주소가 아닙니다.";
             return false;
         }
 
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 5 ||
+            !string.Equals(segments[0], UpdateAgentConstants.GitHubOwner, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(segments[1], UpdateAgentConstants.GitHubRepositoryName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(segments[2], "releases", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(segments[3], "download", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "다운로드 주소가 이 저장소의 릴리스 주소가 아닙니다.";
+            return false;
+        }
+
         var fileName = Path.GetFileName(uri.AbsolutePath);
-        if (!fileName.StartsWith("UpdateAgent.Agent-Setup-", StringComparison.OrdinalIgnoreCase) ||
-            !fileName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-            !fileName.Contains(version, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(
+                fileName,
+                $"UpdateAgent.Agent-Setup-{version}-x64.exe",
+                StringComparison.OrdinalIgnoreCase))
         {
             error = "다운로드 파일이 에이전트 Setup 설치 파일이 아닙니다.";
             return false;
@@ -58,10 +70,9 @@ internal static class AgentUpdateInstaller
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.Sha256) &&
-            NormalizeSha256(payload.Sha256) is null)
+        if (NormalizeSha256(payload.Sha256) is null)
         {
-            error = "설치 파일 해시 형식이 올바르지 않습니다.";
+            error = "설치 파일 해시가 없거나 올바르지 않습니다.";
             return false;
         }
 
@@ -86,15 +97,27 @@ internal static class AgentUpdateInstaller
                 .GetAsync(payload.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength > MaxInstallerBytes)
+            {
+                throw new InvalidOperationException("다운로드 크기가 상한을 초과했습니다.");
+            }
 
             await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[81920];
+            var downloadLimit = payload.SizeBytes is > 0 ? payload.SizeBytes.Value : MaxInstallerBytes;
+            long totalRead = 0;
             await using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
             {
                 int read;
                 while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
                 {
+                    totalRead += read;
+                    if (totalRead > downloadLimit)
+                    {
+                        throw new InvalidOperationException("다운로드 크기가 상한을 초과했습니다.");
+                    }
+
                     hasher.AppendData(buffer, 0, read);
                     await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 }

@@ -169,7 +169,8 @@ public sealed class AgentIntegrityService
     public AgentIntegrityView Evaluate(
         AgentIntegrityState? state,
         AgentInfo agent,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        DateTimeOffset? lastSeen = null)
     {
         var fingerprint = NormalizeFingerprint(agent.ConfigFingerprint);
         // 저장된 마지막 관찰값과 화면의 에이전트 값이 다르면 관찰이 완료되지 않은 것이므로
@@ -190,7 +191,7 @@ public sealed class AgentIntegrityService
                            !string.Equals(state.BaselineFingerprint, fingerprint,
                                StringComparison.OrdinalIgnoreCase);
         var version = CompareVersion(_expectedAgentVersion, agent.AgentVersion);
-        var departed = LiveSnapshot.IsStale(agent.LastSeen, now, _store.OnlineThresholdSeconds);
+        var departed = LiveSnapshot.IsStale(lastSeen ?? agent.LastSeen, now, _store.OnlineThresholdSeconds);
 
         return new AgentIntegrityView(
             IntegrityUnavailable: unavailable,

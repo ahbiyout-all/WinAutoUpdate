@@ -288,6 +288,7 @@ public sealed class LabStore
 
             UPDATE jobs SET agent_id = lower(agent_id) WHERE agent_id <> lower(agent_id);
             UPDATE commands SET agent_id = lower(agent_id) WHERE agent_id <> lower(agent_id);
+            UPDATE job_rollout SET agent_id = lower(agent_id) WHERE agent_id <> lower(agent_id);
             """;
         await command.ExecuteNonQueryAsync(cancellationToken);
 
@@ -816,7 +817,112 @@ public sealed class LabStore
         CancellationToken cancellationToken = default)
     {
         var now = UtcTimestamps.FormatNow();
-        var results = new List<AgentCommand>();
+        var candidates = new List<AgentCommand>();
+
+        await using var connection = await OpenAsync(cancellationToken);
+        // 선택과 전달 표시를 하나의 쓰기 트랜잭션으로 묶는다. 관리자가 그 사이 거부한 명령이
+        // 되살아나 전달되지 않도록 BEGIN IMMEDIATE로 쓰기 잠금을 먼저 잡는다.
+        await using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            await begin.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        try
+        {
+            await using (var select = connection.CreateCommand())
+            {
+                select.CommandText = """
+                    SELECT command_id, agent_id, type, status, payload_json, issued_by,
+                           created_at, expires_at
+                    FROM commands
+                    WHERE agent_id = $agent COLLATE NOCASE
+                      AND status IN ($pending, $delivered)
+                      AND expires_at > $now
+                    ORDER BY created_at LIMIT $max;
+                    """;
+                select.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+                select.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+                select.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+                select.Parameters.AddWithValue("$now", now);
+                select.Parameters.AddWithValue("$max", max);
+
+                await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    candidates.Add(new AgentCommand
+                    {
+                        CommandId = reader.GetString(0),
+                        AgentId = reader.GetString(1),
+                        Type = (CommandType)reader.GetInt32(2),
+                        Status = CommandStatus.Delivered,
+                        PayloadJson = reader.GetString(4),
+                        IssuedBy = reader.GetString(5),
+                        CreatedAt = UtcTimestamps.Parse(reader.GetString(6)),
+                        ExpiresAt = UtcTimestamps.Parse(reader.GetString(7)),
+                    });
+                }
+            }
+
+            var delivered = new List<AgentCommand>(candidates.Count);
+            if (candidates.Count > 0)
+            {
+                await using var update = connection.CreateCommand();
+                update.CommandText = """
+                    UPDATE commands SET status = $delivered
+                    WHERE command_id = $id
+                      AND status IN ($pending, $delivered)
+                      AND expires_at > $now;
+                    """;
+                update.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+                update.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+                update.Parameters.AddWithValue("$now", now);
+                var idParam = update.Parameters.Add("$id", SqliteType.Text);
+
+                foreach (var command in candidates)
+                {
+                    idParam.Value = command.CommandId;
+                    if (await update.ExecuteNonQueryAsync(cancellationToken) == 1)
+                    {
+                        delivered.Add(command);
+                    }
+                }
+            }
+
+            await using (var commit = connection.CreateCommand())
+            {
+                commit.CommandText = "COMMIT;";
+                await commit.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            return delivered;
+        }
+        catch
+        {
+            try
+            {
+                await using var rollback = connection.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                await rollback.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // 이미 커밋됐거나 연결이 끊긴 경우 롤백 실패는 무시한다.
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>유효 시간이 지난 Pending/Delivered 명령을 Rejected로 확정하고 돌려준다.</summary>
+    public async Task<IReadOnlyList<AgentCommand>> ExpireStaleCommandsAsync(
+        DateTimeOffset? now = null,
+        int max = 500,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = (now ?? UtcTimestamps.Now).ToUniversalTime();
+        var nowText = UtcTimestamps.Format(reference);
+        var candidates = new List<AgentCommand>();
 
         await using var connection = await OpenAsync(cancellationToken);
         await using (var select = connection.CreateCommand())
@@ -825,26 +931,23 @@ public sealed class LabStore
                 SELECT command_id, agent_id, type, status, payload_json, issued_by,
                        created_at, expires_at
                 FROM commands
-                WHERE agent_id = $agent COLLATE NOCASE
-                  AND status IN ($pending, $delivered)
-                  AND expires_at > $now
-                ORDER BY created_at LIMIT $max;
+                WHERE status IN ($pending, $delivered) AND expires_at <= $now
+                ORDER BY expires_at LIMIT $max;
                 """;
-            select.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
             select.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
             select.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
-            select.Parameters.AddWithValue("$now", now);
-            select.Parameters.AddWithValue("$max", max);
+            select.Parameters.AddWithValue("$now", nowText);
+            select.Parameters.AddWithValue("$max", Math.Clamp(max, 1, 5000));
 
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                results.Add(new AgentCommand
+                candidates.Add(new AgentCommand
                 {
                     CommandId = reader.GetString(0),
                     AgentId = reader.GetString(1),
                     Type = (CommandType)reader.GetInt32(2),
-                    Status = CommandStatus.Delivered,
+                    Status = CommandStatus.Rejected,
                     PayloadJson = reader.GetString(4),
                     IssuedBy = reader.GetString(5),
                     CreatedAt = UtcTimestamps.Parse(reader.GetString(6)),
@@ -853,20 +956,48 @@ public sealed class LabStore
             }
         }
 
-        if (results.Count == 0) return results;
+        var expired = new List<AgentCommand>(candidates.Count);
+        if (candidates.Count == 0) return expired;
 
         await using var update = connection.CreateCommand();
-        update.CommandText = "UPDATE commands SET status = $delivered WHERE command_id = $id;";
+        update.CommandText = """
+            UPDATE commands
+            SET status = $rejected, result_message = $message, completed_at = $now
+            WHERE command_id = $id AND status IN ($pending, $delivered);
+            """;
+        update.Parameters.AddWithValue("$rejected", (int)CommandStatus.Rejected);
+        update.Parameters.AddWithValue("$message", "유효 시간이 지나 서버에서 거부됨");
+        update.Parameters.AddWithValue("$now", nowText);
+        update.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
         update.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
         var idParam = update.Parameters.Add("$id", SqliteType.Text);
-
-        foreach (var command in results)
+        foreach (var command in candidates)
         {
             idParam.Value = command.CommandId;
-            await update.ExecuteNonQueryAsync(cancellationToken);
+            if (await update.ExecuteNonQueryAsync(cancellationToken) == 1)
+            {
+                expired.Add(command);
+            }
         }
 
-        return results;
+        return expired;
+    }
+
+    /// <summary>아직 확정되지 않은(Pending/Delivered) 명령 수.</summary>
+    public async Task<int> CountPendingCommandsAsync(
+        string agentId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM commands
+            WHERE agent_id = $agent COLLATE NOCASE AND status IN ($pending, $delivered);
+            """;
+        command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+        command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+        command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken) ?? 0);
     }
 
     /// <summary>
@@ -1597,11 +1728,19 @@ public sealed class LabStore
         }
 
         var transitions = new Dictionary<string, JobTransitionSummary>(StringComparer.OrdinalIgnoreCase);
-        await using (var summary = connection.CreateCommand())
+        if (rows.Count > 0)
         {
-            summary.CommandText = """
-                SELECT job_id, COUNT(*), MIN(ts), MAX(ts) FROM job_transitions GROUP BY job_id;
+            await using var summary = connection.CreateCommand();
+            var jobParameters = string.Join(", ", rows.Select((_, index) => $"$job{index}"));
+            summary.CommandText = $"""
+                SELECT job_id, COUNT(*), MIN(ts), MAX(ts) FROM job_transitions
+                WHERE job_id IN ({jobParameters}) GROUP BY job_id;
                 """;
+            for (var i = 0; i < rows.Count; i++)
+            {
+                summary.Parameters.AddWithValue($"$job{i}", rows[i].JobId);
+            }
+
             await using var reader = await summary.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -1736,6 +1875,7 @@ public sealed class LabStore
         CancellationToken cancellationToken = default)
     {
         var reference = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        await ExpireStaleCommandsAsync(reference, cancellationToken: cancellationToken);
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         // 예약 전원은 "원하는 상태"이므로 아직 유효한 미전달 명령은 나이와 무관하게 보존한다.
@@ -1747,6 +1887,7 @@ public sealed class LabStore
               AND NOT (type IN ($applyPower, $clearPower)
                        AND status IN ($pending, $delivered)
                        AND expires_at > $now);
+            DELETE FROM job_transitions WHERE ts < $auditCutoff;
             DELETE FROM audit WHERE ts < $auditCutoff;
             """;
         command.Parameters.AddWithValue("$commandCutoff", UtcTimestamps.Format(reference.AddDays(-7)));

@@ -9,6 +9,7 @@ namespace UpdateAgent.LabManager.Services;
 public sealed class UpdateCheckService
 {
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan FailedCacheDuration = TimeSpan.FromMinutes(1);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<UpdateCheckService> _logger;
@@ -45,15 +46,9 @@ public sealed class UpdateCheckService
             var checker = new GitHubReleaseChecker(
                 _httpClientFactory.CreateClient("github"), strictUrlValidation: true);
             var result = await checker.CheckAsync(product, cancellationToken).ConfigureAwait(false);
-            // 실패 결과를 10분간 캐시하면 네트워크 복구 후에도 계속 실패가 표시된다.
-            if (result.CheckSucceeded)
-            {
-                _cached[product] = result;
-            }
-            else
-            {
-                _cached.Remove(product);
-            }
+            // 실패도 짧게(1분) 캐시한다. 캐시하지 않으면 대시보드 폴링(5초)마다 GitHub를
+            // 호출해 속도 제한을 빠르게 소진한다. 강제 확인은 캐시를 건너뛰므로 복구는 즉시 가능하다.
+            _cached[product] = result;
 
             if (result.CheckSucceeded)
             {
@@ -79,12 +74,14 @@ public sealed class UpdateCheckService
 
     private bool TryGetCached(UpdateProduct product, out AppUpdateInfo result)
     {
-        if (_cached.TryGetValue(product, out var cached) &&
-            cached.CheckSucceeded &&
-            UtcTimestamps.Now - cached.CheckedAt < CacheDuration)
+        if (_cached.TryGetValue(product, out var cached))
         {
-            result = cached;
-            return true;
+            var duration = cached.CheckSucceeded ? CacheDuration : FailedCacheDuration;
+            if (UtcTimestamps.Now - cached.CheckedAt < duration)
+            {
+                result = cached;
+                return true;
+            }
         }
 
         result = null!;

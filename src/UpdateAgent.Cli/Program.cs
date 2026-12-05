@@ -1,5 +1,6 @@
 ﻿using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
+using UpdateAgent.Core.Comms;
 using UpdateAgent.Core.Maestro;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Preflight;
@@ -272,6 +273,15 @@ internal static class Program
 
     private static async Task<int> PauseAsync(CancellationToken ct)
     {
+        // 서비스가 실행 중이면 같은 DB를 쓰는 별도 러너가 아니라 서비스 러너로 요청을 보낸다.
+        // 별도 프로세스가 상태를 저장하면 실행 중인 서비스가 다음 저장에서 덮어쓸 수 있다.
+        var local = await TrySendLocalControlAsync(LocalControlActions.PauseUpdate, ct);
+        if (local is not null)
+        {
+            Console.WriteLine(local.Message);
+            return local.Success ? 0 : 1;
+        }
+
         using var wua = new WuaClient();
         var runner = CreateRunner(wua, [], NullJobProgressSink.Instance);
         await runner.InitializeAsync(ct);
@@ -282,6 +292,13 @@ internal static class Program
 
     private static async Task<int> CancelAsync(CancellationToken ct)
     {
+        var local = await TrySendLocalControlAsync(LocalControlActions.RequestCancel, ct);
+        if (local is not null)
+        {
+            Console.WriteLine(local.Message);
+            return local.Success ? 0 : 1;
+        }
+
         using var wua = new WuaClient();
         var runner = CreateRunner(wua, [], NullJobProgressSink.Instance);
         await runner.InitializeAsync(ct);
@@ -289,6 +306,23 @@ internal static class Program
         Console.WriteLine(summary is null ? "취소할 작업이 없습니다." : "작업을 취소했습니다.");
         return 0;
     }
+
+    /// <summary>
+    /// 서비스 로컬 파이프로 제어 요청을 보낸다. 서비스에 연결할 수 없으면 null을 돌려
+    /// 호출자가 기존의 직접 실행 경로(서비스 없이 CLI만 사용하는 경우)로 폴백하게 한다.
+    /// </summary>
+    private static async Task<LocalControlResponse?> TrySendLocalControlAsync(
+        string action,
+        CancellationToken ct)
+    {
+        var response = await new LocalControlPipeClient().SendAsync(
+            new LocalControlRequest { Action = action }, ct);
+        return IsLocalConnectionFailure(response) ? null : response;
+    }
+
+    private static bool IsLocalConnectionFailure(LocalControlResponse response) =>
+        !response.Success &&
+        string.Equals(response.Message, "서비스에 연결할 수 없습니다.", StringComparison.Ordinal);
 
     private static UpdateJobRunner CreateRunner(
         IWuaClient wua,

@@ -24,6 +24,10 @@ public static class AgentCheckInHandler
     private const int MaxRejectedAuditRowsPerCheckIn = 20;
     private const int MaxKnownAgents = 200;
 
+    private static readonly object InvalidIdAuditGate = new();
+    private static readonly Dictionary<string, DateTimeOffset> LastInvalidIdAuditAt =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public static async Task<CheckInProcessingResult> ProcessAsync(
         AgentCheckInRequest request,
         LabStore labStore,
@@ -67,14 +71,59 @@ public static class AgentCheckInHandler
                 ConfigFingerprint = request.Agent.ConfigFingerprint is null
                     ? null
                     : TextGuard.Truncate(request.Agent.ConfigFingerprint, 128),
+                Os = request.Agent.Os is { } osInfo
+                    ? osInfo with
+                    {
+                        ProductName = TextGuard.Truncate(osInfo.ProductName, TextGuard.MaxLabelLength),
+                        EditionId = TextGuard.Truncate(osInfo.EditionId, TextGuard.MaxLabelLength),
+                        DisplayVersion = TextGuard.Truncate(osInfo.DisplayVersion, TextGuard.MaxLabelLength),
+                        BuildLab = TextGuard.Truncate(osInfo.BuildLab, TextGuard.MaxLabelLength),
+                        Architecture = TextGuard.Truncate(osInfo.Architecture, TextGuard.MaxLabelLength),
+                    }
+                    : null,
             },
-            Telemetry = request.Telemetry with { AgentId = agentId },
+            Telemetry = request.Telemetry with
+            {
+                AgentId = agentId,
+                CurrentPhase = TextGuard.Truncate(request.Telemetry.CurrentPhase, TextGuard.MaxLabelLength),
+                LastError = request.Telemetry.LastError is null
+                    ? null
+                    : TextGuard.Truncate(request.Telemetry.LastError, TextGuard.MaxAuditTextLength),
+                CurrentJob = request.Telemetry.CurrentJob is { } currentJob
+                    ? currentJob with
+                    {
+                        AgentName = TextGuard.Truncate(currentJob.AgentName, TextGuard.MaxLabelLength),
+                        Phase = TextGuard.Truncate(currentJob.Phase, TextGuard.MaxLabelLength),
+                        Message = TextGuard.Truncate(currentJob.Message, TextGuard.MaxAuditTextLength),
+                        LastError = currentJob.LastError is null
+                            ? null
+                            : TextGuard.Truncate(currentJob.LastError, TextGuard.MaxAuditTextLength),
+                        CurrentKb = currentJob.CurrentKb is null
+                            ? null
+                            : TextGuard.Truncate(currentJob.CurrentKb, 64),
+                        ProgressPercent = Math.Clamp(currentJob.ProgressPercent, 0, 100),
+                        TotalItems = Math.Max(0, currentJob.TotalItems),
+                        CompletedItems = Math.Max(0, currentJob.CompletedItems),
+                        InstalledItems = Math.Max(0, currentJob.InstalledItems),
+                        FailedItems = Math.Max(0, currentJob.FailedItems),
+                        RebootCount = Math.Max(0, currentJob.RebootCount),
+                        MaxRebootCount = Math.Clamp(currentJob.MaxRebootCount, 0, 1000),
+                        PassesWithoutProgress = Math.Max(0, currentJob.PassesWithoutProgress),
+                    }
+                    : null,
+                CurrentJobDetail = request.Telemetry.CurrentJobDetail is { } sanitizedDetail
+                    ? JobDetailGuard.Sanitize(sanitizedDetail)
+                    : null,
+            },
         };
         if (!TextGuard.IsSafeIdentifier(agentId))
         {
-            await labStore.AddAuditAsync(
-                "agent", "checkin-rejected", request.Agent.MachineName,
-                "잘못된 에이전트 ID 형식", cancellationToken);
+            if (ShouldAuditInvalidId(agentId))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "checkin-rejected", request.Agent.MachineName,
+                    "잘못된 에이전트 ID 형식", cancellationToken);
+            }
             return new CheckInProcessingResult(
                 StatusCodes.Status400BadRequest, Error: "에이전트 ID 형식이 올바르지 않습니다.");
         }
@@ -87,6 +136,7 @@ public static class AgentCheckInHandler
         }
 
         var receivedAt = UtcTimestamps.Now;
+
         var summary = request.Telemetry.CurrentJob;
         // 배열 안의 null 원소가 이후 속성 접근에서 500을 만들지 않게 걸러낸다.
         var commandResults = (request.CommandResults ?? [])
@@ -245,11 +295,15 @@ public static class AgentCheckInHandler
             }
         }
 
+        JobSummary? displayCurrentJob = summary;
+        var displayDetailValid = true;
         if (summary is not null)
         {
             var previous = await labStore.GetJobAsync(summary.JobId, cancellationToken);
             if (!JobStateGuard.CanAccept(previous?.Summary, summary, agentId, receivedAt))
             {
+                displayCurrentJob = previous?.Summary;
+                displayDetailValid = false;
                 await labStore.AddAuditAsync(
                     "agent", "job-state-rejected",
                     $"{request.Agent.MachineName}/{summary.JobId}",
@@ -259,6 +313,8 @@ public static class AgentCheckInHandler
             else if (request.Telemetry.CurrentJobDetail is { } mismatchedDetail &&
                      !JobStateGuard.DetailSummaryMatches(summary, mismatchedDetail.Summary))
             {
+                displayCurrentJob = previous?.Summary;
+                displayDetailValid = false;
                 await labStore.AddAuditAsync(
                     "agent", "job-state-rejected",
                     $"{request.Agent.MachineName}/{summary.JobId}",
@@ -268,11 +324,14 @@ public static class AgentCheckInHandler
             else
             {
                 var validated = JobStateGuard.Normalize(summary, receivedAt, previous?.Summary);
+                displayCurrentJob = validated;
                 var activeLimitReached = previous is null && !validated.IsTerminal &&
                     !await labStore.CanAcceptNewJobAsync(agentId, cancellationToken);
 
                 if (activeLimitReached)
                 {
+                    displayCurrentJob = previous?.Summary;
+                    displayDetailValid = false;
                     // 새 작업 ID를 무한 생성해 SSE 스냅샷을 키우는 것을 막는다.
                     // 저장하지 않았으므로 대시보드에는 해당 작업을 "확인 불가"로 표시한다.
                     await labStore.AddAuditAsync(
@@ -340,6 +399,45 @@ public static class AgentCheckInHandler
             }
         }
 
+        if (summary is not null && (!Equals(displayCurrentJob, summary) || !displayDetailValid))
+        {
+            // 거부됐거나 정규화된 요약만 에이전트 행(telemetry)에도 남긴다. 원본 요약이 그대로
+            // 현재 작업으로 표시되면 거부된 상태가 화면에 실제 진행처럼 보인다.
+            await labStore.UpsertAgentAsync(
+                request.Agent,
+                request.Telemetry with
+                {
+                    CurrentJob = displayCurrentJob,
+                    CurrentJobDetail = displayDetailValid &&
+                                       request.Telemetry.CurrentJobDetail is { } acceptedDetail &&
+                                       displayCurrentJob is not null
+                        ? acceptedDetail with { Summary = displayCurrentJob }
+                        : null,
+                },
+                cancellationToken);
+        }
+
+        // 만료된 명령을 확정하고, 연결된 시작 작업을 실패로 정리한다(오프라인 장기화 시 Pending 잔류 방지).
+        // 텔레메트리 처리 뒤에 두어, 이미 시작한 작업(Installing 등)은 시작 명령이 만료됐다고
+        // 실패 처리하지 않는다. 시작 명령 거부는 FailJobForRejectedCommandAsync에서 Pending인
+        // 작업만 실패로 정리한다.
+        var expiredCommands = await labStore.ExpireStaleCommandsAsync(receivedAt, cancellationToken: cancellationToken);
+        foreach (var expired in expiredCommands.Where(c => c.Type == CommandType.StartJob))
+        {
+            await FailJobForRejectedCommandAsync(
+                labStore,
+                expired.AgentId,
+                new CommandResult
+                {
+                    CommandId = expired.CommandId,
+                    AgentId = expired.AgentId,
+                    Success = false,
+                    Message = "명령 유효 시간이 지났습니다.",
+                },
+                receivedAt,
+                cancellationToken);
+        }
+
         // 에이전트가 지원하지 않는 새 명령이 남아 있으면 먼저 거부한다.
         // 그대로 전달하면 구버전 에이전트가 체크인 응답 전체를 역직렬화하지 못해
         // Ping 같은 기존 명령까지 영구히 받지 못할 수 있다.
@@ -405,6 +503,28 @@ public static class AgentCheckInHandler
                 MaestroManualConfirmationRequired = effective.Policy.RequireMaestroManualConfirmation,
             });
 
+    /// <summary>잘못된 ID 감사 쓰기를 ID당 1분 1건으로 제한한다(감사 증폭 방지).</summary>
+    private static bool ShouldAuditInvalidId(string agentId)
+    {
+        var now = UtcTimestamps.Now;
+        var key = TextGuard.Truncate(agentId, 64);
+        lock (InvalidIdAuditGate)
+        {
+            if (LastInvalidIdAuditAt.TryGetValue(key, out var last) && now - last < TimeSpan.FromMinutes(1))
+            {
+                return false;
+            }
+
+            if (LastInvalidIdAuditAt.Count >= 1000)
+            {
+                LastInvalidIdAuditAt.Clear();
+            }
+
+            LastInvalidIdAuditAt[key] = now;
+            return true;
+        }
+    }
+
     private static async Task FailJobForRejectedCommandAsync(
         LabStore store,
         string reportingAgentId,
@@ -421,6 +541,8 @@ public static class AgentCheckInHandler
 
         var job = await store.GetJobAsync(jobId, cancellationToken);
         if (job is null || job.Summary.IsTerminal) return;
+        // 이미 시작된 작업은 시작 명령의 거부/만료로 실패 처리하지 않는다.
+        if (job.Summary.State != UpdateJobState.Pending) return;
         if (!string.Equals(job.Summary.AgentId, reportingAgentId, StringComparison.OrdinalIgnoreCase)) return;
 
         var failed = job.Summary with

@@ -115,13 +115,11 @@ function Assert-WixFallbackVersion {
 function ConvertTo-MsiProductVersion {
     param([string]$Value)
 
-    if ($Value -notmatch '^\d+(\.\d+){0,2}$') {
+    if ($Value -notmatch '^\d+\.\d+\.\d+$') {
         throw "ProductVersion must look like Major.Minor.Build (digits only): $Value"
     }
 
     $parts = @($Value.Split('.'))
-    while ($parts.Count -lt 3) { $parts += '0' }
-    $parts = $parts[0..2]
 
     $numbers = @($parts | ForEach-Object { [int]$_ })
     if ($numbers[0] -gt 255 -or $numbers[1] -gt 255 -or $numbers[2] -gt 65535) {

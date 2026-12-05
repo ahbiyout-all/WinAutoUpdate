@@ -75,9 +75,9 @@ public sealed record LiveSnapshot(
     public static bool IsStale(DateTimeOffset lastSeen, DateTimeOffset now) =>
         IsStale(lastSeen, now, StaleThresholdSeconds);
 
-    /// <summary>지정한 기준 간격으로 오래됨을 판정한다.</summary>
+    /// <summary>지정한 기준 간격으로 오래됨을 판정한다. 경계값에서는 온라인 조건(age &lt; 기준)과 반대로 본다.</summary>
     public static bool IsStale(DateTimeOffset lastSeen, DateTimeOffset now, int thresholdSeconds) =>
-        now - lastSeen > TimeSpan.FromSeconds(Math.Max(1, thresholdSeconds));
+        now - lastSeen >= TimeSpan.FromSeconds(Math.Max(1, thresholdSeconds));
 }
 
 public static class LiveSnapshotBuilder
@@ -116,7 +116,7 @@ public static class LiveSnapshotBuilder
         {
             var state = await integrity.GetAsync(
                 agent.Agent.AgentId, cancellationToken).ConfigureAwait(false);
-            var flags = integrity.Evaluate(state, agent.Agent, snapshotAt);
+            var flags = integrity.Evaluate(state, agent.Agent, snapshotAt, agent.LastSeen);
             var current = agent.Telemetry.CurrentJob;
             agentViews.Add(new LiveAgentView(
                 agent.Agent.AgentId,

@@ -18,6 +18,18 @@ public sealed class Audit50Round3CoreTests
     private static readonly OsInfo Windows11 =
         WindowsOsInfoProvider.Create("Windows 11 Pro", "Professional", "25H2", 26200);
 
+    [Theory]
+    [InlineData("드라이버 업데이트", UpdateCategory.Driver)]
+    [InlineData("보안 업데이트", UpdateCategory.Security)]
+    [InlineData("업그레이드", UpdateCategory.Upgrade)]
+    [InlineData("기능 팩", UpdateCategory.FeaturePack)]
+    [InlineData("서비스 팩", UpdateCategory.ServicePack)]
+    [InlineData("바이러스 백신 정의 업데이트", UpdateCategory.Definition)]
+    public void ClassifyCategory_MatchesKoreanCategoryNames(string categoryName, UpdateCategory expected)
+    {
+        Assert.Equal(expected, WuaClient.ClassifyCategory(categoryName, ""));
+    }
+
     [Fact]
     public async Task MaxPauseHours_MaxIntKeepsJobPausedInsteadOfFailing()
     {

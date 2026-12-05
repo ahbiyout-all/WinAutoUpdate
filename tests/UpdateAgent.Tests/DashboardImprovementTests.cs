@@ -10,7 +10,7 @@ public sealed class DashboardImprovementTests
 
     [Theory]
     [InlineData(89, false)]
-    [InlineData(90, false)]
+    [InlineData(90, true)]
     [InlineData(91, true)]
     [InlineData(-5, false)]
     public void IsStale_Uses90SecondThresholdRelativeToNow(int secondsAgo, bool expected)

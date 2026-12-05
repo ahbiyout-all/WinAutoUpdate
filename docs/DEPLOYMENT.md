@@ -15,7 +15,7 @@
 ## 0-A. 50대 부하 리허설 런북 (`scripts/load-rehearsal.ps1`)
 
 `scripts/load-rehearsal.ps1`은 **실제 LabManager 인스턴스**에 대해 실제
-`POST /api/agents/checkin` 요청(`X-Agent-Token` 헤더, camelCase DTO)을 보내
+`POST /api/agents/checkin` 요청(camelCase DTO)을 보내
 체크인 경로의 동시성·지연·실패 복구를 측정합니다. 기본 50개 가상 에이전트 ID는
 스크립트가 생성합니다. **합성 리허설이며 실 PC 50대 증명이 아닙니다.**
 학생 PC 설치, WUA 스캔/설치, 재부팅/재개, 오버레이, Maestro 마커는 이 스크립트가
@@ -24,29 +24,22 @@
 
 ### 실행 명령
 
-토큰 **값**은 명령줄에 쓰지 않고 토큰 **파일 경로**만 넘깁니다. 파일의 첫 줄만 읽습니다.
-
 ```powershell
 # 기본: 50대, 30초, 5초 간격, 동시성 10
 .\scripts\load-rehearsal.ps1 `
   -LabManagerUrl "http://127.0.0.1:5080" `
-  -AgentTokenFile "<agent-token.txt 경로>" `
   -OutputPath ".\deploy\load-rehearsal\load-rehearsal-report.json"
 
 # 관리자 API까지 확인: 소수의 합성 작업 시작/취소 + SSE 재연결 확인
 .\scripts\load-rehearsal.ps1 `
   -LabManagerUrl "http://<교사-PC-IP>:5080" `
-  -AgentTokenFile "<agent-token.txt 경로>" `
-  -AdminTokenFile "<admin-token.txt 경로>" `
   -AgentCount 50 -DurationSeconds 60 -IntervalSeconds 5 -MaxConcurrency 10
 
-# 네트워크 사전 점검만 생략(토큰 검증은 그대로 수행)
-.\scripts\load-rehearsal.ps1 `
-  -AgentTokenFile "<agent-token.txt 경로>" -SkipPreflight
+# 네트워크 사전 점검만 생략
+.\scripts\load-rehearsal.ps1 -SkipPreflight
 ```
 
-`-SkipPreflight`는 `GET /api/health`만 건너뜁니다. 서버가 꺼져 있거나
-토큰 파일이 없/비었음/너무 짧음/플레이스홀더이면 즉시 중단됩니다.
+`-SkipPreflight`는 `GET /api/health`만 건너뜁니다. 서버가 꺼져 있으면 즉시 중단됩니다.
 Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보고서를 기록합니다.
 하드 타임아웃은 `DurationSeconds + RequestTimeoutSeconds + 30`초이며,
 요청별 제한은 `RequestTimeoutSeconds`(기본 10초)입니다.
@@ -170,16 +163,13 @@ New-Token | Set-Content "$secretDir\agent-token.txt" -NoNewline
 ```powershell
 Set-Location "<복사한 저장소 폴더>"
 
-.\scripts\setup-labmanager-lab.ps1 `
-  -AdminTokenFile "$env:TEMP\updateagent-lab\admin-token.txt" `
-  -AgentTokenFile "$env:TEMP\updateagent-lab\agent-token.txt" `
-  -Port 5080
+.\scripts\setup-labmanager-lab.ps1 -Port 5080
 ```
 
 스크립트가 하는 일:
 
 1. 설치된 `C:\Program Files\UpdateAgent\LabManager\appsettings.json`
-   (없으면 `publish\labmanager\appsettings.json`)에 실제 토큰과 `Urls=http://0.0.0.0:5080` 기록
+   (없으면 `publish\labmanager\appsettings.json`)에 `Urls=http://0.0.0.0:5080` 기록
 2. `UpdateAgent LabManager` / `UpdateAgent LabManager <버전>` 방화벽 규칙(Domain/Private, TCP 5080) 정리
 3. `UpdateAgentLabManager` Windows 서비스를 자동 시작으로 등록
    (구버전이 만든 `UpdateAgent LabManager (headless)` 예약 작업은 제거)
@@ -197,7 +187,7 @@ Health check OK: http://127.0.0.1:5080/api/health
 Teacher PC setup complete.
 ```
 
-브라우저에서 `http://<교사-PC-IP>:5080`을 열고 관리자 토큰으로 로그인하세요.
+브라우저에서 `http://<교사-PC-IP>:5080`을 열면 대시보드가 바로 표시됩니다.
 대시보드의 **작업 현황 모니터** 버튼으로 별도 창(`/monitor.html`)을 띄워 두면
 작업 제어와 실시간 관찰을 동시에 할 수 있습니다. 창을 닫아도 서버는 계속 실행됩니다.
 
@@ -227,7 +217,7 @@ STUDENT-02,AA:BB:CC:DD:EE:02,192.168.0.102
 Runtime(win-x64)이 설치되어 있다는 전제에서만 경량 패키지를 쓸 수 있습니다. 이때는
 위 두 명령과 `deploy-agents.ps1`에 `-FrameworkDependent`를 함께 전달하고,
 `build-info.json`의 `selfContained:false`를 확인하세요. 런타임 모드를 알 수 없으면
-`확인 불가`이고, 모드가 다르면 생성/배포가 중단됩니다. 토큰·방화벽 규칙은 바뀌지
+`확인 불가`이고, 모드가 다르면 생성/배포가 중단됩니다. 방화벽 규칙은 바뀌지
 않습니다(자세한 절차는 [`INSTALLER.md`](INSTALLER.md), [`PILOT.md`](PILOT.md)).
 
 패키지를 생성합니다.
@@ -236,32 +226,21 @@ Runtime(win-x64)이 설치되어 있다는 전제에서만 경량 패키지를 �
 # IP 방식: 교사 PC 주소를 명시해 기본 agent-install.ini에 기록
 .\scripts\deploy-agents.ps1 `
   -InventoryCsv ".\inventory.csv" `
-  -UseEmbeddedToken `
   -LabManagerUrl "http://192.168.0.10:5080"
 
 # IP 자동 검색: 같은 서브넷의 TCP 5080 헬스체크로 교사 PC를 찾아 INI에 기록
 .\scripts\deploy-agents.ps1 `
   -InventoryCsv ".\inventory.csv" `
-  -UseEmbeddedToken `
   -DiscoverLabManager
-
-# 외부 토큰 파일을 쓰는 경우
-.\scripts\deploy-agents.ps1 `
-  -InventoryCsv ".\inventory.csv" `
-  -AgentTokenFile "$env:TEMP\updateagent-lab\agent-token.txt" `
-  -LabManagerUrl "http://192.168.0.10:5080"
 ```
 
-`-UseEmbeddedToken`을 쓰면 패키지에 `agent-token.txt`가 없고 `agent-install.ini`에는 주소만 들어갑니다.
-첫 설치는 설치 exe의 내장 토큰을 사용합니다. 업데이트의 재사용/무인 설치는 내장 토큰을 무시하고 기존
-토큰과 URL을 유지하며, `기존 토큰을 삭제하고 새 토큰 기록`을 선택하면 릴리스 내장 토큰으로 교체합니다
-(명시한 외부 토큰 파일이 있으면 그것이 우선하고, URL을 지정하지 않으면 기존 URL을 유지합니다).
-두 옵션(`-AgentTokenFile`, `-UseEmbeddedToken`)은 동시에 쓸 수 없습니다.
+패키지 INI에는 LabManager URL만 들어갑니다. 업데이트에서는 기존 `agent.json` 설정을 유지하며,
+URL을 지정하지 않으면 기존 URL을 유지합니다.
 
-기본적으로 패키지를 만들기 **전에** 사전 점검을 합니다. 토큰 파일 첫 줄이 8자 이상이고 기본값/샘플이 아닌지
-확인하고, LabManager `http://주소:5080/api/health`에 5초 제한으로 요청해 2xx 응답을 요구합니다.
-하나라도 실패하면 패키지와 리포트를 만들지 않고 중단합니다. 네트워크 점검만 생략하려면
-`-SkipPreflight`를 사용하세요. 토큰 검증은 이 옵션을 써도 생략되지 않습니다.
+기본적으로 패키지를 만들기 **전에** 사전 점검을 합니다. LabManager
+`http://주소:5080/api/health`에 5초 제한으로 요청해 2xx 응답을 요구합니다.
+실패하면 패키지와 리포트를 만들지 않고 중단합니다. 네트워크 점검만 생략하려면
+`-SkipPreflight`를 사용하세요.
 
 결과 (`deploy\agents\` — Git에서 제외됨):
 
@@ -273,7 +252,6 @@ deploy\agents\
   STUDENT-01\
     UpdateAgent.Agent-Setup-<버전>-x64.exe
     agent-install.ini
-    agent-token.txt
     install-agent.cmd
   STUDENT-02\ ...
 ```
@@ -283,31 +261,20 @@ deploy\agents\
 ```ini
 [Agent]
 LabManagerUrl=http://192.168.0.10:5080
-AgentTokenFile=agent-token.txt
 ```
 
-상대 경로는 설치 exe가 있는 폴더 기준입니다. **토큰 값은 설정 파일에 쓰지 않고** 토큰 파일의 첫 줄에만 둡니다.
+상대 경로는 설치 exe가 있는 폴더 기준입니다.
 INI는 BOM 없이 저장하세요. 값 뒤의 `; 주석`은 설치 프로그램이 무시하므로 사용해도 됩니다.
-토큰 파일이 없는 업그레이드는 기존 설치가 감지되고 기존 `agent.json`이 유효한 경우에만 설정을 유지하고,
-새 설치에서 누락되거나 명령줄 값이 있으면 중단됩니다. 단, 릴리스 빌드에 `UPDATEAGENT_AGENT_TOKEN` secret이
-포함되어 있으면 첫 설치에서 내장 토큰을 사용하므로 외부 토큰 파일 없이도 설치됩니다.
-명시적 토큰 파일은 항상 우선합니다. 업데이트의 재사용/무인 설치는 내장 토큰을 읽지 않고 기존 설정을 유지하며,
-교체 선택 시에만 릴리스 내장 토큰(또는 명시한 외부 토큰 파일)을 사용합니다. 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
+새 설치에서 URL이 누락되면 설치가 중단됩니다. 업데이트에서는 기존 `agent.json` 설정을 유지하며,
+새 URL을 지정하지 않으면 기존 URL을 유지합니다.
 
-`install-agent.cmd`는 관리자 권한을 확인한 뒤 다음을 수행합니다.
-
-1. `agent-token.txt`에 관리자/SYSTEM만 접근 가능하도록 ACL 적용(실패 시 중단)
-2. `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`로 조용히 설치
-3. 같은 폴더의 `agent-install.ini`에서 주소와 토큰 파일 경로를 자동으로 읽음 (**명령줄 인자 없음**)
-4. 성공하면 토큰 파일 즉시 삭제하고 삭제를 확인, 실패하면 재시도 위해 보관(`agent-install.ini`는 유지)
-
-패키지 생성 시 복사되는 토큰 파일에는 관리자/SYSTEM 및 현재 사용자 ACL이 적용되며, ACL 적용 실패는
-패키지 생성을 중단합니다. 설치 전 검증(URL, 토큰, INI)은 기존 설치 제거 전에 수행되므로 실패 시 PC를 변경하지 않습니다.
+`install-agent.cmd`는 관리자 권한을 확인한 뒤 같은 폴더의 `agent-install.ini`에서 주소를 자동으로 읽어
+`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`로 조용히 설치합니다(명령줄 인자 없음).
 설치 실패 시 오류 원인은 `%TEMP%\Setup Log <날짜>.txt`에서 확인하세요.
 
 `deployment-report.json`에는 생성 시각(UTC), 설치 파일 이름·버전·SHA-256, LabManager 주소, 주소 출처
-(`DiscoveryMode`: `explicit`/`discovered`), 사전 점검 결과, PC 수와 각 패키지의 설치 파일/INI/토큰 파일
-SHA-256이 들어갑니다. **토큰 원문은 기록하지 않습니다.**
+(`DiscoveryMode`: `explicit`/`discovered`), 사전 점검 결과, PC 수와 각 패키지의 설치 파일/INI
+SHA-256이 들어갑니다. **비밀값은 기록하지 않습니다.**
 패키지를 복사한 뒤에는 다음 명령으로 파일이 변조되지 않았는지 검증할 수 있습니다. 이 모드는 파일을 쓰지 않습니다.
 
 ```powershell
@@ -332,12 +299,10 @@ SHA-256이 들어갑니다. **토큰 원문은 기록하지 않습니다.**
   방화벽 TCP 5080(Domain/Private)이 열려 있는지 확인하세요. 2xx만 응답하는 다른 서버는 배포 대상이 아닙니다.
 - 학생 PC에 시스템 프록시가 설정돼 있어도 서비스 체크인과 헬스체크는 LAN 주소를 직접 호출합니다.
   프록시 서버가 `/api/health`를 가로채면 위 오류가 날 수 있으므로 프록시 예외 목록을 확인하세요.
-- 고정 내장 토큰은 설치 파일에서 추출 가능하므로 파일럿 검증 후 반드시 교체하세요. 교사 PC 로컬 토큰
-  파일(`%LOCALAPPDATA%\UpdateAgent\secrets`)은 Administrators/SYSTEM/현재 계정만 읽을 수 있어야 합니다.
+- 고정 내장 토큰은 없습니다. LabManager 주소가 패키지 INI/명령줄과 일치하는지 확인하세요.
 
-토큰 파일이 삭제된 뒤 같은 폴더로 업그레이드하려면 `install-agent.cmd /Upgrade`를 실행하세요.
-이 모드는 토큰 파일 검사를 건너뛰고, 기존 설치가 감지되면 `agent.json`을 유지합니다.
-또는 `deploy-agents.ps1`로 새 토큰 파일이 포함된 패키지를 다시 생성하는 방법을 권장합니다.
+같은 폴더로 업그레이드하려면 `install-agent.cmd`를 다시 실행하세요.
+기존 설치가 감지되면 `agent.json`을 유지합니다. 또는 `deploy-agents.ps1`로 패키지를 다시 생성하세요.
 
 IP는 `-LabManagerUrl "http://192.168.0.10:5080"`으로 지정하거나 `-DiscoverLabManager`로 자동 검색하세요.
 교사 PC가 여러 개/0개 검색되면 `-LabManagerUrl`을 명시해야 합니다. 네트워크가 서브넷 간 라우팅으로
@@ -360,7 +325,6 @@ IP는 `-LabManagerUrl "http://192.168.0.10:5080"`으로 지정하거나 `-Discov
 ```powershell
 .\scripts\deploy-agents.ps1 `
   -InventoryCsv ".\inventory.csv" `
-  -AgentTokenFile "$env:TEMP\updateagent-lab\agent-token.txt" `
   -ComputerName STUDENT-01 -ExecuteLocal
 ```
 
@@ -502,7 +466,7 @@ UpdateAgent는 암호를 저장하거나 요청하지 않습니다.
 
 ```powershell
 # 교사 PC: 강제 중단 감사 기록
-Invoke-WebRequest "http://127.0.0.1:5080/api/admin/audit" -Headers @{ "X-Admin-Token" = "<관리자 토큰>" } `
+Invoke-WebRequest "http://127.0.0.1:5080/api/admin/audit" `
   -UseBasicParsing | Select-Object -ExpandProperty Content
 ```
 
@@ -583,6 +547,7 @@ PC별 정책에 같은 필드가 있어도 일괄 시작의 롤아웃 설정으�
 | `RolloutIntervalSeconds` | `0` | 배치 사이 대기 시간(초). `0`이면 예약 배치를 바로 전송 |
 | `MaintenanceWindowStart` | `null` | 유지보수 시작 시각(교사 PC 로컬 `HH:mm`) |
 | `MaintenanceWindowEnd` | `null` | 유지보수 종료 시각(교사 PC 로컬 `HH:mm`) |
+| `MaxPauseHours` | `0` | 일시중지 최대 시간. `0`이면 OS별 최대값(Win11/10 35일, LTSC/Server 30일), 양수는 그 이하로 제한. 초과 시 자동 재개 |
 
 유지보수 시작/종료는 **반드시 함께** 설정하고, 종료 시각은 포함하지 않습니다
 (예: `22:00~06:00`이면 22:00부터 다음 날 05:59까지). 자정을 넘기는 창도 지원합니다.
@@ -591,11 +556,9 @@ PC별 정책에 같은 필드가 있어도 일괄 시작의 롤아웃 설정으�
 거부합니다. 잘못된 배치 크기/간격(음수)도 같은 방식으로 거부하며, 일부 작업만
 생성되지 않습니다.
 
-서버 기본 정책에 적용할 때의 예시입니다. 토큰 **값**은 화면에 출력하거나 파일에
-기록하지 말고 토큰 파일에서 읽어 헤더에만 사용하세요.
+서버 기본 정책에 적용할 때의 예시입니다.
 
 ```powershell
-$adminToken = (Get-Content "<관리자 토큰 파일>" -Raw).Trim()
 $policy = @{
   includeSecurity = $true
   includeCritical = $true
@@ -608,7 +571,6 @@ $policy = @{
 
 Invoke-RestMethod -Method Put `
   -Uri "http://127.0.0.1:5080/api/admin/policy" `
-  -Headers @{ "X-Admin-Token" = $adminToken } `
   -ContentType "application/json" -Body $policy
 ```
 
@@ -660,13 +622,11 @@ Invoke-RestMethod -Method Put `
 같은 전이는 `job_transitions`의 중복 키로 한 번만 저장됩니다. 기록이 없으면
 화면에 `없음`이라고 표시하며, 빈 상태를 실제 상태로 오인하지 않습니다.
 
-기간 리포트는 관리자 토큰이 필요한 `/api/admin/reports/jobs`에서 조회합니다.
+기간 리포트는 `/api/admin/reports/jobs`에서 조회합니다.
 
 ```powershell
-$adminToken = (Get-Content "<관리자 토큰 파일>" -Raw).Trim()
 Invoke-RestMethod `
-  -Uri "http://127.0.0.1:5080/api/admin/reports/jobs?from=2026-11-27T00:00:00Z&to=2026-11-28T00:00:00Z&limit=100" `
-  -Headers @{ "X-Admin-Token" = $adminToken }
+  -Uri "http://127.0.0.1:5080/api/admin/reports/jobs?from=2026-11-27T00:00:00Z&to=2026-11-28T00:00:00Z&limit=100"
 # CSV는 동일 경로에 &format=csv를 붙입니다.
 ```
 
@@ -710,18 +670,20 @@ JSONL 한 줄 이벤트(UTC 시각, 수준, 이벤트명, 작업/에이전트 ID
 토큰 값은 지문·기준선·감사·응답에 포함되지 않습니다. 토큰처럼 보이는 값을 만나면
 원문을 남기지 않고 `확인 불가`로 처리합니다.
 
-변경을 교사가 확인했다면 관리자 토큰으로 기준선을 재설정합니다. 현재 지문이 새
+변경을 교사가 확인했다면 기준선을 재설정합니다. 현재 지문이 새
 기준선이 되고 `설정 변경` 플래그가 해제됩니다. 현재 지문이 확인 불가이면 기준선을
 지우고 다시 확인 불가로 남습니다.
 
 ```powershell
-$adminToken = (Get-Content "<관리자 토큰 파일>" -Raw).Trim()
 Invoke-RestMethod `
   -Uri "http://127.0.0.1:5080/api/admin/agents/<PC ID>/integrity/baseline" `
-  -Method Post -Headers @{ "X-Admin-Token" = $adminToken }
+  -Method Post
 ```
 
-### 8-G. 관리자 토큰 회전 (선택, 옵트인)
+### 8-G. (구) 관리자 토큰 회전 — 현재 없음
+
+> v0.1.54부터 토큰 인증이 제거되어 아래 회전 절차는 과거 기록이며 현재 버전에는 적용되지 않습니다.
+> 아래 JSON/명령은 실행하지 마세요.
 
 자동 회전은 **기본값이 사용 안 함**입니다. 오래된 설치가 업그레이드만으로 90일이 지났다고
 토큰을 바꾸면 교사 대시보드에 저장된 토큰이 갑자기 무효해지므로, 반드시 교사가 명시적으로
@@ -807,7 +769,7 @@ Invoke-RestMethod `
 ### 8-I. 예약 전원 운영
 
 예약 전원은 **기존 체크인 명령 채널**로 배포합니다. 새 포트/서비스/방화벽 규칙은 없습니다.
-모든 API는 관리자 토큰(`X-Admin-Token`)과 감사 로그를 사용합니다.
+모든 API는 무인증이며 감사 로그를 사용합니다. 랩 LAN 밖으로 노출하지 마세요.
 
 ```text
 POST /api/admin/agents/{agentId}/power-schedule        { rules: [...], overwrite: true }
@@ -843,14 +805,11 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 
 ## 9. 보안 주의
 
-- `agent-token.txt`는 **공유 에이전트 토큰**입니다. 배포 폴더와 USB를 보호하고
-  설치 확인 후 반드시 삭제하세요.
-- 설치 exe와 같은 폴더의 `agent-install.ini`에는 토큰 **파일 경로만** 두고, 토큰 값은 별도 파일의
-  첫 줄에만 두세요. 명령줄을 쓰더라도 `/AgentTokenFile`만 사용하고 토큰 값을 명령줄/로그에 남기지 마세요.
+- 앱에는 토큰 인증이 없습니다. 배포 폴더와 USB를 보호하고 LabManager 5080은 랩 LAN에서만 노출하세요.
+- 설치 exe와 같은 폴더의 `agent-install.ini`에는 LabManager URL만 둡니다.
 - 학생이 로컬 관리자이므로 `agent.json`과 서비스 설정을 직접 볼 수 있습니다.
   ACL은 관리자/SYSTEM으로 제한되어 있지만, 관리자 권한 자체는 막을 수 없습니다.
 - 학생 계정 암호는 저장하지 않고, 자동 로그온 설정이나 대시보드 암호 필드를 두지 않습니다.
-- 샘플 토큰/기본 토큰으로 실 배포하지 마세요.
 
 ### 9-A. 서버↔에이전트 경계의 잔여 위험
 
@@ -858,8 +817,8 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 
 | 위험 | 현재 동작 | 운영 완화 |
 |---|---|---|
-| 평문 HTTP | 기본 배포는 `http://<교사-PC>:5080`이며 에이전트 토큰·명령·작업 상태가 LAN에 노출됩니다. 서버는 시작 시 경고를 기록합니다. | 신뢰된 교실 VLAN에서만 TCP 5080을 허용하고, 가능하면 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용합니다. 인터넷에 직접 노출하지 않습니다. |
-| 공유 에이전트 토큰 | 모든 학생 PC가 같은 토큰을 쓰며, 토큰 보유자는 다른 `agentId`를 자기신고할 수 있습니다. 명령 결과 소유자·ID 형식·상한 검증으로 피해를 줄이지만 사칭 자체는 막지 못합니다. | 토큰 파일 ACL을 관리자/SYSTEM으로 제한하고 배포 후 원본을 삭제합니다. 학생 PC를 신뢰할 수 없으면 per-agent 인증서/토큰 도입 전까지 원격 명령을 최소화합니다. |
+| 평문 HTTP | 기본 배포는 `http://<교사-PC>:5080`이며 명령·작업 상태가 LAN에 노출됩니다. 서버는 시작 시 경고를 기록합니다. | 신뢰된 교실 VLAN에서만 TCP 5080을 허용하고, 가능하면 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용합니다. 인터넷에 직접 노출하지 않습니다. |
+| 무인증 API | 모든 학생 PC와 브라우저가 토큰 없이 체크인/관리자 API를 호출할 수 있으며, LAN 내부에서는 다른 `agentId`를 사칭할 수 있습니다. 명령 결과 소유자·ID 형식·상한 검증으로 피해를 줄이지만 사칭 자체는 막지 못합니다. | 5080을 신뢰된 교실 VLAN으로 제한합니다. 학생 PC를 신뢰할 수 없으면 per-agent 인증서/토큰 도입 전까지 원격 명령을 최소화합니다. |
 | `MachineGuid` 복제 | `agentId`는 `MachineGuid`에서 파생됩니다. sysprep 없이 이미지를 복제하면 여러 PC가 같은 ID로 체크인합니다. 서버는 컴퓨터 이름 변경을 감사 로그에 남깁니다. | 이미지 배포 전 `sysprep /generalize`를 실행하거나 복제 후 `MachineGuid`를 새로 생성합니다. 동일 ID가 보이면 감사 로그의 `agent-name-changed`를 확인합니다. |
 | 온라인 판정 90초 vs 재시도 300초 | 서버/대시보드는 90초 동안 체크인이 없으면 오프라인으로 표시하지만, 에이전트 재시도 백오프는 최대 300초입니다. 일시적 네트워크 오류에도 오프라인으로 보일 수 있습니다. | 90초는 “최신” 표시 기준이며 PC 고장으로 단정하지 않습니다. 장시간 오프라인이면 네트워크/서비스 로그를 확인합니다. |
 | 명령 TTL | 즉시 전원 명령 10분, `StartJob` 12시간, 예약 전원은 영속입니다. 장기 오프라인 PC는 즉시성 명령을 놓칠 수 있습니다. | 예약 전원은 desired-state로 다시 발급되고, 즉시 재부팅/종료가 필요하면 PC가 온라인일 때 실행합니다. |

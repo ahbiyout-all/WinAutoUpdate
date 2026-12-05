@@ -18,6 +18,11 @@ public delegate Task<JobSummary?> CancelJobDelegate(
     bool force,
     CancellationToken cancellationToken);
 
+/// <summary>작업 일시중지 대리자.</summary>
+public delegate Task<JobSummary?> PauseJobDelegate(
+    PauseReason reason,
+    CancellationToken cancellationToken);
+
 /// <summary>
 /// 학생용 상태 앱/오버레이의 로컬 시작·중단 요청을 검증한 뒤 서비스의 작업 러너를 실행한다.
 /// 확인 주체는 서버에서 "student"로 고정해 교사 확인으로 위조되지 않게 한다.
@@ -28,6 +33,7 @@ public sealed class LocalUpdateTrigger
 
     private readonly StartJobDelegate _startJob;
     private readonly CancelJobDelegate? _cancelJob;
+    private readonly PauseJobDelegate? _pauseJob;
     private readonly Func<string, string, CancellationToken, Task>? _hideOverlay;
     private readonly ServerPolicyProvider _policies;
     private readonly Func<OsInfo> _getOs;
@@ -39,12 +45,14 @@ public sealed class LocalUpdateTrigger
         ILogger<LocalUpdateTrigger> logger,
         CancelJobDelegate? cancelJob = null,
         Func<string, string, CancellationToken, Task>? hideOverlay = null,
-        Func<OsInfo>? osProvider = null)
+        Func<OsInfo>? osProvider = null,
+        PauseJobDelegate? pauseJob = null)
     {
         _startJob = startJob;
         _policies = policies;
         _logger = logger;
         _cancelJob = cancelJob;
+        _pauseJob = pauseJob;
         _hideOverlay = hideOverlay;
         _getOs = osProvider ?? WindowsOsInfoProvider.GetCurrent;
     }
@@ -55,7 +63,17 @@ public sealed class LocalUpdateTrigger
     {
         if (string.Equals(request.Action, LocalControlActions.CancelUpdate, StringComparison.OrdinalIgnoreCase))
         {
-            return await HandleCancelAsync(cancellationToken).ConfigureAwait(false);
+            return await HandleCancelAsync(force: true, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.RequestCancel, StringComparison.OrdinalIgnoreCase))
+        {
+            return await HandleCancelAsync(force: false, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.PauseUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            return await HandlePauseAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -129,20 +147,23 @@ public sealed class LocalUpdateTrigger
         }
     }
 
-    /// <summary>오버레이 긴급 중단 단축키 요청을 처리한다. 항상 force 중단이며 확인 주체는 student다.</summary>
-    private async Task<LocalControlResponse> HandleCancelAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// 로컬 취소 요청을 처리한다. force=true는 오버레이 긴급 중단이며, false는 CLI의 협력적 취소다.
+    /// 확인 주체는 student다. 긴급 중단만 예약 재부팅까지 지우고 오버레이를 즉시 숨긴다.
+    /// </summary>
+    private async Task<LocalControlResponse> HandleCancelAsync(bool force, CancellationToken cancellationToken)
     {
         if (_cancelJob is null)
         {
             return Fail("이 에이전트에서는 로컬 중단을 사용할 수 없습니다.");
         }
 
-        _logger.LogInformation("오버레이 긴급 중단 요청 수신: by={ConfirmedBy}", ConfirmedBy);
+        _logger.LogInformation("로컬 중단 요청 수신(force={Force}): by={ConfirmedBy}", force, ConfirmedBy);
         try
         {
-            var summary = await _cancelJob(true, cancellationToken).ConfigureAwait(false);
+            var summary = await _cancelJob(force, cancellationToken).ConfigureAwait(false);
 
-            if (summary is not null && _hideOverlay is not null)
+            if (force && summary is not null && _hideOverlay is not null)
             {
                 try
                 {
@@ -162,7 +183,7 @@ public sealed class LocalUpdateTrigger
                 Success = summary is not null,
                 Message = summary is null
                     ? "중단할 작업이 없습니다."
-                    : "업데이트를 긴급 중단했습니다.",
+                    : force ? "업데이트를 긴급 중단했습니다." : "작업을 취소했습니다.",
                 JobId = summary?.JobId,
             };
         }
@@ -173,8 +194,38 @@ public sealed class LocalUpdateTrigger
         catch (Exception ex)
         {
             var errorId = Guid.NewGuid().ToString("N")[..8];
-            _logger.LogError(ex, "오버레이 긴급 중단 처리 실패: {ErrorId}", errorId);
+            _logger.LogError(ex, "로컬 중단 처리 실패(force={Force}): {ErrorId}", force, errorId);
             return Fail("작업을 중단하지 못했습니다.");
+        }
+    }
+
+    /// <summary>CLI의 수동 일시중지 요청을 서비스 러너로 전달한다.</summary>
+    private async Task<LocalControlResponse> HandlePauseAsync(CancellationToken cancellationToken)
+    {
+        if (_pauseJob is null)
+        {
+            return Fail("이 에이전트에서는 로컬 일시중지를 사용할 수 없습니다.");
+        }
+
+        try
+        {
+            var summary = await _pauseJob(PauseReason.Manual, cancellationToken).ConfigureAwait(false);
+            return new LocalControlResponse
+            {
+                Success = summary is not null,
+                Message = summary is null ? "일시중지할 작업이 없습니다." : "일시중지를 요청했습니다.",
+                JobId = summary?.JobId,
+            };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "로컬 일시중지 처리 실패: {ErrorId}", errorId);
+            return Fail("작업을 일시중지하지 못했습니다.");
         }
     }
 

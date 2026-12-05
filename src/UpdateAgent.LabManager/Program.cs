@@ -256,14 +256,29 @@ app.MapGet("/api/admin/live", async (
             // 대기 작업 하나를 취소해서 재사용하므로 하트비트마다 대기가 쌓이지 않는다.
             using var waitTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             waitTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var changed = false;
             try
             {
                 await liveEvents.WaitAsync(version, waitTimeout.Token);
+                changed = true;
             }
             catch (OperationCanceledException)
             {
                 if (cancellationToken.IsCancellationRequested) break;
                 // 타임아웃 = 하트비트. 아래에서 최신 스냅샷을 다시 보낸다.
+            }
+
+            if (changed)
+            {
+                // 체크인 버스트에서는 300ms 안에 온 신호를 한 번의 재구축으로 합친다.
+                try
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
 
@@ -326,6 +341,15 @@ app.MapPut("/api/admin/agents/{agentId}/policy", async (
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
 
+    if (!RolloutConfiguration.TryCreate(request.Policy, out _, out var rolloutErrors))
+    {
+        return Results.BadRequest(new
+        {
+            error = rolloutErrors.FirstOrDefault(),
+            errors = rolloutErrors,
+        });
+    }
+
     var effective = await agentPolicies.SaveAsync(agentId, request.Policy, agent.Agent.Os, cancellationToken);
     await labStore.AddAuditAsync(
         "teacher", "agent-policy", $"{agent.Agent.MachineName}/{agentId}",
@@ -386,7 +410,7 @@ app.MapGet("/api/admin/agents/{agentId}", async (
     var state = await integrity.GetAsync(agentId, cancellationToken);
     return Results.Ok(agent with
     {
-        Integrity = integrity.Evaluate(state, agent.Agent, UtcTimestamps.Now),
+        Integrity = integrity.Evaluate(state, agent.Agent, UtcTimestamps.Now, agent.LastSeen),
     });
 });
 
@@ -418,6 +442,15 @@ app.MapPost("/api/admin/agents/{agentId}/commands", async (
     var payloadJson = request.Payload is { } payload
         ? payload.GetRawText()
         : "{}";
+    if (payloadJson.Length > 64 * 1024)
+    {
+        return Results.BadRequest(new { error = "명령 payload가 너무 큽니다." });
+    }
+
+    if (await labStore.CountPendingCommandsAsync(agentId, cancellationToken) >= 500)
+    {
+        return Results.Conflict(new { error = "대기 중인 명령이 너무 많습니다. 에이전트 체크인을 확인하세요." });
+    }
 
     // 일반 명령 API로 예약 전원을 보내도 전용 API와 같은 desired-state 규칙을 적용한다.
     if (request.Type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule)
@@ -584,23 +617,36 @@ app.MapPost("/api/admin/power/profiles/apply", async (
     });
 
     var issued = 0;
+    var failed = 0;
     foreach (var target in targets)
     {
-        await labStore.SupersedePendingCommandsAsync(
-            target.Agent.AgentId,
-            [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
-            cancellationToken);
-        var command = NewCommand(target.Agent.AgentId, CommandType.ApplyPowerSchedule, payload);
-        await labStore.AddCommandAsync(command, cancellationToken);
-        await labStore.AddAuditAsync(
-            "teacher", "power-profile", target.Agent.MachineName,
-            $"{request.Profile} 프리셋 적용 (규칙 {rules.Count}건)", cancellationToken);
-        issued++;
+        try
+        {
+            await labStore.SupersedePendingCommandsAsync(
+                target.Agent.AgentId,
+                [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
+                cancellationToken);
+            var command = NewCommand(target.Agent.AgentId, CommandType.ApplyPowerSchedule, payload);
+            await labStore.AddCommandAsync(command, cancellationToken);
+            await labStore.AddAuditAsync(
+                "teacher", "power-profile", target.Agent.MachineName,
+                $"{request.Profile} 프리셋 적용 (규칙 {rules.Count}건)", cancellationToken);
+            issued++;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            failed++;
+        }
     }
 
     return Results.Ok(new
     {
         Issued = issued,
+        Failed = failed,
         Rules = rules.Count,
         Skipped = profile.Count - supported.Count,
         Unsupported = unsupported.Count,
@@ -646,9 +692,10 @@ app.MapPost("/api/admin/agents/{agentId}/reboot", async (
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
 
+    var delaySeconds = RebootDelay.Normalize(request.DelaySeconds);
     var payload = UpdateAgentJson.Serialize(new RebootCommandPayload
     {
-        DelaySeconds = request.DelaySeconds,
+        DelaySeconds = delaySeconds,
         Reason = request.Reason,
     });
 
@@ -656,7 +703,7 @@ app.MapPost("/api/admin/agents/{agentId}/reboot", async (
     await labStore.AddCommandAsync(command, cancellationToken);
     await labStore.AddAuditAsync(
         "teacher", "reboot", agent.Agent.MachineName,
-        $"{request.DelaySeconds}초 후 재부팅 명령", cancellationToken);
+        $"{delaySeconds}초 후 재부팅 명령", cancellationToken);
 
     return Results.Ok(command);
 });
@@ -670,9 +717,10 @@ app.MapPost("/api/admin/agents/{agentId}/shutdown", async (
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
 
+    var delaySeconds = RebootDelay.Normalize(request.DelaySeconds);
     var payload = UpdateAgentJson.Serialize(new ShutdownCommandPayload
     {
-        DelaySeconds = request.DelaySeconds,
+        DelaySeconds = delaySeconds,
         Reason = request.Reason,
     });
 
@@ -680,7 +728,7 @@ app.MapPost("/api/admin/agents/{agentId}/shutdown", async (
     await labStore.AddCommandAsync(command, cancellationToken);
     await labStore.AddAuditAsync(
         "teacher", "shutdown", agent.Agent.MachineName,
-        $"{request.DelaySeconds}초 후 종료 명령", cancellationToken);
+        $"{delaySeconds}초 후 종료 명령", cancellationToken);
 
     return Results.Ok(command);
 });
@@ -709,7 +757,7 @@ app.MapPost("/api/admin/agents/update", async (
     UpdateCheckService updateCheck,
     CancellationToken cancellationToken) =>
 {
-    var agentIds = (request.AgentIds ?? [])
+    var agentIds = (request?.AgentIds ?? [])
         .Where(id => !string.IsNullOrWhiteSpace(id))
         .Select(id => id.Trim())
         .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -738,6 +786,26 @@ app.MapPost("/api/admin/agents/update", async (
         return Results.Conflict(new { error = "릴리스에 에이전트 Setup 설치 파일이 없습니다." });
     }
 
+    // 에이전트가 설치 전에 검증하는 계약과 서버 발급 조건을 맞춘다.
+    var assetSegments = Uri.TryCreate(info.AssetUrl, UriKind.Absolute, out var assetUri) && assetUri is not null
+        ? assetUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
+        : [];
+    var expectedAssetName = $"UpdateAgent.Agent-Setup-{VersionGuard.Normalize(info.LatestVersion)}-x64.exe";
+    if (assetUri is null ||
+        !string.Equals(assetUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(assetUri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+        assetSegments.Length < 5 ||
+        !string.Equals(assetSegments[0], UpdateAgentConstants.GitHubOwner, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(assetSegments[1], UpdateAgentConstants.GitHubRepositoryName, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(assetSegments[2], "releases", StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(assetSegments[3], "download", StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(info.AssetName, expectedAssetName, StringComparison.OrdinalIgnoreCase) ||
+        info.AssetSizeBytes is null or <= 0 or > 512L * 1024 * 1024 ||
+        string.IsNullOrWhiteSpace(info.AssetDigest))
+    {
+        return Results.Conflict(new { error = "릴리스 자산이 원격 업데이트 조건을 만족하지 않습니다." });
+    }
+
     var payload = UpdateAgentJson.Serialize(new AgentUpdateCommandPayload
     {
         Version = info.LatestVersion,
@@ -749,6 +817,8 @@ app.MapPost("/api/admin/agents/update", async (
     var results = new List<AgentUpdateResult>();
     foreach (var agentId in agentIds)
     {
+        try
+        {
         var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
         if (agent is null)
         {
@@ -804,6 +874,20 @@ app.MapPost("/api/admin/agents/update", async (
             Message = $"다음 체크인 때 {info.LatestVersion} 설치를 시작합니다.",
             CommandId = command.CommandId,
         });
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            results.Add(new AgentUpdateResult
+            {
+                AgentId = agentId,
+                Status = "skipped",
+                Message = TextGuard.Truncate(ex.Message, TextGuard.MaxAuditTextLength),
+            });
+        }
     }
 
     return Results.Ok(new AgentUpdateResponse
@@ -1077,7 +1161,7 @@ static async Task<IReadOnlyList<AgentRecord>> WithIntegrityAsync(
     foreach (var agent in agents)
     {
         var state = await integrity.GetAsync(agent.Agent.AgentId, cancellationToken);
-        result.Add(agent with { Integrity = integrity.Evaluate(state, agent.Agent, now) });
+        result.Add(agent with { Integrity = integrity.Evaluate(state, agent.Agent, now, agent.LastSeen) });
     }
     return result;
 }

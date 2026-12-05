@@ -23,10 +23,9 @@ internal static class BrowserLauncher
             return false;
         }
 
-        var startInfo = BuildStartInfo(browser, url, width, height);
-
         try
         {
+            var startInfo = BuildStartInfo(browser, url, width, height);
             Process.Start(startInfo);
             return true;
         }

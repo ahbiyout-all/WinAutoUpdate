@@ -4,6 +4,7 @@ using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Guards;
 using UpdateAgent.Service.Comms;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Service.Overlay;
@@ -34,7 +35,15 @@ public sealed class CommandExecutor
     private readonly LinkedList<string> _processed = new();
     private readonly HashSet<string> _processedSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private bool _resultPersistedForCurrentCommand;
     private long _serverOffsetTicks;
+    private int _executionRunning;
+
+    /// <summary>새 명령 결과가 큐에 저장됐을 때 발생한다. Worker는 이를 받아 체크인을 앞당긴다.</summary>
+    public event Action? ResultsReady;
+
+    /// <summary>백그라운드 명령 실행이 진행 중인지 여부.</summary>
+    public bool IsExecuting => Volatile.Read(ref _executionRunning) == 1;
 
     public CommandExecutor(
         UpdateJobRunner runner,
@@ -114,10 +123,18 @@ public sealed class CommandExecutor
     /// 체크인 응답의 서버 시각으로 만료 판정 기준을 보정한다. PC 시계가 앞서거나
     /// 뒤처져도 서버가 발급한 명령의 유효 시간이 왜곡되지 않는다.
     /// </summary>
-    public void UpdateServerTime(DateTimeOffset serverTime) =>
-        Interlocked.Exchange(
-            ref _serverOffsetTicks,
-            (serverTime - DateTimeOffset.Now).Ticks);
+    public void UpdateServerTime(DateTimeOffset serverTime)
+    {
+        var offset = serverTime - DateTimeOffset.Now;
+        var maxOffset = TimeSpan.FromHours(48);
+        if (offset > maxOffset || offset < -maxOffset)
+        {
+            _logger.LogWarning("서버 시각 오프셋이 비정상적이어서 무시합니다: {Offset}", offset);
+            return;
+        }
+
+        Interlocked.Exchange(ref _serverOffsetTicks, offset.Ticks);
+    }
 
     /// <summary>서버 오프셋을 적용한 현재 시각.</summary>
     private DateTimeOffset ServerNow =>
@@ -161,6 +178,39 @@ public sealed class CommandExecutor
             _processed.RemoveFirst();
             _processedSet.Remove(oldest);
         }
+    }
+
+    /// <summary>
+    /// 긴 명령(스캔/업데이트 설치 등)을 체크인 루프와 분리해 백그라운드로 실행한다.
+    /// 이미 실행 중이면 false를 돌려주며, 명령은 서버가 다음 체크인에서 다시 전달한다.
+    /// 이렇게 하지 않으면 실행 중 체크인이 멈춰 서버가 에이전트를 오프라인으로 본다.
+    /// </summary>
+    public bool TryQueueExecution(IReadOnlyList<AgentCommand> commands, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(commands);
+        if (commands.Count == 0) return false;
+        if (Interlocked.Exchange(ref _executionRunning, 1) == 1) return false;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ExecuteAsync(commands, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // 서비스 종료 중단은 정상 흐름이다.
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "백그라운드 명령 실행 실패");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _executionRunning, 0);
+            }
+        });
+        return true;
     }
 
     public async Task ExecuteAsync(
@@ -221,7 +271,15 @@ public sealed class CommandExecutor
                 result = Fail(command, $"명령 실행 중 오류: {ex.Message}");
             }
 
-            await AddResultAsync(result, cancellationToken);
+            if (_resultPersistedForCurrentCommand)
+            {
+                _resultPersistedForCurrentCommand = false;
+            }
+            else
+            {
+                await AddResultAsync(result, cancellationToken);
+            }
+
             RememberCommand(command.CommandId);
             await PersistProcessedAsync(cancellationToken);
         }
@@ -416,7 +474,11 @@ public sealed class CommandExecutor
                     using var installer = AgentUpdateInstaller.StartInstaller(installerPath, options?.LabManagerUrl);
                     _logger.LogInformation(
                         "에이전트 업데이트 설치 시작: {Version} ({Path})", payload.Version, installerPath);
-                    return Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
+                    var ok = Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
+                    // 설치 프로그램이 서비스를 멈추기 전에 결과를 먼저 확정한다.
+                    await AddResultAsync(ok, cancellationToken);
+                    _resultPersistedForCurrentCommand = true;
+                    return ok;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -493,6 +555,9 @@ public sealed class CommandExecutor
         {
             _gate.Release();
         }
+
+        try { ResultsReady?.Invoke(); }
+        catch { /* 구독자 오류는 결과 저장에 영향을 주지 않는다. */ }
     }
 
     /// <summary>

@@ -83,6 +83,13 @@ internal static class JobStateGuard
         return merged with
         {
             // 작업 요약도 에이전트 입력이다. 대시보드/DB/감사에 저장하기 전에 길이를 제한한다.
+            ProgressPercent = Math.Clamp(merged.ProgressPercent, 0, 100),
+            TotalItems = Math.Max(0, merged.TotalItems),
+            CompletedItems = Math.Max(0, merged.CompletedItems),
+            InstalledItems = Math.Max(0, merged.InstalledItems),
+            FailedItems = Math.Max(0, merged.FailedItems),
+            RebootCount = Math.Max(0, merged.RebootCount),
+            PassesWithoutProgress = Math.Max(0, merged.PassesWithoutProgress),
             AgentName = TextGuard.Truncate(merged.AgentName, TextGuard.MaxLabelLength),
             Phase = TextGuard.Truncate(merged.Phase, TextGuard.MaxLabelLength),
             Message = TextGuard.Truncate(merged.Message, TextGuard.MaxAuditTextLength),

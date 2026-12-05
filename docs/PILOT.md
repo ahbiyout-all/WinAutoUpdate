@@ -13,24 +13,16 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 ## 0-A. 실 PC 현장 체크리스트 (교사 PC 설치 검증)
 
 아래 항목은 1대 파일럿을 시작하기 **전에** 교사 PC에서 확인합니다.
-토큰 원문은 화면에 출력하지 않고, 토큰 파일 경로만 명령에 사용합니다.
+앱에는 토큰 인증이 없으므로 LabManager는 랩 LAN에서만 노출해야 합니다.
 `50대 부하 리허설`은 [`DEPLOYMENT.md`](DEPLOYMENT.md)의 런북을 따르며,
 이 체크리스트를 대신하지 않습니다(합성 트래픽이므로 실 PC 증적이 아님).
 
 - [ ] **설치 관리자 실행**: `UpdateAgent.LabManager-Setup-<버전>-x64.exe`를 관리자 권한으로 설치했다.
 - [ ] **참조 도구 미설치**: 설치 폴더에 `powercontroller` 폴더가 없고, 9988/9985/9986 방화벽 규칙도 없다.
-- [ ] **토큰 교체**: 기본값/샘플 토큰이 남아 있지 않다. 실제 토큰은 파일의 첫 줄에만 두고 경로로 전달했다.
+- [ ] **무인증 경계 확인**: LabManager 5080 인바운드가 랩 LAN에만 허용되는지 확인했다.
 
   ```powershell
-  .\scripts\configure-labmanager.ps1 `
-    -AdminTokenFile "<admin-token.txt 경로>" `
-    -AgentTokenFile "<agent-token.txt 경로>" `
-    -ListenUrl "http://0.0.0.0:5080"
-
-  # 토큰 값은 출력하지 않고 플레이스홀더만 검사한다.
-  Select-String -LiteralPath 'C:\Program Files\UpdateAgent\LabManager\appsettings.json' `
-    -Pattern 'change-me-|sample-.*-replace-before-pilot'
-  # 기대 결과: 출력 없음
+  .\scripts\configure-labmanager.ps1 -ListenUrl "http://0.0.0.0:5080"
   ```
 
 - [ ] **ACL 제한**: 실제 토큰이 들어 있는 `appsettings.json`은 Administrators, SYSTEM, 설치를 실행한 교사 계정만 읽을 수 있다.
@@ -182,32 +174,30 @@ publish\cli
 .\scripts\build-msi.ps1 -FrameworkDependent
 
 # 배포 시에도 같은 스위치를 전달합니다.
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -FrameworkDependent
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -FrameworkDependent
 ```
 
 확인: `artifacts\inno\build-info.json` 또는 `artifacts\msi\build-info.json`의
 `selfContained:false`와 `runtimeMode`, 실측 크기, `deployment-report.json`의
-`RuntimeMode`를 확인합니다. 런타임이 패키지에 없고, 토큰·URL·설정 파일 처리와
-방화벽 규칙은 바뀌지 않습니다. 스위치 없이 경량 게시물을 쓰면 중단됩니다.
+`RuntimeMode`를 확인합니다. 런타임이 패키지에 없고, URL·설정 파일 처리와
+방화벽 규칙은 바뀌지 않습니다. 앱 토큰 인증은 없어 별도 토큰 설정이나 주입
+절차가 없습니다. 스위치 없이 경량 게시물을 쓰면 중단됩니다.
 
 > **주의:** `publish.ps1`을 다시 실행하면 `publish\labmanager\appsettings.json`과
 > `publish\agent\service\appsettings.json`이 기본값으로 돌아갑니다.
 > 권장 방식인 Inno Setup을 쓴다면 게시 후 `build-inno.ps1`로 설치 파일을 다시 만들고
 > `configure-labmanager.ps1` / 학생 PC 설치를 다시 수행하세요. 레거시 `install-service.ps1`은
 > 스크립트 설치를 유지할 때만 사용합니다. MSI를 쓴다면 `publish.ps1` 직후 `build-msi.ps1`을 다시 실행합니다.
-> 이미 설정한 토큰을 잃지 않도록 파일럿 중에는 게시를 반복하지 않는 것이 좋습니다.
+> 이미 설정한 서버 주소를 잃지 않도록 파일럿 중에는 게시를 반복하지 않는 것이 좋습니다.
 
 ## 3. 교사 PC 설정 및 LabManager 실행
 
 `publish\labmanager`, `scripts` 폴더를 교사 PC로 복사합니다. 아래 명령은 복사한 폴더 기준입니다.
 
-### 3-1. 토큰/주소 설정
+### 3-1. 주소 설정
 
 ```powershell
-.\scripts\configure-labmanager.ps1 `
-  -AdminTokenFile "<admin-token.txt 경로>" `
-  -AgentTokenFile "<agent-token.txt 경로>" `
-  -ListenUrl "http://0.0.0.0:5080"
+.\scripts\configure-labmanager.ps1 -ListenUrl "http://0.0.0.0:5080"
 ```
 
 ### 3-2. 방화벽 허용 (관리자 PowerShell)
@@ -245,7 +235,7 @@ Set-Location .\publish\labmanager
 - 런처가 서버가 없으면 `UpdateAgent.LabManager.exe --headless`를 자동 시작합니다.
 - Edge를 우선 감지하고, 없으면 Chrome을 찾아 주소창/툴바 없는 `--app=` 창을 엽니다.
 - 전용 프로필: `%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`
-- 관리자 토큰은 해당 프로필의 `localStorage` 키 `ua_admin_token`에 저장됩니다.
+- 앱에는 토큰 인증이 없으므로 대시보드 로그인/토큰 입력은 없습니다.
 - 업데이트 알림 닫기 상태는 `sessionStorage` 키 `ua_dismissed_update_version`에 저장됩니다.
 - **앱 모드 창을 닫아도 서버는 계속 실행**되어 학생 PC 체크인을 유지합니다.
   서버를 종료하려면 `UpdateAgent.LabManager.exe` 프로세스를 별도로 종료하세요.
@@ -254,17 +244,13 @@ Set-Location .\publish\labmanager
 - 데이터: `%PROGRAMDATA%\UpdateAgent\LabManager\labmanager.db`
 - 로그: `%PROGRAMDATA%\UpdateAgent\LabManager\logs\`
 
-대시보드 우측 상단의 **토큰** 버튼을 누르면 3-1에서 준비한 실제 관리자 토큰을 입력하세요.
-샘플 값은 화면에 표시되지 않습니다. 같은 창의 **서버 토큰 변경**에서 토큰을 교체하면
-변경은 재시작 없이 즉시 적용되고 브라우저 localStorage도 새 값으로 갱신되며,
-이전 토큰은 바로 거부됩니다. 서버만 띄우려면 `.\UpdateAgent.LabManager.exe`를 직접 실행해도 됩니다.
+서버만 띄우려면 `.\UpdateAgent.LabManager.exe`를 직접 실행해도 됩니다.
 
 ### 3-5. 실시간 작업 현황 모니터 열기
 
 - 대시보드 우측 상단의 **작업 현황 모니터** 버튼을 누르면 전용 모니터 창(`http://localhost:5080/monitor.html`)이
   별도로 열립니다. 대시보드는 그대로 남아 있으므로 작업 제어와 현황 관찰을 동시에 할 수 있습니다.
-- 같은 브라우저 프로필을 사용하므로 `ua_admin_token`이 공유됩니다. 새 창에 토큰 입력창이 나타나면
-  대시보드에서 저장한 토큰과 같은 값을 저장하세요.
+- 같은 브라우저 프로필을 사용하므로 필터 상태가 공유됩니다. 별도 로그인/토큰 입력은 없습니다.
 - 모니터는 SSE 스트림(`GET /api/admin/live`)으로 체크인·작업 변경을 즉시 반영하고, 변경이 없어도
   15초마다 최신 상태를 다시 받습니다. 상단의 연결 상태가 **실시간 연결**이면 정상입니다.
 - 전용 바로가기를 만들려면 대상에 `UpdateAgent.LabManager.Desktop.exe --monitor`를 지정합니다.
@@ -311,16 +297,16 @@ v0.1.47 배포 스크립트를 쓰면 IP를 직접 입력하거나 자동 검색
 
 ```powershell
 # 같은 서브넷에서 TCP 5080 헬스체크로 교사 PC 검색
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -DiscoverLabManager
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -DiscoverLabManager
 
 # IP를 직접 지정
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -LabManagerUrl "http://192.168.0.10:5080"
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -LabManagerUrl "http://192.168.0.10:5080"
 ```
 
-- 토큰 값은 설정 파일에 쓰지 않고 `AgentTokenFile`이 가리키는 파일의 첫 줄에만 둡니다.
+- 토큰 설정은 없습니다. 패키지 INI에는 LabManager URL만 기록합니다.
 - 대화형 설치에서는 **LabManager 서버 주소** 화면에 INI의 IP가 표시되고 필요하면 수정할 수 있습니다(v0.1.50).
   수정한 값이 명령줄/INI보다 우선하며, 입력란을 비우면 설치가 중단됩니다. 무인 설치에서는 화면을 건너뜁니다.
-- 명령줄 `/LabManagerUrl`, `/AgentTokenFile`도 계속 지원하지만 배포에는 INI를 권장합니다.
+- 명령줄 `/LabManagerUrl`도 지원하지만 배포에는 INI를 권장합니다.
 - 기존 Inno 설치가 있으면 무인 설치에서는 자동으로 제거 후 설치합니다.
 - `%ProgramData%\UpdateAgent\agent.json`과 로그/데이터는 업그레이드 후에도 유지됩니다.
 - 방화벽 규칙은 학생 PC에 새로 등록되지 않고, `UpdateAgent` 그룹의 이전 규칙만 제거됩니다.
@@ -590,10 +576,10 @@ DRY RUN에서는 실제 다운로드/설치/재부팅 없이 작업 흐름만 �
 
 ### 보안/운영
 
-- [ ] 잘못된 에이전트 토큰으로 체크인 시 401
-- [ ] 잘못된 관리자 토큰으로 관리 API 접근 시 401
-- [ ] 대시보드 토큰 창에 샘플 값이 표시되지 않고 실제 토큰 입력으로 로그인 가능
-- [ ] 서버 토큰 변경 후 기존 토큰은 401, 새 토큰은 200 (재시작 없이 적용, localStorage 갱신 확인)
+- [ ] 모든 API가 무인증임을 확인하고, 5080이 랩 LAN 밖에서 닿지 않는지 확인
+- [ ] 대시보드/모니터에 로그인·토큰 입력 없이 바로 열리는지 확인
+- [ ] (선택) 대시보드 **에이전트 업데이트**로 명령 발급 후 다음 체크인에서 설치 시작과 새 버전 보고 확인
+- [ ] (선택) 작업 일시중지 후 OS별 최대 기간 경과 시 자동 재개 확인 (기간을 짧게 둔 정책으로 축소 검증 가능)
 - [ ] 감사 로그에 `job-start`, `job-state`, `command-ok`, `job-failed` 기록
 - [ ] 서비스 재시작 후에도 진행 중 작업이 재개됨
 - [ ] (선택) Wake-on-LAN으로 PC 부팅
@@ -618,7 +604,7 @@ DRY RUN에서는 실제 다운로드/설치/재부팅 없이 작업 흐름만 �
 | Maestro | 마커 검증 통과, 앱이 Maestro 설정을 변경하지 않음 |
 | 오버레이 | 표시/진행률/해제 정상, Ctrl+Alt+Del 제외 |
 | 관측성 | 작업 상세, 사전 점검, 감사 로그, 서비스 로그 확보 |
-| 보안 | 토큰 오류 시 401, 설정 파일 ACL 제한 |
+| 보안 | 무인증 LAN 전제에서 5080이 랩 밖으로 노출되지 않음, 설정 파일 ACL 제한 |
 
 ## 11. 실패 시 롤백
 

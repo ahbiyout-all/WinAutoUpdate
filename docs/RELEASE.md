@@ -17,7 +17,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.53</Version>
+<Version>0.1.61</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.
@@ -41,7 +41,7 @@
 | `installer\InnoSetup\UpdateAgent.LabManager.iss` | `#define AppVersion` |
 | `installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer.wixproj` | `ProductVersion` |
 
-버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.53`).
+버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.61`).
 `0.1.0-beta` 같은 접두/접미사는 릴리스 파일 이름과 Inno `VersionInfoVersion`을 깨뜨리므로 사용하지 않습니다.
 
 ## 2. 릴리스 흐름
@@ -74,20 +74,9 @@ LabManager는 30분마다(강제 확인 시 즉시) GitHub Releases API를 조�
 - .NET SDK 10
 - Inno Setup 6 (`ISCC.exe`)
 - GitHub 인증: `gh auth login` 또는 Git Credential Manager
-- 첫 설치용 토큰을 설치 exe에 넣으려면 저장소 Settings → Secrets and variables → Actions에
-  `UPDATEAGENT_AGENT_TOKEN`, `UPDATEAGENT_LABMANAGER_ADMIN_TOKEN`,
-  `UPDATEAGENT_LABMANAGER_AGENT_TOKEN`을 등록합니다.
-  - LabManager 두 값(`ADMIN`, `AGENT`)은 **반드시 함께** 등록합니다. LabManager Inno 첫 설치에는
-    외부 토큰 파일 옵션이 없으므로, 값이 없으면 설치가 중단됩니다.
-  - `UPDATEAGENT_AGENT_TOKEN`과 `UPDATEAGENT_LABMANAGER_AGENT_TOKEN`은 **첫 줄이 같은 값**이어야 합니다.
-    두 값이 모두 설정되면 워크플로가 첫 줄(공백/앞의 BOM 제거) 일치 여부를 자동 검증하고,
-    다르면 릴리스를 중단합니다.
-  - LabManager의 `UPDATEAGENT_LABMANAGER_ADMIN_TOKEN`과 `UPDATEAGENT_LABMANAGER_AGENT_TOKEN`은
-    **서로 다른 값**이어야 합니다. 같으면 서버가 시작을 거부하므로 빌드·워크플로·서버가 이를 검증합니다.
-  - 각 시크릿의 **첫 줄만** 설치 exe에 내장됩니다. 비어 있거나 `change-me-*`,
-    `sample-*-replace-before-pilot`, 8자 미만이면 빌드가 중단됩니다(fail-closed).
-  - 시크릿을 등록하지 않으면 Agent는 배포 시 외부 `AgentTokenFile`을 지정할 수 있지만,
-    LabManager는 게시(publish) 후 `configure-labmanager.ps1`로 설정하거나 시크릿을 넣어 다시 빌드해야 합니다.
+- 앱 토큰 인증은 없습니다(v0.1.54~). 설치 파일에 토큰을 내장하지 않으므로
+  `UPDATEAGENT_*_TOKEN` 같은 토큰 secret을 등록하지 않습니다.
+  LabManager 주소만 설치 시점에 전달하면 됩니다.
 - 서명 빌드는 인증서를 **CI secret 또는 로컬 인증서 저장소에서만** 가져옵니다.
   지문은 `UPDATEAGENT_SIGN_THUMBPRINT`(또는 `-CertificateThumbprint`)로,
   비밀번호는 CI secret/로컬 저장소로 전달하며 **저장소·스크립트·릴리스 노트에
@@ -104,7 +93,7 @@ LabManager는 30분마다(강제 확인 시 즉시) GitHub Releases API를 조�
 > 이력이므로 기계적으로 바꾸지 않습니다. 버전 테스트는 단일 소스에서 값을 읽으므로 수정이 필요 없습니다.
 
 ```powershell
-# 패치 버전 올림: 0.1.52 -> 0.1.53 (항상 +1)
+# 패치 버전 올림: 0.1.60 -> 0.1.61 (항상 +1)
 .\scripts\github-push.ps1 -Bump patch -Message "Fix firewall rule cleanup"
 
 # 마이너/메이저
@@ -218,7 +207,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 ## 6. 태그와 릴리스 규칙
 
-- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.53`)
+- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.61`)
 - 태그와 `Directory.Build.props` 버전은 **반드시 같아야** 합니다.
 - 같은 버전으로 다시 릴리스하지 않습니다. 수정은 Build 번호를 올립니다.
 - 릴리스 노트에는 최소한 아래를 포함합니다.
@@ -244,15 +233,25 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
    - 링크는 `target="_blank"`로 열려 기본 브라우저 창/탭에서 표시됩니다.
 4. 사용자가 `나중에`를 누르면 해당 버전은 세션 저장소에 기록되어 다시 표시하지 않습니다.
 5. 30분마다 다시 확인하며, 상단 버전 배지를 누르면 즉시 강제 확인할 수 있습니다.
+   서버 캐시는 성공 결과를 10분, 실패 결과를 1분간 유지합니다. 강제 확인은 캐시를 우회합니다.
 
 업데이트 확인은 **읽기 전용**입니다. 자동으로 설치 파일을 내려받아 실행하지 않으며,
 교사가 다운로드 버튼을 눌러 설치 파일을 받은 뒤 직접 실행합니다.
+
+### 원격 에이전트 업데이트
+
+대시보드에서 PC를 선택해 최신 에이전트 설치 파일로 원격 업데이트를 시작할 수 있습니다
+(`POST /api/admin/agents/update`, 명령 타입 `UpdateAgent`).
+서버는 최신 릴리스 자산을 검증해 에이전트에 설치 파일 URL과 SHA-256을 전달하고,
+에이전트는 저장소(`ahbiyout-all/WinAutoUpdate`)·크기·해시를 검증한 뒤에만 무인 설치를 실행합니다.
+설치 시 기존 LabManager URL 설정은 보존됩니다. 이 명령을 지원하지 않는 구버전 에이전트에는
+서버가 발급하지 않으므로, 먼저 설치 파일로 한 번 수동 설치해야 합니다.
 
 ## 8. 문제 해결
 
 | 증상 | 원인 | 해결 |
 |---|---|---|
-| 대시보드에 업데이트가 안 뜸 | 저장소가 비공개 | 공개 저장소로 전환하거나 API 토큰 지원 추가(2단계) |
+| 대시보드에 업데이트가 안 뜸 | 저장소가 비공개라 인증 없이 조회 불가 | 저장소를 공개로 전환하거나 공개 미러에서 확인 |
 | "확인 실패"만 표시 | 네트워크/프록시/GitHub API 차단 | 교사 PC에서 `https://api.github.com` 접속 확인 |
 | 최신 버전인데 팝업이 뜸 | `Directory.Build.props` 버전이 태그보다 낮음 | 버전을 올리고 새 태그로 릴리스 |
 | `.msi`가 다운로드됨 | 릴리스에 `*Setup*.exe`가 없음 | Inno Setup 설치 파일을 릴리스에 첨부 |
@@ -287,13 +286,9 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
       (저장소·로그·릴리스 노트에 지문/비밀번호 없음)
 - [ ] `scripts\build-inno.ps1`로 두 설치 파일 생성
 - [ ] `scripts\build-msi.ps1`로 MSI 생성(필요 시)
-- [ ] `artifacts\inno\build-info.json`의 `containsSecrets`가 의도와 일치하는가
-      (시크릿 미설정 시 `false`, 위 3개 시크릿을 설정한 파일럿 빌드는 `true`이며 expected secrets 3개만 포함)
-- [ ] 두 에이전트 토큰 시크릿(`UPDATEAGENT_AGENT_TOKEN`, `UPDATEAGENT_LABMANAGER_AGENT_TOKEN`)이 모두 설정된 경우 첫 줄이 같은가
-      (다르면 워크플로가 중단해야 함)
-- [ ] LabManager 관리자/에이전트 토큰이 서로 다른가 (같으면 빌드/워크플로/서버가 거부해야 함)
-- [ ] 내장 토큰 첫 줄이 8자 이상이고 기본값/샘플이 아니며, 시크릿 값이 로그·리포트·명령줄에 없는가
-- [ ] 명시한 토큰 파일이 비어 있을 때 환경 변수로 폴백하지 않고 설치/배포가 중단되는가
+- [ ] `artifacts\inno\build-info.json`의 `containsSecrets`가 `false`인가
+      (앱 토큰 인증이 없어 설치 파일에 토큰을 내장하지 않는다)
+- [ ] 설치 파일·릴리스 노트·로그에 토큰 같은 비밀값이 포함되지 않았는가
 - [ ] `-DryRun`이 git config를 포함한 git 설정을 변경하지 않는가
 - [ ] 릴리스 노트의 주요 변경 사항이 이전 태그 이후 커밋 제목에서 생성되었는가 (제품 범위 불변 문구는 예외)
 - [ ] 릴리스 존재 확인이 태그 직접 조회로 이루어지는가

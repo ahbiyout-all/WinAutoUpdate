@@ -401,9 +401,9 @@ UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 
 | LabManager | `UpdateAgent LabManager` | 인바운드 TCP 5080(포트 규칙) | Domain/Private |
 | LabManager | `UpdateAgent LabManager <버전>` | 동일 | Domain/Private |
 
-- LabManager는 프로그램 경로가 아니라 **TCP 포트 규칙**으로 등록합니다. 인스톨러와
-  `scripts\allow-labmanager.ps1` 모두 설치된 `appsettings.json`의 `Urls`/`ListenUrl`에서
-  포트를 읽되 없으면 5080을 사용합니다. Public 프로필은 차단 상태로 유지합니다.
+- LabManager는 프로그램 경로가 아니라 **TCP 포트 규칙**으로 등록합니다. 인스톨러는
+  TCP 5080 규칙을 등록하고, `scripts\allow-labmanager.ps1`은 설치된 `appsettings.json`의
+  `Urls`/`ListenUrl`에서 포트를 읽어 규칙을 갱신합니다. Public 프로필은 차단 상태로 유지합니다.
 - 설치 후 포트를 변경했다면 `scripts\allow-labmanager.ps1`을 다시 실행해 규칙을 갱신하세요.
 - 교사 PC에 새로 등록하는 규칙은 그룹(`UpdateAgent LabManager`)으로 묶습니다.
 - 설치/업그레이드 시 그룹 단위로 이전 규칙을 먼저 삭제하므로, 이전 버전의
@@ -426,11 +426,13 @@ UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 
 검증 항목:
 
 - 위 패턴이 하나라도 남아 있으면 오류.
-- Agent 필수 파일: `Service\UpdateAgent.Service.exe`, `Service\appsettings.json`,
-  `SessionHelper\UpdateAgent.SessionHelper.exe`, `Desktop\UpdateAgent.Agent.Desktop.exe`,
-  `Cli\UpdateAgent.Cli.exe`
+- Agent 필수 파일: `Service\UpdateAgent.Service.exe`, `Service\UpdateAgent.Guards.dll`,
+  `Service\appsettings.json`, `SessionHelper\UpdateAgent.SessionHelper.exe`,
+  `Desktop\UpdateAgent.Agent.Desktop.exe`, `Tray\UpdateAgent.Tray.exe`,
+  `Tray\UpdateAgent.Agent.ico`, `Cli\UpdateAgent.Cli.exe`
 - LabManager 필수 파일: `UpdateAgent.LabManager.exe`, `UpdateAgent.LabManager.Desktop.exe`,
-  `wwwroot\index.html`, `appsettings.json`
+  `wwwroot\index.html`, `appsettings.json`, `Tray\UpdateAgent.Tray.exe`,
+  `Tray\UpdateAgent.LabManager.ico`
 
 최근 빌드 기준 포함 파일(WPF 런타임/리소스 포함으로 크기 증가):
 
@@ -480,8 +482,8 @@ UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 
 # 게시 폴더가 없으면 이 한 줄이 publish.ps1 -FrameworkDependent까지 실행합니다.
 .\scripts\build-inno.ps1 -FrameworkDependent
 
-# 배포 패키지에도 같은 옵트인을 전달합니다(토큰은 파일로만 전달).
-.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -UseEmbeddedToken -FrameworkDependent
+# 배포 패키지에도 같은 옵트인을 전달합니다.
+.\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -FrameworkDependent
 ```
 
 확인 방법:

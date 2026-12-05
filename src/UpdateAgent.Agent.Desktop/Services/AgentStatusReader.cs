@@ -39,7 +39,7 @@ public sealed class AgentStatusReader
         IReadOnlyList<JobSummary> recent = [];
         string? error = null;
         var agentId = "unknown";
-        var serviceStatus = ReadServiceStatus();
+        var serviceStatus = await ReadServiceStatusAsync(cancellationToken).ConfigureAwait(false);
         // 서비스가 멈춰 있으면 파이프 연결을 시도하지 않는다(불필요한 3초 대기 방지).
         var connection = serviceStatus == RunningLabel
             ? await ReadConnectionAsync(cancellationToken).ConfigureAwait(false)
@@ -95,7 +95,7 @@ public sealed class AgentStatusReader
         }
     }
 
-    private static string ReadServiceStatus()
+    private static async Task<string> ReadServiceStatusAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -111,10 +111,28 @@ public sealed class AgentStatusReader
             using var process = Process.Start(startInfo);
             if (process is null) return "확인 불가";
 
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit();
-
-            return ResolveServiceStatus(output, process.ExitCode);
+            // sc.exe가 멈추면 상태 조회 전체가 막히므로 짧은 시간 제한을 둔다.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            try
+            {
+                var output = await process.StandardOutput.ReadToEndAsync(timeout.Token).ConfigureAwait(false);
+                await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+                return ResolveServiceStatus(output, process.ExitCode);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(); } catch { /* 이미 종료됐으면 무시한다. */ }
+                return "확인 불가";
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch
         {

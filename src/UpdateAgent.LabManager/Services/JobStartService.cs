@@ -81,6 +81,7 @@ public sealed class JobStartService
         var targets = request.AgentIds
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var confirmedBy = TextGuard.Truncate(request.ConfirmedBy, TextGuard.MaxLabelLength);
         var batchCount = rollout.BatchCount(targets.Count);
 
         // 오버플로로 일부 작업만 생성되는 것을 막기 위해 모든 예약 시각을 먼저 계산한다.
@@ -109,6 +110,8 @@ public sealed class JobStartService
         for (var i = 0; i < targets.Count; i++)
         {
             var agentId = targets[i];
+            try
+            {
             var agent = await _store.GetAgentAsync(agentId, cancellationToken);
             if (agent is null)
             {
@@ -183,7 +186,7 @@ public sealed class JobStartService
                 JobId = jobId,
                 ProtectionSuspendedConfirmed = request.MaestroConfirmed,
                 ProtectionSuspendedConfirmedAt = request.MaestroConfirmed ? utcNow : null,
-                ConfirmedBy = request.MaestroConfirmed ? request.ConfirmedBy : null,
+                ConfirmedBy = request.MaestroConfirmed ? confirmedBy : null,
                 RequiresManualConfirmation = policy.RequireMaestroManualConfirmation,
             }, cancellationToken);
 
@@ -192,7 +195,7 @@ public sealed class JobStartService
                 JobId = jobId,
                 Policy = policy,
                 MaestroConfirmed = request.MaestroConfirmed,
-                ConfirmedBy = request.ConfirmedBy,
+                ConfirmedBy = confirmedBy,
                 CorrelationId = correlationId,
             });
 
@@ -257,6 +260,15 @@ public sealed class JobStartService
             jobCorrelations.Add(new JobCorrelation(jobId, correlationId));
             _observability?.Write(new ObservabilityEvent(
                 UtcTimestamps.Now, "Information", "job-created", jobId, agentId, correlationId));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{agentId}: {TextGuard.Truncate(ex.Message, TextGuard.MaxAuditTextLength)}");
+            }
         }
 
         var pendingBatches = scheduledBatchIndexes.Count;

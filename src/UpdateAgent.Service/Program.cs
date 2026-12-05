@@ -123,7 +123,9 @@ try
             sp.GetRequiredService<ServerPolicyProvider>(),
             sp.GetRequiredService<ILogger<LocalUpdateTrigger>>(),
             (force, ct) => runner.CancelAsync(force, ct),
-            (notice, jobId, ct) => overlay.HideAsync(notice, jobId, ct));
+            (notice, jobId, ct) => overlay.HideAsync(notice, jobId, ct),
+            null,
+            (reason, ct) => runner.PauseAsync(reason, ct));
         return new LocalControlPipeServer((request, ct) =>
         {
             if (string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase))

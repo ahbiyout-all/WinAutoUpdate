@@ -412,6 +412,61 @@ public class PowerScheduleIntegrationTests
     }
 
     [Fact]
+    public void Store_Merge_AppliesIsActiveToggleOnlyChange()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var store = new PowerScheduleStore(Path.Combine(directory, "power-schedule.json"));
+            var rule = Rule("shutdown");
+            rule.Id = "toggle-rule";
+            Assert.True(store.TryApply([rule], true, out var added));
+            Assert.Equal(1, added);
+            Assert.True(store.MarkExecuted("toggle-rule", false, "2026-11-30 18:30"));
+
+            var disabled = Rule("shutdown");
+            disabled.Id = "toggle-rule";
+            disabled.IsActive = false;
+            Assert.True(store.TryApply([disabled], false, out var toggleChanged));
+            Assert.Equal(1, toggleChanged);
+            var stored = Assert.Single(store.Rules);
+            Assert.False(stored.IsActive);
+            // 토글만으로는 이미 발화한 슬롯을 지우지 않는다(같은 슬롯 중복 실행 방지).
+            Assert.Equal("2026-11-30 18:30", stored.FiredSlot);
+
+            var enabled = Rule("shutdown");
+            enabled.Id = "toggle-rule";
+            Assert.True(store.TryApply([enabled], false, out var reenabled));
+            Assert.Equal(1, reenabled);
+            Assert.True(Assert.Single(store.Rules).IsActive);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void Store_ScheduleChangeClearsFiredSlot()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var store = new PowerScheduleStore(Path.Combine(directory, "power-schedule.json"));
+            var rule = Rule("shutdown");
+            rule.Id = "slot-rule";
+            rule.Time = "18:30";
+            Assert.True(store.TryApply([rule], true, out _));
+            Assert.True(store.MarkExecuted("slot-rule", false, "2026-11-30 18:30"));
+
+            var moved = Rule("shutdown");
+            moved.Id = "slot-rule";
+            moved.Time = "19:00";
+            Assert.True(store.TryApply([moved], false, out var changed));
+            Assert.Equal(1, changed);
+            Assert.Equal("", Assert.Single(store.Rules).FiredSlot);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public void Store_Changed_Interval_Phase_Clears_Previous_Slot()
     {
         var directory = NewDirectory();

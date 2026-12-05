@@ -8,6 +8,12 @@ public static class LocalControlActions
     /// <summary>오버레이 긴급 중단 단축키가 서비스에 보내는 요청.</summary>
     public const string CancelUpdate = "cancel-update";
 
+    /// <summary>CLI가 서비스 러너에 협력적 취소를 요청할 때 사용하는 액션(예약 재부팅까지 지우는 강제 중단과 구분).</summary>
+    public const string RequestCancel = "request-cancel";
+
+    /// <summary>CLI가 서비스 러너에 수동 일시중지를 요청할 때 사용하는 액션.</summary>
+    public const string PauseUpdate = "pause-update";
+
     /// <summary>상태 앱/트레이가 LabManager 연결 상태를 조회하는 읽기 전용 요청.</summary>
     public const string GetStatus = "get-status";
 
@@ -50,13 +56,19 @@ public static class LabManagerConnectionResolver
         bool hasConfiguredUrl,
         bool hasValidUrl,
         DateTimeOffset? lastSuccess,
-        int consecutiveFailures)
+        int consecutiveFailures,
+        DateTimeOffset? now = null,
+        int staleSeconds = 90)
     {
         if (!checkInEnabled || !hasConfiguredUrl) return LabManagerConnectionState.LocalOnly;
         if (!hasValidUrl || consecutiveFailures > 0) return LabManagerConnectionState.Offline;
-        return lastSuccess is null
-            ? LabManagerConnectionState.Waiting
-            : LabManagerConnectionState.Connected;
+        if (lastSuccess is null) return LabManagerConnectionState.Waiting;
+        if (now.HasValue && staleSeconds > 0 && now.Value - lastSuccess.Value >= TimeSpan.FromSeconds(staleSeconds))
+        {
+            return LabManagerConnectionState.Offline;
+        }
+
+        return LabManagerConnectionState.Connected;
     }
 }
 

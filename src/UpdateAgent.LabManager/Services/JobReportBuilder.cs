@@ -164,10 +164,23 @@ public static class JobReportBuilder
         foreach (var field in fields)
         {
             if (!first) builder.Append(',');
-            builder.Append('"').Append(field.Replace("\"", "\"\"")).Append('"');
+            builder.Append('"').Append(EscapeField(field)).Append('"');
             first = false;
         }
         builder.Append('\n');
+    }
+
+    /// <summary>수식으로 해석될 수 있는 선행 문자(=, +, -, @)를 앞에 작은따옴표를 붙여 무력화한다.</summary>
+    private static string EscapeField(string field)
+    {
+        var escaped = field.Replace("\"", "\"\"");
+        var trimmedStart = field.TrimStart();
+        if (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@')
+        {
+            return "'" + escaped;
+        }
+
+        return escaped;
     }
 
     private static string Text(string? value) =>

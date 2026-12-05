@@ -107,6 +107,16 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
         }
         if (summary is null) return;
 
+        // 명시적으로 숨긴 작업은 헬퍼가 재연결해도 재동기화로 다시 띄우지 않는다.
+        lock (_gate)
+        {
+            if (_suppressedJobId is not null &&
+                string.Equals(_suppressedJobId, summary.JobId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+        }
+
         // 오버레이가 정책에서 꺼졌으면 재동기화로 다시 띄우지 않는다.
         var options = _options.CurrentValue;
         if (!options.OverlayEnabled ||

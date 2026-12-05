@@ -357,7 +357,7 @@ dotnet run --project src/UpdateAgent.Cli -- maestro
 
 | 명령 | 설명 |
 |---|---|
-| `scan` | WUA 검색 결과를 정책 기준으로 선택/제외 표시 (`--json`, `--optional`, `--drivers`) |
+| `scan` | WUA 검색 결과를 정책 기준으로 선택/제외 표시 (`--json`, `--optional`, `--drivers`, `--feature-updates`) |
 | `preflight` | 관리자 권한·디스크·전원·네트워크·WSUS·Maestro·BitLocker·WU 사용 여부 점검 |
 | `run` | 업데이트 작업 시작 (`--dry-run`으로 실제 설치 없이 흐름 검증) |
 | `resume` | 재부팅 후 남은 작업 재개 |
@@ -365,8 +365,8 @@ dotnet run --project src/UpdateAgent.Cli -- maestro
 | `maestro` | Maestro 감지 및 수동 체크리스트 출력 |
 | `pause` / `cancel` | 진행 중 작업 일시중지/취소 |
 
-`run` 옵션: `--max-reboots N`, `--optional`, `--drivers`, `--pause-on-user`, `--no-overlay`,
-`--reboot-never`, `--shutdown`, `--dry-run`, `--confirm-maestro`
+`run` 옵션: `--max-reboots N`, `--optional`, `--drivers`, `--feature-updates`, `--pause-on-user`,
+`--no-user-pause`, `--no-overlay`, `--reboot-never`, `--shutdown`, `--dry-run`, `--confirm-maestro`
 
 ## 릴리스와 자동 업데이트
 
@@ -388,16 +388,16 @@ LabManager 대시보드에 업데이트 팝업을 표시합니다. 설치 파일
 ## 설정
 
 우선순위: 환경 변수 > `%ProgramData%\UpdateAgent\agent.json` (MSI) > `appsettings.json` > 코드 기본값.
-학생 서비스는 토큰이 프로세스 목록에 노출되지 않도록 **명령줄 인수를 구성 소스로 사용하지 않습니다.**
+학생 서비스는 **명령줄 인수를 구성 소스로 사용하지 않습니다.**
 CLI 옵션은 별도로 명령줄 인자를 해석합니다.
 
 ### LabManager (`LabManager` 섹션)
 
 | 키 | 기본값 | 설명 |
 |---|---|---|
-| `AdminToken` | `sample-admin-token-replace-before-pilot` | 관리자 API/대시보드 토큰. 소스 설정의 플레이스홀더이며 시작이 거부됩니다. 설치 관리자는 첫 설치에 실제 내장 토큰을 기록합니다. 대시보드에서 변경하면 런타임 override가 우선 |
-| `AgentToken` | `sample-agent-token-replace-before-pilot` | 에이전트 체크인 토큰. 소스 설정의 플레이스홀더이며 시작이 거부됩니다. 설치 관리자는 첫 설치에 실제 내장 토큰을 기록합니다 |
-| `DatabasePath` | `%LOCALAPPDATA%\UpdateAgent\LabManager\labmanager.db` | SQLite 경로 |
+| `DataDirectory` | `C:\ProgramData\UpdateAgent\LabManager` (설치 프로그램 기본) | 데이터/로그 루트. 비어 있으면 개발용 기본 경로 사용 |
+| `DatabasePath` | (비어 있음) | SQLite 경로. 비어 있으면 `DataDirectory` 아래 `labmanager.db` |
+| `ExpectedAgentVersion` | (비어 있음) | 기대 에이전트 버전. 무결성 판정 표시용 |
 | `OnlineThresholdSeconds` | `90` | 온라인 판정 기준 |
 | `WakePorts` | `[9, 7]` | WoL 매직 패킷 포트 |
 | `WakeRepeatCount` | `3` | WoL 반복 횟수 |
@@ -408,13 +408,13 @@ CLI 옵션은 별도로 명령줄 인자를 해석합니다.
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `LabManagerUrl` | `http://localhost:5080` | 교사 PC 주소 |
-| `AgentToken` | `change-me-agent-token` (소스 `appsettings.json`의 플레이스홀더; MSI 템플릿은 빈 값) | LabManager와 동일해야 함. 첫 설치는 내장 토큰 또는 `/AgentTokenFile`로 지정하고, 업데이트는 기존 `agent.json`을 유지 |
 | `PollIntervalSeconds` | `30` | 체크인 주기 (최소 15초) |
 | `CheckInEnabled` | `true` | `false`면 로컬 전용 |
 | `OverlayEnabled` | `true` | 오버레이 사용 여부 |
 | `OverlayCompletionHoldSeconds` | `20` | 완료 후 오버레이 유지 시간 |
 | `SessionHelperPath` | (비어 있음) | SessionHelper 경로 |
 | `ResumeOnStartup` | `true` | 시작 시 남은 작업 자동 재개 |
+| `MaxPauseHours` | `0` | 일시중지 최대 시간. `0`이면 OS별 최대값(Win11/10 35일, LTSC/Server 30일), 초과 시 자동 재개 |
 | `MaxCommandsPerCheckIn` | `20` | 체크인당 최대 명령 수 |
 | `DryRun` | `false` | 실제 설치/재부팅 없이 흐름만 검증 |
 
@@ -422,24 +422,19 @@ CLI 옵션은 별도로 명령줄 인자를 해석합니다.
 
 ```powershell
 $env:Agent__LabManagerUrl = "http://192.168.0.10:5080"
-$env:Agent__AgentToken = "<강력한-토큰>"
 ```
 
 데이터 경로:
 
 - 학생 PC: `%ProgramData%\UpdateAgent` (`agent.json`, `agent.db`, `resume-marker.json`, `logs\`)
-- MSI 배포에서 비밀값은 `agent.json`에만 두고, Program Files의 `appsettings.json`에는 넣지 않습니다.
+- MSI 배포의 머신 설정은 `agent.json`에만 둡니다.
 - `UPDATEAGENT_STATE_PATH`로 Maestro 마커 보조 경로를 지정할 수 있습니다.
 
 ## 보안
 
-- 에이전트 API는 `X-Agent-Token`, 관리자 API는 `X-Admin-Token` 헤더로 인증합니다.
-  토큰 비교는 고정 시간 해시 비교를 사용합니다.
-- API 엔드포인트 중 `/api/health`만 인증 없이 공개됩니다. 대시보드/모니터 정적 페이지
-  (`/`, `/monitor.html`)도 토큰 없이 로드되지만, 모든 `/api/admin/*` 데이터 요청은 관리자 토큰이 필요합니다.
-- **기본 토큰은 파일럿 전 반드시 변경하세요.** 모든 학생 PC에 동일한 에이전트 토큰을 배포합니다.
-- LabManager API와 대시보드는 랩 LAN에서만 사용하고 외부에 노출하지 마세요.
-- 서버 관리자 토큰은 대시보드에서 변경할 수 있습니다. `%LOCALAPPDATA%`의 런타임 override에 저장되어 재시작 후에도 유지되며, 변경 즉시 이전 토큰은 무효가 됩니다.
+- 앱에는 토큰 인증이 없습니다. 모든 `/api/*` 엔드포인트는 인증 없이 동작하므로
+  LabManager API와 대시보드는 랩 LAN에서만 사용하고 외부에 노출하지 마세요.
+  방화벽/VLAN 분리가 유일한 경계입니다.
 - 학생 PC가 로컬 관리자인 환경에서는 완전한 변조 방지가 불가능합니다.
 - 배포 전 코드 서명 인증서 적용을 권장합니다.
 
@@ -460,7 +455,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 배포 전에 아래 항목을 순서대로 확인합니다. 상세 절차와 롤백 방법은 [`docs/PILOT.md`](docs/PILOT.md)에 있습니다.
 
 - [ ] `dotnet build UpdateAgent.sln` 경고 0/오류 0, `dotnet test` 전체 통과
-- [ ] 런처 실행: Edge/Chrome 감지, `--app=` 단독 창, 로컬 서버 자동 시작, 대시보드 로드, 토큰 저장/로드, 창 닫기 후 서버 유지 확인
+- [ ] 런처 실행: Edge/Chrome 감지, `--app=` 단독 창, 로컬 서버 자동 시작, 대시보드 로드, 창 닫기 후 서버 유지 확인
 - [ ] 대표 PC 1대에서 `Cli scan`: 보안/품질 업데이트가 선택되고 드라이버/정의 업데이트는 제외되는지 확인
 - [ ] `Cli preflight --confirm-maestro`: 관리자 권한, 디스크, 전원, 네트워크, WSUS, Maestro, WU 사용 여부 점검 결과 확인
 - [ ] `Cli run --dry-run`: 스캔 → 설치(모의) → 완료 전이가 정상인지 확인
@@ -473,17 +468,15 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 - [ ] 자동 종료(`--shutdown`/정책) 동작 확인
 - [ ] 학생 PC 2~3대에 서비스 배포, 재부팅 후 자동 시작 및 체크인 확인
 - [ ] MSI 설치 → 업그레이드 → 제거 반복, `agent.json` 유지 및 데이터 보존 확인
-- [ ] MSI 설치 로그에 평문 토큰이 없는지 확인
-- [ ] 대시보드 **토큰** 창에 샘플 값이 표시되지 않고 실제 토큰 입력 후 로그인되는지 확인
-- [ ] **작업 현황 모니터** 버튼으로 별도 창이 열리고, 토큰 재입력 없이 연결 상태가 '실시간 연결'로 표시되는지 확인
+- [ ] MSI 설치 로그에 비밀값이 없는지 확인
+- [ ] **작업 현황 모니터** 버튼으로 별도 창이 열리고 연결 상태가 '실시간 연결'로 표시되는지 확인
 - [ ] 모니터에서 대시보드와 동시에 작업 진행/체크인 변경이 즉시 반영되는지 확인 (`--monitor` 바로가기 포함)
-- [ ] 서버 토큰 변경 후 기존 토큰은 401, 새 토큰은 200으로 응답하는지 확인 (재시작 없이 적용)
 - [ ] 방화벽 5080 인바운드, 교사 PC 절전/종료 시 동작 정의
 - [ ] 결과 기록 및 롤백 절차(서비스 중지/제거, Maestro 자동 복구 재설정) 문서화
 
 ## API 요약
 
-인증: 에이전트 `/api/agents/*` → `X-Agent-Token`, 관리자 `/api/admin/*` → `X-Admin-Token`
+인증: 없음 (모든 엔드포인트 무인증 — 랩 LAN에서만 사용)
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
@@ -511,7 +504,6 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/admin/jobs/{jobId}/maestro/protection-suspended` | 보호 중지 확인 |
 | POST | `/api/admin/jobs/{jobId}/maestro/restored` | 상태 저장/보호 복원 확인 |
 | GET/PUT | `/api/admin/policy` | 서버 기본 업데이트 정책 조회/변경 |
-| GET/POST | `/api/admin/token` | 관리자 토큰 상태/변경(토큰 값은 응답에 포함되지 않음) |
 | GET | `/api/admin/audit` | 감사 로그 |
 | GET | `/api/admin/update` | GitHub Releases 최신 버전 확인 (`force=true`로 캐시 무시, `product=agent|labmanager`) |
 | POST | `/api/admin/agents/update` | 선택한 에이전트에 원격 업데이트 명령 발급(`agentIds`) |

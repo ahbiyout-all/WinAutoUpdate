@@ -113,7 +113,8 @@ public sealed class PowerScheduleStore
                 if (overwrite)
                 {
                     next.Add(incoming);
-                    if (existing is null || FingerprintChanged(existing, incoming)) changed++;
+                    if (existing is null || FingerprintChanged(existing, incoming) ||
+                        existing.IsActive != incoming.IsActive) changed++;
                     continue;
                 }
 
@@ -126,7 +127,10 @@ public sealed class PowerScheduleStore
 
                 var index = next.FindIndex(item =>
                     item.Id.Equals(incoming.Id, StringComparison.OrdinalIgnoreCase));
-                if (!FingerprintChanged(next[index], incoming)) continue; // 내용이 같으면 멱등 무시
+                // 지문이 같아도 IsActive 토글은 적용해야 한다. 지문은 실행 상태를 제외하므로
+                // 끄기/켜기만 바뀐 규칙이 여기서 버려지면 병합 경로에서 토글이 무시된다.
+                if (!FingerprintChanged(next[index], incoming) &&
+                    next[index].IsActive == incoming.IsActive) continue; // 내용이 같으면 멱등 무시
 
                 InheritExecutionState(incoming, next[index]);
                 next[index] = incoming;
@@ -152,6 +156,13 @@ public sealed class PowerScheduleStore
         }
     }
 
+    private static bool ScheduleChanged(PowerScheduleRule existing, PowerScheduleRule incoming) =>
+        !string.Equals(existing.Type, incoming.Type, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(existing.Mode, incoming.Mode, StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(existing.Time, incoming.Time, StringComparison.OrdinalIgnoreCase) ||
+        !existing.Days.SequenceEqual(incoming.Days) ||
+        existing.IntervalMinutes != incoming.IntervalMinutes;
+
     private static bool FingerprintChanged(PowerScheduleRule existing, PowerScheduleRule incoming) =>
         !PowerScheduleRules.Fingerprint(existing).Equals(
             PowerScheduleRules.Fingerprint(incoming), StringComparison.Ordinal);
@@ -168,6 +179,10 @@ public sealed class PowerScheduleStore
         {
             incoming.FiredSlot = "";
         }
+
+        // 실행 스케줄(Type/Mode/Time/Days/IntervalMinutes) 자체가 바뀌면 이전 슬롯은
+        // 새 규칙과 맞지 않으므로 정리한다. 라벨처럼 실행에 영향 없는 필드 변경은 제외한다.
+        if (ScheduleChanged(existing, incoming)) incoming.FiredSlot = "";
 
         // 이미 발화한 once 규칙을 재전송으로 되살리지 않는다(초기화는 Clear 후 재등록).
         if (existing.Type.Equals("once", StringComparison.Ordinal) &&

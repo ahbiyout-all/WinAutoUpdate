@@ -127,13 +127,11 @@ function Get-VersionFromBuildProps {
 function ConvertTo-ThreePartVersion {
     param([string]$Value)
 
-    if ($Value -notmatch '^\d+(\.\d+){0,2}$') {
+    if ($Value -notmatch '^\d+\.\d+\.\d+$') {
         throw "Version must look like Major.Minor.Build (digits only): $Value"
     }
 
-    $parts = @($Value.Split('.'))
-    while ($parts.Count -lt 3) { $parts += '0' }
-    return ($parts[0..2] -join '.')
+    return $Value
 }
 
 function Assert-PublishFolder {
@@ -405,9 +403,10 @@ if (Test-Path -LiteralPath $referenceFolder) {
 }
 
 # 서비스 appsettings.json은 비밀값이 없는 템플릿으로 교체한다(에이전트 설정은 ProgramData\agent.json 사용).
-if (Test-Path -LiteralPath $payloadAppSettings) {
-    Copy-Item -LiteralPath $payloadAppSettings -Destination (Join-Path $agentStage "Service\appsettings.json") -Force
+if (-not (Test-Path -LiteralPath $payloadAppSettings)) {
+    throw "Installer payload appsettings.json not found: $payloadAppSettings"
 }
+Copy-Item -LiteralPath $payloadAppSettings -Destination (Join-Path $agentStage "Service\appsettings.json") -Force
 
 Get-ChildItem -LiteralPath $StagingRoot -Recurse -File -Filter "appsettings.Development.json" |
     Remove-Item -Force

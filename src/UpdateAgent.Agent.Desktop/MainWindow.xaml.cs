@@ -72,8 +72,9 @@ public partial class MainWindow : Window
             ServiceText.Text = status.ServiceStatus;
             MachineText.Text = status.MachineName;
             AgentIdText.Text = status.AgentId;
-            UrlText.Text = status.LabManagerUrl == "확인 불가" &&
-                           !string.IsNullOrWhiteSpace(status.Connection?.LabManagerUrl)
+            // 서비스가 실제로 사용하는 URL(환경 변수 포함 최종 설정)이 파일에서 읽은 값보다
+            // 우선한다. 연결 상태가 없으면(서비스 중지 등) 파일 값을 보여준다.
+            UrlText.Text = !string.IsNullOrWhiteSpace(status.Connection?.LabManagerUrl)
                 ? status.Connection!.LabManagerUrl!
                 : status.LabManagerUrl;
             ApplyConnection(status.ServiceStatus, status.Connection);

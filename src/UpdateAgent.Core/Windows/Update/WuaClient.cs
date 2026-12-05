@@ -165,7 +165,8 @@ public sealed class WuaClient : IWuaClient, IDisposable
 
             if (installer.IsBusy)
             {
-                return WuaInstallResult.Failed(5, 0, "다른 Windows Update 설치가 진행 중입니다. 잠시 후 재시도합니다.");
+                // 자체 busy 신호는 COM 결과 코드(5=Aborted)와 충돌하지 않는 -1을 쓴다.
+                return WuaInstallResult.Failed(-1, 0, "다른 Windows Update 설치가 진행 중입니다. 잠시 후 재시도합니다.");
             }
 
             dynamic coll = CreateCom("Microsoft.Update.UpdateColl");
@@ -343,19 +344,24 @@ public sealed class WuaClient : IWuaClient, IDisposable
     {
         var text = $"{categoryName} {title}";
 
-        if (text.Contains("Driver", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Driver;
-        if (text.Contains("Definition", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Definition;
-        if (text.Contains("Upgrade", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Upgrade;
-        if (text.Contains("Feature Pack", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.FeaturePack;
-        if (text.Contains("Service Pack", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.ServicePack;
-        if (text.Contains("Security", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Security;
-        if (text.Contains("Critical", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Critical;
-        if (text.Contains("Important", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Important;
-        if (text.Contains("Moderate", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Moderate;
-        if (text.Contains("Low", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Low;
-        if (text.Contains("Unspecified", StringComparison.OrdinalIgnoreCase)) return UpdateCategory.Unspecified;
+        // 한국어 Windows의 범주 이름도 함께 매칭한다. 영어 이름만 보면 한글 범주가 Other로
+        // 떨어져 드라이버/기능 업데이트 정책 판정이 달라진다.
+        if (ContainsAny(text, "Driver", "드라이버")) return UpdateCategory.Driver;
+        if (ContainsAny(text, "Definition", "정의")) return UpdateCategory.Definition;
+        if (ContainsAny(text, "Upgrade", "업그레이드")) return UpdateCategory.Upgrade;
+        if (ContainsAny(text, "Feature Pack", "기능 팩")) return UpdateCategory.FeaturePack;
+        if (ContainsAny(text, "Service Pack", "서비스 팩")) return UpdateCategory.ServicePack;
+        if (ContainsAny(text, "Security", "보안")) return UpdateCategory.Security;
+        if (ContainsAny(text, "Critical", "긴급")) return UpdateCategory.Critical;
+        if (ContainsAny(text, "Important", "중요")) return UpdateCategory.Important;
+        if (ContainsAny(text, "Moderate", "보통")) return UpdateCategory.Moderate;
+        if (ContainsAny(text, "Low", "낮음")) return UpdateCategory.Low;
+        if (ContainsAny(text, "Unspecified", "지정되지 않음")) return UpdateCategory.Unspecified;
         return UpdateCategory.Other;
     }
+
+    private static bool ContainsAny(string text, params string[] keywords) =>
+        keywords.Any(keyword => text.Contains(keyword, StringComparison.OrdinalIgnoreCase));
 
     private static object CreateCom(string progId)
     {

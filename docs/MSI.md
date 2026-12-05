@@ -18,7 +18,7 @@
 ### 목표
 
 - 학생 PC에 **관리자 권한으로 한 번에 설치/업그레이드/제거**할 수 있는 MSI를 만든다.
-- 토큰 같은 비밀값은 MSI에 넣지 않고, 설치 후 랩별 설정 파일로 주입한다.
+- 토큰 같은 비밀값은 MSI에 넣지 않습니다. 앱 토큰 인증은 없으며, LabManager URL만 설치 후 설정 파일에 기록합니다.
 - 현재 파일럿 설치(`C:\ProgramData\UpdateAgent\app`)와 데이터(`C:\ProgramData\UpdateAgent`)를 잃지 않고 이전한다.
 - Maestro Network 7의 파일 복원/보호 기능과 충돌하지 않도록 설치 절차를 문서화한다.
 
@@ -51,7 +51,7 @@
 | 서버 실행 방식 | LabManager Inno 설치 + `UpdateAgentLabManager` 헤드리스 서비스, 런처가 앱 모드 창을 염 |
 | 데이터 위치 | `%PROGRAMDATA%\UpdateAgent\LabManager` 사용(서비스 계정에서도 동일 경로, 구 사용자 폴더 데이터는 최초 1회 마이그레이션) |
 | 방화벽 규칙 | LabManager Inno 설치 또는 `allow-labmanager.ps1`이 TCP 5080 규칙을 등록 |
-| 설정/토큰 | `configure-labmanager.ps1`/`setup-labmanager-lab.ps1`과 대시보드에서 관리 |
+| 설정 | `configure-labmanager.ps1`/`setup-labmanager-lab.ps1`과 대시보드에서 관리 (앱 토큰 설정 없음) |
 | 자동 시작 | LabManager Inno 설치 또는 `setup-labmanager-lab.ps1`이 `UpdateAgentLabManager` 서비스(자동 시작)를 등록하고 구 예약 작업은 제거 |
 
 교사 PC는 랩당 1대이므로 파일럿 단계에서는 현재 Inno 설치와 런북으로 충분합니다.
@@ -62,7 +62,7 @@
 | 항목 | 현재 (`install-service.ps1`) | MSI |
 |---|---|---|
 | 설치 위치 | `C:\ProgramData\UpdateAgent\app\service` | `C:\Program Files\UpdateAgent\Service` |
-| 설정 파일 | `appsettings.json` (URL/토큰 포함) | `appsettings.json`(비밀 없음) + `%ProgramData%\UpdateAgent\agent.json` |
+| 설정 파일 | `appsettings.json` (URL 포함) | `appsettings.json`(비밀 없음) + `%ProgramData%\UpdateAgent\agent.json` |
 | 설치 주체 | PowerShell 스크립트 | Windows Installer + 래퍼 |
 | 업그레이드 | 폴더 삭제 후 재복사 | Major Upgrade (서비스 중지 → 교체 → 시작) |
 | 제거 | `uninstall-service.ps1` | `msiexec /x` (데이터는 보존) |
@@ -151,12 +151,14 @@ C:\ProgramData\UpdateAgent\    ← MSI가 소유하지 않음 (제거해도 보�
 
 | Feature | Level | 내용 |
 |---|---|---|
-| `AgentFeature` | 1 | 서비스 + SessionHelper + 상태 확인 데스크톱 앱 (기본 설치) |
+| `AgentFeature` | 1 | 서비스 + SessionHelper + 상태 확인 데스크톱 앱 + 트레이 앱 (기본 설치) |
 | `CliFeature` | 2 | CLI 도구 (선택) |
 
 - 기본: `AgentFeature`만 설치.
 - CLI 필요 시: `msiexec /i ... ADDLOCAL=CliFeature`.
 - `Level=0`으로 두면 `ADDLOCAL=ALL`로도 설치되지 않으므로 2를 사용합니다.
+- 트레이 앱은 `HKLM\...\Run`의 `UpdateAgentTray` 값으로 로그온 시 자동 시작합니다(헤드리스 세션에서는 종료).
+- MSI는 시작 메뉴/데스크톱 바로가기를 만들지 않습니다. 상태 확인 앱과 트레이는 설치 폴더에서 실행합니다.
 
 ### 5-3. 파일 수집
 
@@ -184,7 +186,7 @@ WiX v5+ 내장 `<Files>`로 게시 폴더를 그대로 하베스팅합니다. He
 - `UpdateAgent.Service.exe`는 `ServiceInstall` 때문에 하베스팅에서 제외하고 수동 컴포넌트로 넣습니다.
 - `appsettings.json`은 빌드 시 **정제된 템플릿**으로 교체한 뒤 패키징합니다 (6-5).
 - `.pdb`, `appsettings.Development.json`은 배포하지 않습니다.
-- SessionHelper, 상태 확인 데스크톱 앱, CLI는 각각 `SessionHelperDir`, `DesktopDir`, `CliDir` 루트로 하베스팅합니다.
+- SessionHelper, 상태 확인 데스크톱 앱, 트레이 앱, CLI는 각각 `SessionHelperDir`, `DesktopDir`, `TrayDir`, `CliDir` 루트로 하베스팅합니다.
 
 ### 5-4. 서비스 등록
 
@@ -357,10 +359,12 @@ builder.Configuration
 - 명령줄 인자는 서비스 구성에 사용하지 않습니다. CLI 옵션은 별도로 명령줄을 해석합니다.
 - `agent.json`은 서비스 시작 시 한 번만 읽습니다. 변경 후 서비스를 재시작해야 반영됩니다.
 
-### 6-4. 토큰 취급 원칙
+### 6-4. 설정/비밀값 취급 원칙
 
-- 토큰을 `msiexec` 명령줄, MSI 속성, MSI 로그에 **절대 넣지 않습니다.**
-- 래퍼는 토큰 파일(UTF-8 BOM 허용) 또는 `UPDATEAGENT_AGENT_TOKEN` 환경 변수에서 읽습니다. 토큰 값을 명령줄 매개변수로 받지 않습니다.
+현재 버전에는 앱 토큰 인증이 없으므로 설치 시 주입할 토큰이 없습니다.
+
+- 비밀값이 생기더라도 `msiexec` 명령줄, MSI 속성, MSI 로그에 **절대 넣지 않습니다.**
+- 래퍼가 기록하는 것은 LabManager URL 같은 일반 설정뿐이며, 토큰 파일이나 토큰 환경 변수를 읽지 않습니다.
 - `agent.json`은 같은 폴더의 임시 파일에 쓴 뒤 원자적으로 교체합니다.
 - ACL은 `icacls`에 SID를 사용해 한국어/영어 OS 모두에서 동작하게 합니다.
 
@@ -368,8 +372,7 @@ builder.Configuration
 icacls $configPath /inheritance:r /grant:r "*S-1-5-32-544:(F)" "*S-1-5-18:(R)"
 ```
 
-- 기본 토큰(`change-me-*`)은 MSI에 포함하지 않습니다(템플릿은 빈 값). 빌드 스크립트가 기본 토큰 잔존을 감지하면 중단하고, 설치 래퍼도 기본값을 감지하면 경고합니다.
-- 토큰 교체: 동일 래퍼를 `-AgentTokenFile`과 함께 다시 실행하거나, 새 `configure-agent.ps1`(6-6)을 사용합니다.
+- LabManager URL 교체: 래퍼를 LabManager URL 옵션과 함께 다시 실행하거나 `configure-agent.ps1`(6-6)을 사용합니다.
 
 ### 6-5. 설치 시 기본 설정
 
@@ -386,7 +389,6 @@ MSI에 들어가는 `appsettings.json`은 빌드 시 정제된 템플릿으로 �
   },
   "Agent": {
     "LabManagerUrl": "",
-    "AgentToken": "",
     "PollIntervalSeconds": 30,
     "CheckInEnabled": true,
     "OverlayEnabled": true,
@@ -399,7 +401,7 @@ MSI에 들어가는 `appsettings.json`은 빌드 시 정제된 템플릿으로 �
 ```
 
 - `LabManagerUrl`이 비어 있으면 `RemoteEnabled = false`가 되어 원격 체크인을 하지 않습니다.
-- 토큰이 비어 있어도 서비스는 시작되며, 래퍼가 `agent.json`을 쓴 뒤 재시작합니다.
+- 토큰 설정은 없으므로 서비스는 토큰 없이 시작되며, 래퍼가 `agent.json`을 쓴 뒤 재시작합니다.
 - 개발/파일럿용 `src\UpdateAgent.Service\appsettings.json`은 그대로 두고, MSI 빌드 단계에서만 템플릿을 덮어씁니다.
 
 ### 6-6. `configure-agent.ps1` 변경
@@ -458,8 +460,8 @@ installer\
 artifacts\
   staging\                    ← build-msi.ps1이 만드는 임시 게시물
   msi\
-    UpdateAgent.Agent-0.1.53-x64.msi
-    UpdateAgent.Agent-0.1.53-x64.msi.sha256
+    UpdateAgent.Agent-0.1.61-x64.msi
+    UpdateAgent.Agent-0.1.61-x64.msi.sha256
     build-info.json
 ```
 
@@ -470,7 +472,7 @@ artifacts\
   <PropertyGroup>
     <OutputType>Package</OutputType>
     <Platform>x64</Platform>
-    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.53</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.61</ProductVersion>
     <PublishRoot Condition="'$(PublishRoot)' == ''">$(MSBuildThisFileDirectory)..\..\publish</PublishRoot>
     <DefineConstants>ProductVersion=$(ProductVersion);PublishRoot=$(PublishRoot)</DefineConstants>
   </PropertyGroup>
@@ -499,7 +501,7 @@ artifacts\
 
 ```powershell
 .\scripts\publish.ps1
-.\scripts\build-msi.ps1 -ProductVersion 0.1.53
+.\scripts\build-msi.ps1 -ProductVersion 0.1.61
 ```
 
 ```powershell
@@ -508,12 +510,12 @@ dotnet build .\installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer
   -c Release `
   -t:Rebuild `
   -p:Platform=x64 `
-  -p:ProductVersion=0.1.53 `
+  -p:ProductVersion=0.1.61 `
   -p:PublishRoot="$PWD\artifacts\staging"
 
 # 검증 (저장소 루트에서)
 dotnet tool restore
-dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.53-x64.msi
+dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.61-x64.msi
 ```
 
 ### 8-4. 버전 규칙
@@ -561,7 +563,7 @@ self-contained 게시물이 약 413MB이므로, CAB 압축 후 MSI는 대략 150
 사전 조건: 모든 학생 PC에 Microsoft .NET Desktop Runtime(win-x64,
 `*.runtimeconfig.json`이 지정한 버전 이상)이 설치되어 있어야 합니다. 확인할 수
 없으면 `확인 불가`로 보고하며 설치된 런타임이 없는 PC에서는 앱 실행을 보장할 수
-없습니다. 토큰은 MSI에 넣지 않고 설치 후 `agent.json`으로 주입하며, 방화벽 규칙
+없습니다. 앱 토큰 인증이 없어 토큰 주입은 없으며, LabManager URL은 설치 후 `agent.json`으로 기록합니다. 방화벽 규칙
 변경도 없습니다(학생 PC 인바운드 규칙 없음). `build-info.json`의 `selfContained`
 가 `false`, `runtimeMode`가 `framework-dependent`인지와 **실측** `msiSizeBytes`를
 확인하세요. ICE60 억제와 서명 흐름은 동일합니다.
@@ -615,9 +617,9 @@ $env:UPDATEAGENT_SIGN_THUMBPRINT = '<secret-store-value>'
 .\scripts\build-inno.ps1 -Sign -TimestampUrl "http://timestamp.digicert.com"
 
 # 수동 재검증(빌드 스크립트도 같은 명령을 모든 서명 파일에 실행합니다)
-signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.53-x64.msi
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.53-x64.exe
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.53-x64.exe
+signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.61-x64.msi
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.61-x64.exe
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.61-x64.exe
 ```
 
 - `/pa`는 Authenticode 검증 정책을 사용하고 `/all`은 타임스탬프를 포함한
@@ -668,13 +670,13 @@ $env:UPDATEAGENT_AGENT_TOKEN = Get-Content ".\pilot-agent-token.txt" -Raw
 
 ```powershell
 # 최소 UI (수동 설치)
-msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /norestart /l*v ".\install.log"
 
 # 무인 설치
-msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\install.log"
 
 # 무인 + CLI
-msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart ADDLOCAL=CliFeature
+msiexec /i ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart ADDLOCAL=CliFeature
 ```
 
 - 토큰/URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
@@ -693,7 +695,7 @@ msiexec /i ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart ADDLOCAL=CliFeatu
 ### 10-4. 제거
 
 ```powershell
-msiexec /x ".\UpdateAgent.Agent-0.1.53-x64.msi" /qn /norestart /l*v ".\uninstall.log"
+msiexec /x ".\UpdateAgent.Agent-0.1.61-x64.msi" /qn /norestart /l*v ".\uninstall.log"
 ```
 
 또는:

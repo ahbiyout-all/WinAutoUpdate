@@ -137,10 +137,18 @@ public sealed class Worker : BackgroundService
             _pollDelayCts?.Cancel();
         }
 
+        void OnCommandResultsReady()
+        {
+            // 백그라운드 명령 결과가 쌓이면 다음 폴링을 기다리지 않고 바로 체크인한다.
+            Interlocked.Exchange(ref _checkInRequested, 1);
+            _pollDelayCts?.Cancel();
+        }
+
         _overlayPipe.ClientConnected += OnOverlayClientConnected;
         _overlayPipe.Start();
         _localControlPipe.RequestSucceeded += OnLocalControlRequestSucceeded;
         _localControlPipe.Start();
+        _commands.ResultsReady += OnCommandResultsReady;
 
         try
         {
@@ -211,6 +219,7 @@ public sealed class Worker : BackgroundService
         {
             _overlayPipe.ClientConnected -= OnOverlayClientConnected;
             _localControlPipe.RequestSucceeded -= OnLocalControlRequestSucceeded;
+            _commands.ResultsReady -= OnCommandResultsReady;
 
             try
             {
@@ -282,9 +291,13 @@ public sealed class Worker : BackgroundService
 
             if (response.Commands.Count > 0)
             {
-                await _commands.ExecuteAsync(
-                    response.Commands.Take(options.MaxCommandsPerCheckIn),
-                    cancellationToken);
+                // 긴 명령이 체크인 루프를 막지 않도록 백그라운드로 실행한다.
+                // 이미 실행 중이면 서버가 다음 체크인에서 명령을 다시 전달한다.
+                var commands = response.Commands.Take(options.MaxCommandsPerCheckIn).ToList();
+                if (!_commands.TryQueueExecution(commands, cancellationToken))
+                {
+                    _logger.LogDebug("이전 명령이 아직 실행 중이어서 {Count}건을 다음 체크인으로 미룹니다.", commands.Count);
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -341,7 +354,17 @@ public sealed class Worker : BackgroundService
         var wuBusyProbeFailed = false;
         try
         {
-            wuBusy = await _wua.IsBusyAsync(cancellationToken);
+            // STA 스레드가 긴 WUA 호출 중이면 체크인 전체가 막히지 않도록 짧게만 기다린다.
+            using var busyTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            busyTimeout.CancelAfter(TimeSpan.FromSeconds(2));
+            try
+            {
+                wuBusy = await _wua.IsBusyAsync(busyTimeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                wuBusy = _runner.IsRunning;
+            }
         }
         catch
         {

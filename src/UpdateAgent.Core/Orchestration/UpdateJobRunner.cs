@@ -296,6 +296,16 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 _logger.LogWarning("중단된 작업 항목 {Count}건을 재시도 큐로 되돌립니다.", requeued);
             }
 
+            if (context.State != UpdateJobState.Paused)
+            {
+                // 재부팅/종료로 멈춘 구간은 실행 시간으로 세지 않는다.
+                var downtime = UtcClock.Now - context.UpdatedAt;
+                if (downtime > TimeSpan.Zero)
+                {
+                    context.StartedAt = context.StartedAt.Add(downtime);
+                }
+            }
+
             context.State = context.State == UpdateJobState.Paused ? UpdateJobState.Paused : UpdateJobState.Pending;
             context.Phase = context.State == UpdateJobState.Paused ? "일시중지" : "재개 준비";
             context.Message = "중단된 업데이트 작업을 재개합니다.";
@@ -368,6 +378,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         await _control.WaitAsync(cancellationToken);
         try
         {
+            var pausedSince = _pausedSince;
             _manualPause = false;
             _pauseReason = PauseReason.None;
             _pausedSince = null;
@@ -384,6 +395,25 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 }
 
                 return _current?.Summary;
+            }
+
+            // 실행 중이 아닌 일시중지는 DB 상태가 Paused로 남아 있으면 ResumeIfNeeded가 다시 멈춘다.
+            // 재개 의도를 먼저 확정하고, 일시중지 구간은 실행 시간에서 제외한다.
+            var detail = _current ?? await _store.GetActiveJobAsync(_options.AgentId, cancellationToken);
+            if (detail is not null && !detail.Summary.IsTerminal)
+            {
+                var context = JobContext.FromDetail(detail);
+                if (pausedSince.HasValue)
+                {
+                    context.StartedAt = context.StartedAt.Add(UtcClock.Now - pausedSince.Value);
+                }
+
+                context.State = UpdateJobState.Pending;
+                context.Phase = "재개 준비";
+                context.PauseReason = PauseReason.None;
+                context.PauseUntil = null;
+                context.Message = "작업을 재개합니다.";
+                await PersistAsync(context, cancellationToken);
             }
         }
         finally
@@ -580,7 +610,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                         rebootRequiredAfterScan = status.RebootRequired || scan.Status.RebootRequired;
                     }
 
-                    if (rebootRequiredAfterScan && context.RebootCount < context.MaxRebootCount)
+                    if (rebootRequiredAfterScan &&
+                        context.Policy.RebootPolicy == RebootPolicy.Auto &&
+                        context.RebootCount < context.MaxRebootCount)
                     {
                         await RebootAndStopAsync(context, "업데이트 적용을 위해 재부팅합니다.", cancellationToken);
                         return;
@@ -702,9 +734,13 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 {
                     if (context.Policy.RebootPolicy != RebootPolicy.Auto)
                     {
+                        _pauseReason = PauseReason.Manual;
+                        _manualPause = true;
+                        _pausedSince ??= UtcClock.Now;
                         context.State = UpdateJobState.Paused;
                         context.Phase = "재부팅 필요";
                         context.PauseReason = PauseReason.Manual;
+                        context.PauseUntil = PauseDeadline(context.Policy);
                         context.Message = "업데이트 적용을 위해 재부팅이 필요합니다. 교사가 재부팅한 뒤 재개하세요.";
                         await PersistAsync(context, cancellationToken);
                         return;
@@ -773,8 +809,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
         finally
         {
-            _isRunning = false;
-            _activeContext = null;
+            if (ReferenceEquals(_activeContext, context))
+            {
+                _isRunning = false;
+                _activeContext = null;
+            }
         }
     }
 
@@ -795,8 +834,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             var result = await _wua.InstallAsync(update, cancellationToken);
             if (result.Success) return result;
 
-            var busy = result.Message.Contains("진행 중", StringComparison.Ordinal)
-                       || result.ResultCode == 5
+            var busy = result.ResultCode == -1
+                       || result.Message.Contains("진행 중", StringComparison.Ordinal)
                        || await _wua.IsBusyAsync(cancellationToken);
 
             if (!busy) return result;
@@ -815,7 +854,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
 
         return WuaInstallResult.Failed(
-            5,
+            -1,
             0,
             $"Windows Update가 {policy.WuBusyWaitMinutes}분 동안 사용 중입니다. " +
             "Maestro/Windows Update 작업이 끝난 뒤 재개하세요.");
@@ -854,6 +893,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             return;
         }
 
+        var pauseStartedAt = _pausedSince;
         context.State = UpdateJobState.Paused;
         context.Phase = _pauseReason == PauseReason.UserLoggedOn
             ? "사용자 로그온으로 일시중지"
@@ -920,8 +960,15 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
         }
 
+        _manualPause = false;
         _pauseReason = PauseReason.None;
         _pausedSince = null;
+        if (pauseStartedAt.HasValue)
+        {
+            // 일시중지 구간은 전체 실행 시간 제한에서 제외한다.
+            context.StartedAt = context.StartedAt.Add(UtcClock.Now - pauseStartedAt.Value);
+        }
+
         context.State = UpdateJobState.Pending;
         context.Phase = "재개 준비";
         context.PauseReason = PauseReason.None;
@@ -959,7 +1006,32 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.RebootCount,
             context.Policy.RebootDelaySeconds);
 
-        await _reboot.ScheduleRebootAsync(context.Policy.RebootDelaySeconds, reason, cancellationToken);
+        try
+        {
+            await _reboot.ScheduleRebootAsync(context.Policy.RebootDelaySeconds, reason, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex.Message.Contains("1190", StringComparison.Ordinal))
+        {
+            // 이미 다른 재부팅/종료가 예약돼 있다. 그 재부팅 뒤에 재개하면 되므로 실패로 끝내지 않는다.
+            _logger.LogWarning(ex, "재부팅이 이미 예약되어 있어 기존 예약을 사용합니다: {JobId}", context.JobId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "재부팅 예약 실패로 일시중지합니다: {JobId}", context.JobId);
+            _pauseReason = PauseReason.Manual;
+            _manualPause = true;
+            _pausedSince ??= UtcClock.Now;
+            context.State = UpdateJobState.Paused;
+            context.Phase = "재부팅 예약 실패";
+            context.PauseReason = PauseReason.Manual;
+            context.PauseUntil = PauseDeadline(context.Policy);
+            context.Message = "재부팅 예약에 실패해 일시중지했습니다. 교사가 재개하면 다시 시도합니다.";
+            await PersistAsync(context, CancellationToken.None);
+        }
 
         // shutdown.exe가 예약되면 서비스는 곧 종료된다. 상태는 이미 저장되어 있다.
     }
@@ -1253,21 +1325,28 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             // ignore
         }
 
+        var runFinished = _runTask is null;
         if (_runTask is not null)
         {
             try
             {
                 await Task.WhenAny(_runTask, Task.Delay(TimeSpan.FromSeconds(5)));
+                runFinished = _runTask.IsCompleted;
             }
             catch
             {
-                // ignore
+                runFinished = _runTask.IsCompleted;
             }
         }
 
-        _runCts?.Dispose();
-        _control.Dispose();
-        _persistLock.Dispose();
+        // 아직 실행 중이면 잠금/CTS를 해제하지 않는다. 해제는 루프 종료를 더 기다리지 않으므로
+        // 누수만 남기고 진행 중인 저장을 깨뜨리지 않는다.
+        if (runFinished)
+        {
+            _runCts?.Dispose();
+            _control.Dispose();
+            _persistLock.Dispose();
+        }
     }
 
     private sealed class JobFailureException : Exception

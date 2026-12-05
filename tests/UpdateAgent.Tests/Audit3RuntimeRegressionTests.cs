@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Storage;
+using UpdateAgent.Guards;
 using UpdateAgent.Service;
 using UpdateAgent.Service.Commands;
 using UpdateAgent.Service.Configuration;
