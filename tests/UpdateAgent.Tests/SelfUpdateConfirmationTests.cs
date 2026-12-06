@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UpdateAgent.Core.Orchestration;
@@ -194,6 +195,41 @@ public sealed class SelfUpdateConfirmationTests
         Assert.Contains("AnswerSelfUpdate", tray);
     }
 
+    [Theory]
+    [InlineData("https://github.com/owner/repo/releases/download/v1/x.exe", true)]
+    [InlineData("https://objects.githubusercontent.com/x", true)]
+    [InlineData("https://release-assets.githubusercontent.com/x", true)]
+    [InlineData("https://evilgithubusercontent.com/x", false)]
+    [InlineData("https://githubusercontent.com.evil.com/x", false)]
+    [InlineData("http://github.com/x", false)]
+    [InlineData("https://example.com/x", false)]
+    public void FinalHost_AllowlistMatchesGitHubAssetRedirects(string url, bool expected)
+    {
+        Assert.Equal(expected, AgentUpdateInstaller.IsAllowedFinalHost(new Uri(url)));
+    }
+
+    [Fact]
+    public async Task DownloadAndVerify_AcceptsReleaseAssetsRedirectHost()
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes("fake-installer-bytes");
+        var hash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        var payload = new AgentUpdateCommandPayload
+        {
+            Version = "999.0.0",
+            DownloadUrl = ValidUrl,
+            Sha256 = hash,
+            SizeBytes = bytes.Length,
+        };
+        using var http = new HttpClient(new RedirectStubHandler(
+            bytes, "https://release-assets.githubusercontent.com/signed/asset"));
+
+        var path = await AgentUpdateInstaller.DownloadAndVerifyAsync(
+            http, payload, NewTempDirectory(), CancellationToken.None);
+
+        Assert.True(File.Exists(path));
+    }
+
     [Fact]
     public void LocalControl_AnswerIsNotReadOnly()
     {
@@ -253,6 +289,17 @@ public sealed class SelfUpdateConfirmationTests
             dir = dir.Parent;
         }
         throw new InvalidOperationException("Repository root not found.");
+    }
+
+    private sealed class RedirectStubHandler(byte[] bytes, string finalUrl) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(bytes),
+                RequestMessage = new HttpRequestMessage(HttpMethod.Get, finalUrl),
+            });
     }
 
     private sealed class StubOptionsMonitor(AgentOptions value) : IOptionsMonitor<AgentOptions>

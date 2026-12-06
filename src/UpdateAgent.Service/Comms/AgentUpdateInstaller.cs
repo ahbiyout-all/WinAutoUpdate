@@ -105,12 +105,11 @@ internal static class AgentUpdateInstaller
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
-            // 리다이렉트를 따라간 최종 주소가 GitHub/CDN이 아니면 본문을 받지 않는다.
+            // 리다이렉트를 따라간 최종 주소가 GitHub가 아니면 본문을 받지 않는다.
+            // GitHub 릴리스 자산은 objects*뿐 아니라 release-assets.githubusercontent.com으로도
+            // 리다이렉트되므로 githubusercontent.com 하위 호스트를 허용한다(내용은 해시로 고정됨).
             var finalUri = response.RequestMessage?.RequestUri;
-            if (finalUri is not null &&
-                (!string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                 !(string.Equals(finalUri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(finalUri.Host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase))))
+            if (finalUri is not null && !IsAllowedFinalHost(finalUri))
             {
                 throw new InvalidOperationException("다운로드 리다이렉트 주소가 GitHub 주소가 아닙니다.");
             }
@@ -193,6 +192,15 @@ internal static class AgentUpdateInstaller
 
         return Process.Start(startInfo)
             ?? throw new InvalidOperationException("설치 프로그램을 시작하지 못했습니다.");
+    }
+
+    /// <summary>다운로드 최종 주소로 허용되는 호스트인지. GitHub 본체와 githubusercontent.com 하위만 허용한다.</summary>
+    internal static bool IsAllowedFinalHost(Uri? uri)
+    {
+        if (uri is null) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        return string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+               uri.Host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? NormalizeSha256(string? value)

@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-06 v0.1.68 — 셀프 업데이트 다운로드 리다이렉트 호스트 오류 수정
+
+### 발견 경위
+
+- `v0.1.67` 게시 후 이 PC의 실제 에이전트(0.1.65)로 서버 발급 셀프 업데이트를 실행했습니다.
+- 명령은 배달됐으나 에이전트가 "다운로드 리다이렉트 주소가 GitHub 주소가 아닙니다"로 실패했습니다.
+- 원인은 GitHub 릴리스 자산의 리다이렉트 대상이 `objects.githubusercontent.com`에서 `release-assets.githubusercontent.com`으로 바뀐 것인데, 에이전트 허용 목록에 없어 **모든 서버 발급 셀프 업데이트가 다운로드 직후 실패**하고 있었습니다. 모의 에이전트 E2E로는 잡을 수 없는 실제 네트워크 동작이었습니다.
+
+### 수정 내용
+
+- 다운로드 최종 주소 허용 범위를 `github.com`과 `*.githubusercontent.com`으로 넓혔습니다. 사칭 호스트(`evilgithubusercontent.com`, `githubusercontent.com.evil.com` 등)는 허용하지 않으며, 내용물은 기존처럼 서버가 고정한 크기와 SHA-256으로 검증합니다.
+- `v0.1.67`의 검증 수정(주소 태그 구간, 발급 시 최신 강제 확인, 대기 상한)은 그대로 유지됩니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release --no-build`: **710개 통과**, 실패 0, 건너뜀 0.
+- 허용 호스트 단위 테스트와 `release-assets.githubusercontent.com` 최종 주소를 흉내 낸 다운로드 테스트를 추가했습니다.
+- 수정 전의 실패는 이 PC의 실제 서버·에이전트로 재현해 확인했습니다. 수정본 설치 파일의 실제 무인 설치 통과 여부는 릴리스 검증에 기록합니다.
+
+---
+
 ## 2026-12-06 v0.1.67 — 서버 발급 에이전트 자동 업데이트 구조 검증·오류 수정
 
 ### 검증 범위
