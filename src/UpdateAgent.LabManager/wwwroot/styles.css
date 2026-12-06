@@ -365,6 +365,7 @@ select.text-input { appearance: auto; }
 .state-installing, .state-downloading { color: #93c5fd; }
 
 .installed-tools { align-items: center; margin-top: 10px; }
+.bulk-actions { align-items: center; margin: 8px 0 2px; }
 .installed-row { grid-template-columns: 28px 150px 1fr auto; }
 .installed-row input[type="checkbox"] { width: 16px; height: 16px; }
 .installed-kb { font-weight: 600; overflow-wrap: anywhere; }

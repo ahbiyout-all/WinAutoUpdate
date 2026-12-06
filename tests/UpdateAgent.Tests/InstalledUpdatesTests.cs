@@ -533,6 +533,15 @@ public sealed class InstalledUpdatesTests
         var html = Read("src/UpdateAgent.LabManager/wwwroot/index.html");
         Assert.Contains("installed-modal", html);
         Assert.Contains("installed-remove", html);
+        // 선택한 PC에 적용하는 일괄 원격 명령 버튼이 있어야 한다.
+        Assert.Contains("bulk-actions", html);
+        Assert.Contains("bulk-wake", html);
+        Assert.Contains("bulk-scan", html);
+        Assert.Contains("bulk-unlock", html);
+        Assert.Contains("bulk-reboot", html);
+        Assert.Contains("bulk-shutdown", html);
+        Assert.Contains("bulkAgentCommand", app);
+        Assert.Contains("data-bulk-action", app);
 
         var program = Read("src/UpdateAgent.LabManager/Program.cs");
         Assert.Contains("/installed-updates\"", program);

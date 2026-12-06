@@ -550,7 +550,17 @@ function renderOverview() {
   if (meta) meta.textContent = `최종 갱신: ${timeText(snapshotAt)} · 오래됨: ${valueText(staleCount)}`;
 }
 
+function updateBulkActions() {
+  const hasSelection = selected.size > 0;
+  document.querySelectorAll('[data-bulk-action]').forEach((button) => {
+    button.disabled = !hasSelection;
+  });
+  const count = $('#bulk-selected-count');
+  if (count) count.textContent = hasSelection ? `${selected.size}대 선택됨` : '';
+}
+
 function renderAgents() {
+  updateBulkActions();
   const tbody = $('#agents-body');
   tbody.innerHTML = '';
 
@@ -903,6 +913,66 @@ async function shutdownAgent(agent) {
     body: JSON.stringify({ delaySeconds: 60, reason: '교사 요청에 의한 종료' }),
   });
   toast(`${agent.machineName}: 종료 명령을 보냈습니다.`, 'success');
+}
+
+// ---------------- 선택한 PC 일괄 원격 명령 ----------------
+
+async function bulkAgentCommand(label, suffix, payload = null, confirmText = null) {
+  const ids = [...selected];
+  if (ids.length === 0) {
+    toast('먼저 대상 PC를 선택하세요.', 'error');
+    return;
+  }
+  if (confirmText && !confirm(confirmText)) return;
+
+  const buttons = document.querySelectorAll('[data-bulk-action]');
+  buttons.forEach((button) => { button.disabled = true; });
+
+  let succeeded = 0;
+  const failures = [];
+  for (const agentId of ids) {
+    try {
+      const options = { method: 'POST' };
+      if (payload) options.body = JSON.stringify(payload);
+      await api(`/api/admin/agents/${encodeURIComponent(agentId)}/${suffix}`, options);
+      succeeded++;
+    } catch (error) {
+      failures.push(error.message || '실패');
+    }
+  }
+
+  buttons.forEach((button) => { button.disabled = selected.size === 0; });
+  if (succeeded > 0) {
+    toast(`${label}: ${succeeded}대에 적용했습니다.` +
+      (failures.length ? ` (${failures.length}대 실패: ${failures[0]})` : ''), 'success');
+  } else {
+    toast(`${label} 실패: ${failures[0] || '적용에 실패했습니다.'}`, 'error');
+  }
+  await refresh();
+}
+
+async function bulkWake() {
+  await bulkAgentCommand('WoL 깨우기', 'wake');
+}
+
+async function bulkScanInstalled() {
+  await bulkAgentCommand('설치 내역 확인 요청', 'installed-updates/scan');
+}
+
+async function bulkUnlock() {
+  await bulkAgentCommand('잠금 해제', 'unlock');
+}
+
+async function bulkReboot() {
+  await bulkAgentCommand('재부팅', 'reboot',
+    { delaySeconds: 60, reason: '교사 요청에 의한 재부팅' },
+    `선택한 ${selected.size}대를 60초 후 재부팅할까요?\n저장하지 않은 학생 작업이 사라질 수 있습니다.`);
+}
+
+async function bulkShutdown() {
+  await bulkAgentCommand('종료', 'shutdown',
+    { delaySeconds: 60, reason: '교사 요청에 의한 종료' },
+    `선택한 ${selected.size}대를 60초 후 종료할까요?`);
 }
 
 async function jobCommand(job, action) {
@@ -1624,6 +1694,22 @@ function wireEvents() {
       toast(error.message || '에이전트 업데이트 중 오류가 발생했습니다.', 'error');
     }
   });
+  const bulkHandlers = [
+    ['#bulk-wake', bulkWake, 'WoL 깨우기'],
+    ['#bulk-scan', bulkScanInstalled, '설치 내역 확인 요청'],
+    ['#bulk-unlock', bulkUnlock, '잠금 해제'],
+    ['#bulk-reboot', bulkReboot, '재부팅'],
+    ['#bulk-shutdown', bulkShutdown, '종료'],
+  ];
+  for (const [selector, handler, label] of bulkHandlers) {
+    $(selector)?.addEventListener('click', async () => {
+      try {
+        await handler();
+      } catch (error) {
+        toast(error.message || `${label} 중 오류가 발생했습니다.`, 'error');
+      }
+    });
+  }
   $('#monitor-button').addEventListener('click', () => window.open('/monitor.html', '_blank'));
   $('#start-close').addEventListener('click', () => $('#start-modal').classList.add('hidden'));
   $('#start-cancel').addEventListener('click', () => $('#start-modal').classList.add('hidden'));
