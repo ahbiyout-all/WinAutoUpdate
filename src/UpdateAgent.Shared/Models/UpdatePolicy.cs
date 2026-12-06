@@ -23,12 +23,19 @@ public sealed record UpdatePolicy
     public bool HasAnyUpdateCategory =>
         IncludeSecurity || IncludeCritical || IncludeImportant ||
         IncludeOptional || IncludeDrivers || IncludeDefinitionUpdates ||
-        IncludeFeatureUpdates;
+        IncludeFeatureUpdates || GetLatestUpdatesImmediately;
 
     /// <summary>
     /// 기능 업데이트(OS 업그레이드) 포함 여부. 기본은 꺼져 있지만 관리자/학생이 명시적으로 켤 수 있다.
     /// </summary>
     public bool IncludeFeatureUpdates { get; init; }
+
+    /// <summary>
+    /// Windows의 "최신 업데이트가 제공되는 즉시 받기"를 켜는 옵션. 에이전트가 시작 시
+    /// 기기 설정을 켜고 선택적(미리보기) 업데이트까지 검색해 설치 대상으로 포함한다.
+    /// 기본 꺼짐이며, 이 옵션을 끄더라도 사용자가 설정에서 직접 켠 상태는 바꾸지 않는다.
+    /// </summary>
+    public bool GetLatestUpdatesImmediately { get; init; }
 
     /// <summary>최대 자동 재부팅 횟수.</summary>
     public int MaxRebootCount { get; init; } = 5;

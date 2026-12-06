@@ -90,6 +90,7 @@ const POLICY_IDS = {
   drivers: 'drivers',
   definitions: 'definitions',
   feature: 'feature',
+  latestUpdates: 'latest-updates',
   overlay: 'overlay',
   pauseUser: 'pause-user',
   rebootNever: 'reboot-never',
@@ -371,6 +372,7 @@ function readPolicyForm(prefix) {
     includeDrivers: checked('drivers'),
     includeDefinitionUpdates: checked('definitions'),
     includeFeatureUpdates: checked('feature'),
+    getLatestUpdatesImmediately: checked('latestUpdates'),
     maxRebootCount: Number($(fieldSel(prefix, 'maxReboots'))?.value) || 5,
     maxRuntimeHours: 12,
     pauseOnUserLogon: checked('pauseUser'),
@@ -395,6 +397,7 @@ function writePolicyForm(prefix, policy) {
   set('drivers', policy.includeDrivers);
   set('definitions', policy.includeDefinitionUpdates);
   set('feature', policy.includeFeatureUpdates);
+  set('latestUpdates', policy.getLatestUpdatesImmediately);
   set('overlay', policy.overlayEnabled);
   set('pauseUser', policy.pauseOnUserLogon);
   set('rebootNever', policy.rebootPolicy === 'never');

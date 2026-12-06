@@ -20,6 +20,9 @@ public sealed record ManualUpdateOptions
     /// <summary>기능 업데이트(OS 업그레이드) 포함 여부. 학생이 명시적으로 켜야 적용된다.</summary>
     public bool IncludeFeatureUpdates { get; init; }
 
+    /// <summary>"최신 업데이트 제공 즉시 받기" 포함 여부. 학생이 명시적으로 켜야 적용된다.</summary>
+    public bool GetLatestUpdatesImmediately { get; init; }
+
     /// <summary>전체화면 진행 오버레이 사용 여부. Server Core에서는 강제로 꺼진다.</summary>
     public bool OverlayEnabled { get; init; } = true;
 
@@ -33,7 +36,7 @@ public sealed record ManualUpdateOptions
     public bool HasAnyUpdateCategory =>
         IncludeSecurity || IncludeCritical || IncludeImportant ||
         IncludeOptional || IncludeDrivers || IncludeDefinitionUpdates ||
-        IncludeFeatureUpdates;
+        IncludeFeatureUpdates || GetLatestUpdatesImmediately;
 
     /// <summary>프리셋 ID에 해당하는 옵션을 반환한다. 알 수 없는 ID는 표준값을 사용한다.</summary>
     public static ManualUpdateOptions FromPreset(string? presetId, OsInfo? os = null)
@@ -59,6 +62,7 @@ public sealed record ManualUpdateOptions
             IncludeDrivers = sanitized.IncludeDrivers,
             IncludeDefinitionUpdates = sanitized.IncludeDefinitionUpdates,
             IncludeFeatureUpdates = sanitized.IncludeFeatureUpdates,
+            GetLatestUpdatesImmediately = sanitized.GetLatestUpdatesImmediately,
             OverlayEnabled = sanitized.OverlayEnabled,
             PreventAutomaticReboot = sanitized.RebootPolicy == RebootPolicy.Never,
             MaxRebootCount = Clamp(sanitized.MaxRebootCount),
@@ -83,6 +87,7 @@ public sealed record ManualUpdateOptions
             IncludeDrivers = limited.IncludeDrivers,
             IncludeDefinitionUpdates = limited.IncludeDefinitionUpdates,
             IncludeFeatureUpdates = limited.IncludeFeatureUpdates,
+            GetLatestUpdatesImmediately = limited.GetLatestUpdatesImmediately,
             RebootPolicy = limited.PreventAutomaticReboot ? RebootPolicy.Never : RebootPolicy.Auto,
             MaxRebootCount = limited.MaxRebootCount,
             OverlayEnabled = limited.OverlayEnabled,
@@ -104,6 +109,8 @@ public sealed record ManualUpdateOptions
             IncludeDefinitionUpdates = allowed.IncludeDefinitionUpdates && IncludeDefinitionUpdates,
             // 기능 업데이트는 교사 정책의 기본값과 무관하게 학생이 이번 작업에서 명시적으로 선택하면 적용한다.
             IncludeFeatureUpdates = IncludeFeatureUpdates,
+            // 최신 업데이트 즉시 받기도 기능 업데이트와 같이 학생의 명시적 선택을 적용한다.
+            GetLatestUpdatesImmediately = GetLatestUpdatesImmediately,
             OverlayEnabled = allowed.OverlayEnabled && OverlayEnabled,
             PreventAutomaticReboot = allowed.RebootPolicy == RebootPolicy.Never || PreventAutomaticReboot,
             MaxRebootCount = Math.Min(Clamp(allowed.MaxRebootCount), Clamp(MaxRebootCount)),

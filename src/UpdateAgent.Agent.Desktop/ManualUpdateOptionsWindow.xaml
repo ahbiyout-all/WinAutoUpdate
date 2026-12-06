@@ -43,6 +43,9 @@
                         <CheckBox x:Name="FeatureCheck" Content="기능 업데이트 (OS 업그레이드)"
                                   IsChecked="False" Margin="0,0,12,6"
                                   ToolTip="OS 업그레이드가 포함됩니다. 긴 설치 시간과 여러 번의 재부팅이 발생할 수 있습니다." />
+                        <CheckBox x:Name="LatestUpdatesCheck" Content="최신 업데이트 제공 즉시 받기"
+                                  IsChecked="False" Margin="0,0,12,6"
+                                  ToolTip="Windows에서 최신 업데이트를 제공 즉시 받도록 켜고 선택적 업데이트까지 검색합니다." />
                     </WrapPanel>
                 </GroupBox>
 

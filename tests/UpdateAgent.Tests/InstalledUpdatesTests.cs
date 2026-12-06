@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UpdateAgent.Core.Orchestration;
+using UpdateAgent.Core.Policy;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.LabManager.Live;
@@ -367,7 +368,76 @@ public sealed class InstalledUpdatesTests
         Assert.Contains("드라이버", excluded.Description);
 
         var runnerSource = Read("src/UpdateAgent.Core/Orchestration/UpdateJobRunner.cs");
-        Assert.Contains("ScanAsync(includeDrivers: true", runnerSource);
+        Assert.Contains("includeDrivers: true", runnerSource);
+    }
+
+    [Fact]
+    public async Task Scanner_LatestOptIn_EnsuresEnrollmentAndSearchesOptional()
+    {
+        var wua = new FakeWua
+        {
+            ScanToReturn = new WuaScanResult
+            {
+                Updates =
+                [
+                    new WuaUpdate
+                    {
+                        Info = new UpdateItemInfo
+                        {
+                            UpdateId = "opt-1",
+                            Title = "Preview Cumulative Update",
+                            Category = UpdateCategory.Security,
+                            IsSecurity = true,
+                            IsOptional = true,
+                        },
+                    },
+                ],
+            },
+        };
+        var ensured = 0;
+        var scanner = new UpdateScanner(wua, new OsInfo
+        {
+            ProductName = "Windows 11 Pro",
+            EditionId = "Professional",
+            DisplayVersion = "23H2",
+            Build = 22631,
+        }, ensureLatestOptIn: () => ensured++);
+        var policy = UpdatePolicy.Default with { GetLatestUpdatesImmediately = true };
+
+        var report = await scanner.ScanAsync(policy);
+
+        Assert.Equal(1, ensured);
+        Assert.True(wua.LastIncludeOptional);
+        Assert.Contains(report.Selected, u => u.UpdateId == "opt-1");
+        Assert.Empty(report.Excluded);
+    }
+
+    [Fact]
+    public void Evaluator_OptionalUpdate_SelectedOnlyWhenLatestOptedIn()
+    {
+        var optional = new UpdateItemInfo
+        {
+            UpdateId = "opt-1",
+            Title = "Preview Cumulative Update",
+            Category = UpdateCategory.Security,
+            IsSecurity = true,
+            IsOptional = true,
+        };
+
+        var off = UpdatePolicyEvaluator.IsSelected(optional, UpdatePolicy.Default);
+        Assert.False(off.Selected);
+        Assert.Contains("선택적", off.Reason);
+
+        var on = UpdatePolicyEvaluator.IsSelected(
+            optional, UpdatePolicy.Default with { GetLatestUpdatesImmediately = true });
+        Assert.True(on.Selected);
+
+        // 학생이 명시적으로 켠 즉시 받기는 교사 기본값과 무관하게 적용된다(기능 업데이트와 같은 규칙).
+        var manual = new ManualUpdateOptions { GetLatestUpdatesImmediately = true };
+        Assert.True(manual.LimitTo(UpdatePolicy.Default).GetLatestUpdatesImmediately);
+        Assert.True(manual.ApplyTo(UpdatePolicy.Default).GetLatestUpdatesImmediately);
+        Assert.True(ManualUpdateOptions.FromPolicy(
+            UpdatePolicy.Default with { GetLatestUpdatesImmediately = true }).GetLatestUpdatesImmediately);
     }
 
     [Fact]
@@ -595,6 +665,9 @@ public sealed class InstalledUpdatesTests
         Assert.Contains("bulk-shutdown", html);
         Assert.Contains("bulkAgentCommand", app);
         Assert.Contains("data-bulk-action", app);
+        Assert.Contains("p-latest-updates", html);
+        Assert.Contains("ap-latest-updates", html);
+        Assert.Contains("getLatestUpdatesImmediately", app);
 
         var program = Read("src/UpdateAgent.LabManager/Program.cs");
         Assert.Contains("/installed-updates\"", program);
@@ -657,6 +730,7 @@ public sealed class InstalledUpdatesTests
         public IReadOnlyList<InstalledUpdateInfo> Installed { get; init; } = [];
         public WuaScanResult? ScanToReturn { get; init; }
         public bool LastIncludeDrivers { get; private set; }
+        public bool LastIncludeOptional { get; private set; }
         public Func<string, string, WuaUninstallResult>? UninstallImpl { get; init; }
         public List<(string UpdateId, string Revision)> UninstallCalls { get; } = [];
 
@@ -674,6 +748,14 @@ public sealed class InstalledUpdatesTests
         public Task<WuaScanResult> ScanAsync(bool includeDrivers, CancellationToken cancellationToken = default)
         {
             LastIncludeDrivers = includeDrivers;
+            return Task.FromResult(ScanToReturn ?? new WuaScanResult());
+        }
+
+        public Task<WuaScanResult> ScanAsync(
+            bool includeDrivers, bool includeOptional, CancellationToken cancellationToken = default)
+        {
+            LastIncludeDrivers = includeDrivers;
+            LastIncludeOptional = includeOptional;
             return Task.FromResult(ScanToReturn ?? new WuaScanResult());
         }
 

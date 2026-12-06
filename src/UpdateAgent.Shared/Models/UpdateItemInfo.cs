@@ -12,6 +12,9 @@ public sealed record UpdateItemInfo
     public bool IsSecurity { get; init; }
     public bool IsFeatureUpdate { get; init; }
     public bool IsDriver { get; init; }
+
+    /// <summary>선택적 업데이트(BrowseOnly) 검색으로 찾은 항목인지.</summary>
+    public bool IsOptional { get; init; }
     public bool IsDownloaded { get; init; }
     public bool IsMandatory { get; init; }
     public double MaxDownloadSizeBytes { get; init; }

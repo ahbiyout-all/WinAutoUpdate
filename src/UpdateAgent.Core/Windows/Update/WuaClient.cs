@@ -9,6 +9,13 @@ namespace UpdateAgent.Core.Windows.Update;
 public interface IWuaClient
 {
     Task<WuaScanResult> ScanAsync(bool includeDrivers, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 선택적(BrowseOnly) 업데이트까지 검색한다. 기본 구현은 선택적 검색 없이 기존 경로를 쓴다.
+    /// </summary>
+    Task<WuaScanResult> ScanAsync(
+        bool includeDrivers, bool includeOptional, CancellationToken cancellationToken = default) =>
+        ScanAsync(includeDrivers, cancellationToken);
     Task<WuaOperationResult> DownloadAsync(WuaUpdate update, CancellationToken cancellationToken = default);
     Task<WuaInstallResult> InstallAsync(WuaUpdate update, CancellationToken cancellationToken = default);
     Task<WuaSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default);
@@ -40,6 +47,8 @@ public sealed class WuaClient : IWuaClient, IDisposable
 {
     private const string SoftwareSearch = "IsInstalled=0 and IsHidden=0 and Type='Software'";
     private const string DriverSearch = "IsInstalled=0 and IsHidden=0 and Type='Driver'";
+    private const string OptionalSoftwareSearch =
+        "IsInstalled=0 and IsHidden=0 and Type='Software' and BrowseOnly=1";
 
     private readonly StaExecutor _sta;
     private readonly bool _ownsExecutor;
@@ -54,12 +63,16 @@ public sealed class WuaClient : IWuaClient, IDisposable
         _ownsExecutor = ownsExecutor;
     }
 
-    public Task<WuaScanResult> ScanAsync(bool includeDrivers, CancellationToken cancellationToken = default)
+    public Task<WuaScanResult> ScanAsync(bool includeDrivers, CancellationToken cancellationToken = default) =>
+        ScanAsync(includeDrivers, includeOptional: false, cancellationToken);
+
+    public Task<WuaScanResult> ScanAsync(
+        bool includeDrivers, bool includeOptional, CancellationToken cancellationToken = default)
     {
-        return _sta.InvokeAsync(() => ScanCore(includeDrivers), cancellationToken);
+        return _sta.InvokeAsync(() => ScanCore(includeDrivers, includeOptional), cancellationToken);
     }
 
-    private WuaScanResult ScanCore(bool includeDrivers)
+    private WuaScanResult ScanCore(bool includeDrivers, bool includeOptional)
     {
         try
         {
@@ -79,13 +92,26 @@ public sealed class WuaClient : IWuaClient, IDisposable
             TrySet(() => searcher.SearchScope = 1); // ssMachine
 
             var updates = new List<WuaUpdate>();
-            Collect(searcher, SoftwareSearch, updates);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Collect(searcher, SoftwareSearch, updates, seen);
+
+            if (includeOptional)
+            {
+                try
+                {
+                    Collect(searcher, OptionalSoftwareSearch, updates, seen, isOptional: true);
+                }
+                catch (Exception ex) when (ex is COMException or InvalidCastException)
+                {
+                    // 선택적 업데이트 검색 실패는 일반 검색 결과를 실패로 만들지 않는다.
+                }
+            }
 
             if (includeDrivers)
             {
                 try
                 {
-                    Collect(searcher, DriverSearch, updates);
+                    Collect(searcher, DriverSearch, updates, seen);
                 }
                 catch (Exception ex) when (ex is COMException or InvalidCastException)
                 {
@@ -114,7 +140,9 @@ public sealed class WuaClient : IWuaClient, IDisposable
         }
     }
 
-    private static void Collect(dynamic searcher, string criteria, List<WuaUpdate> updates)
+    private static void Collect(
+        dynamic searcher, string criteria, List<WuaUpdate> updates,
+        HashSet<string> seen, bool isOptional = false)
     {
         dynamic result = searcher.Search(criteria);
         int count = result.Updates.Count;
@@ -122,7 +150,9 @@ public sealed class WuaClient : IWuaClient, IDisposable
         for (var i = 0; i < count; i++)
         {
             dynamic update = result.Updates.Item(i);
-            var info = MapUpdate(update);
+            UpdateItemInfo info = MapUpdate(update);
+            if (isOptional && !info.IsOptional) info = info with { IsOptional = true };
+            if (!seen.Add(info.UpdateId + "|" + info.RevisionNumber)) continue;
             updates.Add(new WuaUpdate { Info = info, Native = update });
         }
     }

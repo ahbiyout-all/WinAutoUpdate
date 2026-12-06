@@ -42,6 +42,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     private readonly IUserSessionProbe _sessions;
     private readonly IJobProgressSink _sink;
     private readonly UpdateJobRunnerOptions _options;
+    private readonly Action _ensureLatestOptIn;
     private readonly ILogger<UpdateJobRunner> _logger;
     private readonly SemaphoreSlim _control = new(1, 1);
     private readonly SemaphoreSlim _persistLock = new(1, 1);
@@ -70,7 +71,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         IUserSessionProbe sessions,
         IJobProgressSink sink,
         ILogger<UpdateJobRunner> logger,
-        UpdateJobRunnerOptions? options = null)
+        UpdateJobRunnerOptions? options = null,
+        Action? ensureLatestOptIn = null)
     {
         _wua = wua;
         _store = store;
@@ -81,6 +83,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         _sink = sink;
         _logger = logger;
         _options = options ?? new UpdateJobRunnerOptions();
+        _ensureLatestOptIn = ensureLatestOptIn ?? (() => LatestUpdatesOptIn.EnsureOptedIn());
     }
 
     public bool IsRunning => _isRunning;
@@ -646,12 +649,19 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 await PersistAsync(context, cancellationToken);
 
                 WuaScanResult scan = null!;
+                if (context.Policy.GetLatestUpdatesImmediately)
+                {
+                    _ensureLatestOptIn();
+                }
                 for (var scanAttempt = 0; ; scanAttempt++)
                 {
                     try
                     {
                         // 드라이버 검색도 항상 수행하고 정책이 선별한다(제외 목록에 사유와 함께 표시).
-                        scan = await _wua.ScanAsync(includeDrivers: true, cancellationToken);
+                        scan = await _wua.ScanAsync(
+                            includeDrivers: true,
+                            includeOptional: context.Policy.GetLatestUpdatesImmediately,
+                            cancellationToken);
                         break;
                     }
                     catch (WuaException ex) when (scanAttempt < 2)

@@ -19,11 +19,13 @@ public sealed class UpdateScanner
 {
     private readonly IWuaClient _wua;
     private readonly OsInfo _os;
+    private readonly Action _ensureLatestOptIn;
 
-    public UpdateScanner(IWuaClient wua, OsInfo? os = null)
+    public UpdateScanner(IWuaClient wua, OsInfo? os = null, Action? ensureLatestOptIn = null)
     {
         _wua = wua;
         _os = os ?? WindowsOsInfoProvider.GetCurrent();
+        _ensureLatestOptIn = ensureLatestOptIn ?? (() => LatestUpdatesOptIn.EnsureOptedIn());
     }
 
     public OsInfo Os => _os;
@@ -34,7 +36,14 @@ public sealed class UpdateScanner
         var effectivePolicy = policy.ForExecution(_os);
         // 드라이버도 항상 검색해 정책 제외 사유와 함께 보고한다.
         // 검색 자체를 생략하면 설정 화면의 선택적(드라이버) 업데이트가 "없다"로 보인다.
-        var result = await _wua.ScanAsync(includeDrivers: true, cancellationToken);
+        if (effectivePolicy.GetLatestUpdatesImmediately)
+        {
+            _ensureLatestOptIn();
+        }
+        var result = await _wua.ScanAsync(
+            includeDrivers: true,
+            includeOptional: effectivePolicy.GetLatestUpdatesImmediately,
+            cancellationToken);
         var evaluation = UpdatePolicyEvaluator.Evaluate(
             result.Updates.Select(u => u.Info),
             effectivePolicy);

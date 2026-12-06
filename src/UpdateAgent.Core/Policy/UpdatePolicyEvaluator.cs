@@ -59,6 +59,14 @@ public static class UpdatePolicyEvaluator
                 : (false, "정의 업데이트 제외 정책");
         }
 
+        // 선택적 업데이트는 "최신 업데이트 제공 즉시 받기"를 켠 경우에만 설치 대상으로 삼는다.
+        if (update.IsOptional)
+        {
+            return policy.GetLatestUpdatesImmediately
+                ? (true, "최신 업데이트 즉시 받기 선택됨")
+                : (false, "선택적 업데이트 제외 정책");
+        }
+
         // 교사가 모든 범주를 껐으면 WUA의 필수 플래그도 설치를 강행하지 못한다.
         if (!policy.HasAnyUpdateCategory)
             return (false, "모든 업데이트 범주가 비활성화되었습니다");
