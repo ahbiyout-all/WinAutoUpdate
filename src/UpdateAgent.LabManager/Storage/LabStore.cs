@@ -266,6 +266,15 @@ public sealed class LabStore
             CREATE UNIQUE INDEX IF NOT EXISTS ux_job_transitions_dedupe
                 ON job_transitions(job_id, dedupe_key);
 
+            -- PC별 마지막 설치 업데이트 목록. 에이전트 행(telemetry)과 분리해 대시보드 목록이
+            -- 목록 본문까지 매번 싣지 않게 하고, 오래된 스냅샷이 최신 목록을 덮지 않게 한다.
+            CREATE TABLE IF NOT EXISTS installed_updates (
+                agent_id TEXT PRIMARY KEY,
+                scanned_at TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             -- 이전 릴리스에서 대소문자만 다른 에이전트/정책 키가 저장될 수 있었다.
             -- 최신 행 하나만 남기고 모두 소문자로 정규화해 중복 PC와 정책 키 충돌을 제거한다.
             WITH ranked AS (
@@ -387,9 +396,10 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$state", (int)telemetry.State);
         command.Parameters.AddWithValue("$seen", UtcTimestamps.FormatNow());
         command.Parameters.AddWithValue("$info", UpdateAgentJson.Serialize(ToUtc(agent)));
-        // 사용자 표시 이름은 개인정보이므로 DB에 저장하지 않는다. 레거시 값도 여기서 제거한다.
+        // 설치 목록은 별도 표가 원본이므로 에이전트 행에는 싣지 않고,
+        // 표시 이름(LoggedOnUsers)도 개인정보라 저장하지 않는다.
         command.Parameters.AddWithValue("$telemetry",
-            UpdateAgentJson.Serialize(ToUtc(telemetry) with { LoggedOnUsers = [] }));
+            UpdateAgentJson.Serialize(ToUtc(telemetry) with { LoggedOnUsers = [], InstalledUpdates = null }));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -421,6 +431,14 @@ public sealed class LabStore
                 settingCommand.CommandText = "DELETE FROM settings WHERE key = $key;";
                 settingCommand.Parameters.AddWithValue("$key", "agent-policy:" + canonicalId);
                 await settingCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            // 폐기한 PC의 설치 목록도 함께 지운다. 같은 ID 재등록 시 옛 목록이 되살아나면 안 된다.
+            await using (var installedCleanup = connection.CreateCommand())
+            {
+                installedCleanup.CommandText = "DELETE FROM installed_updates WHERE agent_id = $id;";
+                installedCleanup.Parameters.AddWithValue("$id", canonicalId);
+                await installedCleanup.ExecuteNonQueryAsync(cancellationToken);
             }
 
             // 폐기/재이미징된 PC의 미전달 명령이 같은 ID로 다시 등록된 PC에 실행되지 않게 한다.
@@ -1476,6 +1494,98 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
         command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken) ?? 0);
+    }
+
+    /// <summary>특정 타입의 미확정 명령이 이미 있는지. 설치 목록 확인 요청 중복을 막는다.</summary>
+    public async Task<bool> HasPendingCommandOfTypeAsync(
+        string agentId,
+        CommandType type,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT 1 FROM commands
+            WHERE agent_id = $agent COLLATE NOCASE AND type = $type
+              AND status IN ($pending, $delivered)
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+        command.Parameters.AddWithValue("$type", (int)type);
+        command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+        command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
+    }
+
+    /// <summary>
+    /// 설치 업데이트 스냅샷을 저장한다. 기존보다 새 스냅샷만 반영하고,
+    /// 실제로 저장소에 있는 스냅샷의 확인 시각을 돌려준다(에이전트 확정 응답용).
+    /// </summary>
+    public async Task<DateTimeOffset> SaveInstalledUpdatesSnapshotAsync(
+        string agentId,
+        InstalledUpdatesSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var canonicalId = AgentIdGuard.Canonical(agentId);
+        var scannedAt = snapshot.ScannedAt?.ToUniversalTime() ?? UtcTimestamps.Now;
+        var normalized = snapshot with
+        {
+            AgentId = canonicalId,
+            ScannedAt = scannedAt,
+            Items = snapshot.Items ?? [],
+        };
+
+        await using var connection = await OpenAsync(cancellationToken);
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO installed_updates(agent_id, scanned_at, snapshot_json, updated_at)
+                VALUES($id, $scanned, $snapshot, $now)
+                ON CONFLICT(agent_id) DO UPDATE SET
+                    scanned_at = excluded.scanned_at,
+                    snapshot_json = excluded.snapshot_json,
+                    updated_at = excluded.updated_at
+                WHERE excluded.scanned_at > installed_updates.scanned_at;
+                """;
+            command.Parameters.AddWithValue("$id", canonicalId);
+            command.Parameters.AddWithValue("$scanned", UtcTimestamps.Format(scannedAt));
+            command.Parameters.AddWithValue("$snapshot", UpdateAgentJson.Serialize(normalized));
+            command.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using var read = connection.CreateCommand();
+        read.CommandText = "SELECT scanned_at FROM installed_updates WHERE agent_id = $id;";
+        read.Parameters.AddWithValue("$id", canonicalId);
+        var stored = await read.ExecuteScalarAsync(cancellationToken) as string;
+        return stored is null ? scannedAt : UtcTimestamps.Parse(stored);
+    }
+
+    /// <summary>PC 한 대의 최신 설치 업데이트 스냅샷. 확인한 적이 없으면 null이다.</summary>
+    public async Task<InstalledUpdatesSnapshot?> GetInstalledUpdatesSnapshotAsync(
+        string agentId,
+        CancellationToken cancellationToken = default)
+    {
+        var canonicalId = AgentIdGuard.Canonical(agentId);
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT snapshot_json FROM installed_updates
+            WHERE agent_id = $id COLLATE NOCASE LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$id", canonicalId);
+        var json = await command.ExecuteScalarAsync(cancellationToken) as string;
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        var snapshot = UpdateAgentJson.Deserialize<InstalledUpdatesSnapshot>(json);
+        if (snapshot is null) return null;
+        return snapshot with
+        {
+            AgentId = canonicalId,
+            ScannedAt = snapshot.ScannedAt?.ToUniversalTime(),
+            Items = snapshot.Items ?? [],
+        };
     }
 
     /// <summary>

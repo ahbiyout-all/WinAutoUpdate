@@ -36,6 +36,8 @@ internal static class Program
             return command switch
             {
                 "scan" => await RunScanAsync(options, cts.Token),
+                "installed" => await RunInstalledListAsync(options, cts.Token),
+                "uninstall" => await RunUninstallAsync(options, args.Skip(1).ToArray(), cts.Token),
                 "preflight" => await RunPreflightAsync(options, cts.Token),
                 "run" => await RunJobAsync(options, cts.Token),
                 "resume" => await RunJobAsync(options, cts.Token, resumeOnly: true),
@@ -95,6 +97,115 @@ internal static class Program
         }
 
         return 0;
+    }
+
+    private static async Task<int> RunInstalledListAsync(Dictionary<string, string?> options, CancellationToken ct)
+    {
+        using var wua = new WuaClient();
+        var manager = new InstalledUpdateManager(wua);
+        var snapshot = await manager.GetSnapshotAsync(ct);
+
+        if (options.ContainsKey("json"))
+        {
+            Console.WriteLine(UpdateAgentJson.Serialize(snapshot));
+            return 0;
+        }
+
+        Console.WriteLine($"PC: {Environment.MachineName}");
+        Console.WriteLine($"확인 시각: {snapshot.ScannedAt:yyyy-MM-dd HH:mm:ss}");
+        Console.WriteLine($"전체 {snapshot.TotalCount}건 · 제거 가능 {snapshot.RemovableCount}건 · 제거 불가 {snapshot.NonRemovableCount}건");
+        Console.WriteLine();
+        foreach (var item in snapshot.Items)
+        {
+            var marker = item.IsRemovable ? "[제거 가능]" : "[제거 불가]";
+            var reason = item.IsRemovable || string.IsNullOrWhiteSpace(item.RemovalBlockedReason)
+                ? ""
+                : $" — {item.RemovalBlockedReason}";
+            var installed = item.InstalledAt is { } at ? at.ToString("yyyy-MM-dd") : "-";
+            Console.WriteLine($"  {marker} {item.KbLabel,-16} {item.UpdateType,-8} 설치일 {installed,-12} {item.Title}{reason}");
+            Console.WriteLine($"      id: {item.UpdateId}");
+        }
+        return 0;
+    }
+
+    private static async Task<int> RunUninstallAsync(
+        Dictionary<string, string?> options, string[] rest, CancellationToken ct)
+    {
+        // 서비스가 떠 있으면 같은 WUA를 두고 다투지 않기 위해 대시보드로 안내한다.
+        var serviceProbe = await TrySendLocalControlAsync(LocalControlActions.GetStatus, ct);
+        if (serviceProbe is not null)
+        {
+            Console.Error.WriteLine(
+                "UpdateAgent 서비스가 실행 중입니다. 설치 업데이트 제거는 교사 대시보드에서 하거나, " +
+                "서비스를 중지한 뒤 CLI로 실행하세요.");
+            return 2;
+        }
+
+        using var wua = new WuaClient();
+        var manager = new InstalledUpdateManager(wua);
+        var snapshot = await manager.GetSnapshotAsync(ct);
+
+        var target = options.TryGetValue("id", out var idValue) ? idValue
+            : options.TryGetValue("kb", out var kbValue) ? kbValue
+            : rest.FirstOrDefault(arg => !arg.StartsWith('-'));
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            Console.Error.WriteLine("제거할 업데이트를 지정하세요. 예: uninstall --kb 5034441 --yes");
+            return 2;
+        }
+
+        var targetDigits = WusaUninstall.ToKbDigits(target);
+        var matches = snapshot.Items.Where(item =>
+            string.Equals(item.UpdateId, target, StringComparison.OrdinalIgnoreCase) ||
+            (targetDigits.Length > 0 && item.KbArticleIds.Any(kb =>
+                string.Equals(WusaUninstall.ToKbDigits(kb), targetDigits, StringComparison.Ordinal)))).ToList();
+        if (matches.Count == 0)
+        {
+            Console.Error.WriteLine($"설치 목록에서 찾지 못했습니다: {target}");
+            return 2;
+        }
+        if (matches.Count > 1)
+        {
+            Console.Error.WriteLine("같은 KB가 여러 리비전 설치되어 있습니다. 포괄 지정이 아닌 id로 다시 지정하세요:");
+            foreach (var match in matches) Console.Error.WriteLine($"  {match.KbLabel} id: {match.UpdateId}");
+            return 2;
+        }
+
+        var item = matches[0];
+        if (!item.IsRemovable)
+        {
+            Console.Error.WriteLine($"제거할 수 없습니다: {item.KbLabel} — {item.RemovalBlockedReason}");
+            return 2;
+        }
+
+        if (!options.ContainsKey("yes"))
+        {
+            Console.Write($"\n{item.KbLabel} · {item.Title}\n정말 제거할까요? (다시 설치해야 복구됩니다) [y/N] ");
+            var answer = Console.ReadLine()?.Trim();
+            if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("취소했습니다.");
+                return 0;
+            }
+        }
+
+        var report = await manager.RemoveAsync(
+            [new RemoveInstalledUpdateItem
+            {
+                UpdateId = item.UpdateId,
+                RevisionNumber = item.RevisionNumber,
+                KbArticleIds = item.KbArticleIds,
+            }], ct);
+        var outcome = report.Outcomes.FirstOrDefault();
+        if (outcome is null)
+        {
+            Console.Error.WriteLine("제거 결과가 없습니다.");
+            return 1;
+        }
+        Console.WriteLine($"[{outcome.StatusLabel}] {outcome.Label} {outcome.Title} — {outcome.Message}");
+        if (outcome.RebootRequired) Console.WriteLine("재부팅이 필요합니다.");
+        return outcome.Status == InstalledUpdateRemovalStatus.Removed ? 0 : 1;
     }
 
     private static async Task<int> RunPreflightAsync(Dictionary<string, string?> options, CancellationToken ct)
@@ -525,6 +636,8 @@ internal static class Program
 
             사용법:
               UpdateAgent.Cli scan       [--drivers] [--optional] [--feature-updates] [--json]
+              UpdateAgent.Cli installed  [--json]
+              UpdateAgent.Cli uninstall  (--kb <번호>|--id <UpdateID>|<KB번호>) [--yes]
               UpdateAgent.Cli preflight  [--confirm-maestro]
               UpdateAgent.Cli run        [--confirm-maestro] [--max-reboots 5] [--dry-run]
                                          [--optional] [--drivers] [--feature-updates] [--pause-on-user]

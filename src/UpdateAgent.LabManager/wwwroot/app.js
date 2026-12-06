@@ -18,6 +18,10 @@ let startCapability = null;
 let agentPolicyCapability = null;
 let agentPolicyTargetId = null;
 let savedPolicySelection = { withOverride: 0, total: 0 };
+let installedAgent = null;
+let installedSnapshot = null;
+let installedSelected = new Set();
+let installedPollToken = 0;
 
 const OS_GROUPS = [
   { id: 'windows-11', label: 'Windows 11', tone: 'blue' },
@@ -655,6 +659,7 @@ function renderAgents() {
     actionCell.className = 'actions';
     actionCell.appendChild(actionButton('WoL', () => wakeAgent(agent), !online));
     actionCell.appendChild(actionButton('옵션', () => openAgentPolicyDialog(agent)));
+    actionCell.appendChild(actionButton('설치 내역', () => openInstalledUpdates(agent)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
     actionCell.appendChild(actionButton('해제', () => unlockAgent(agent)));
@@ -921,6 +926,213 @@ async function jobCommand(job, action) {
 
 function jobActionLabel(action) {
   return action === 'pause' ? '일시중지' : action === 'resume' ? '재개' : '취소';
+}
+
+// ---------------- 설치된 업데이트 ----------------
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function installedSupports(agent, type) {
+  return Array.isArray(agent?.supportedCommandTypes) && agent.supportedCommandTypes.includes(type);
+}
+
+function installedKey(item) {
+  return `${item.updateId || ''}|${item.revisionNumber || ''}`;
+}
+
+function installedRecord() {
+  if (!installedAgent) return null;
+  return agents.find((record) => record.agent?.agentId === installedAgent.agentId) || null;
+}
+
+async function openInstalledUpdates(agent) {
+  installedPollToken++;
+  installedAgent = agent;
+  installedSelected = new Set();
+  installedSnapshot = null;
+  setInstalledStatus('');
+  $('#installed-modal').classList.remove('hidden');
+  $('#installed-title').textContent = `설치된 업데이트 · ${agent.machineName || ''}`;
+  await reloadInstalledUpdates();
+}
+
+function closeInstalledUpdates() {
+  installedPollToken++;
+  $('#installed-modal')?.classList.add('hidden');
+}
+
+function setInstalledStatus(text) {
+  const host = $('#installed-status');
+  if (host) host.textContent = text || '';
+}
+
+async function reloadInstalledUpdates() {
+  if (!installedAgent) return;
+  try {
+    installedSnapshot = await api(`/api/admin/agents/${encodeURIComponent(installedAgent.agentId)}/installed-updates`);
+    renderInstalledUpdates();
+  } catch (error) {
+    toast(error.message || '설치 목록을 불러오지 못했습니다.', 'error');
+  }
+}
+
+function renderInstalledUpdates() {
+  const record = installedRecord();
+  const online = record?.online === true;
+  const agent = record?.agent || installedAgent || {};
+  const snapshot = installedSnapshot || {};
+  const items = snapshot.items || [];
+  const removable = items.filter((item) => item.isRemovable === true);
+
+  $('#installed-pc').textContent = `${agent.machineName || ''} · ${online ? '온라인' : '오프라인'}`;
+  $('#installed-scanned').textContent = snapshot.scannedAt
+    ? `${timeText(snapshot.scannedAt)} · ${agoText(snapshot.scannedAt)}`
+    : '아직 확인하지 않음';
+  const total = Number.isFinite(snapshot.totalCount) ? snapshot.totalCount : items.length;
+  const removableCount = Number.isFinite(snapshot.removableCount) ? snapshot.removableCount : removable.length;
+  const blockedCount = Number.isFinite(snapshot.nonRemovableCount)
+    ? snapshot.nonRemovableCount : Math.max(0, total - removableCount);
+  $('#installed-counts').textContent = `전체 ${total}건 · 제거 가능 ${removableCount}건 · 제거 불가 ${blockedCount}건`;
+
+  const list = $('#installed-list');
+  list.innerHTML = '';
+  if (!snapshot.scannedAt) {
+    list.innerHTML = '<div class="empty">아직 확인한 설치 목록이 없습니다. "에이전트에 확인 요청"을 누르세요.</div>';
+  } else if (items.length === 0) {
+    list.innerHTML = '<div class="empty">설치된 업데이트가 없습니다.</div>';
+  } else {
+    for (const item of items) {
+      const isRemovable = item.isRemovable === true;
+      const key = installedKey(item);
+      const row = el('div', 'item-row installed-row');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.disabled = !isRemovable;
+      check.checked = isRemovable && installedSelected.has(key);
+      check.addEventListener('change', () => {
+        if (check.checked) installedSelected.add(key);
+        else installedSelected.delete(key);
+        renderInstalledUpdates();
+      });
+      row.appendChild(check);
+
+      const kb = el('div', 'installed-kb', item.kbLabel || 'KB-');
+      row.appendChild(kb);
+
+      const title = el('div', 'installed-title');
+      const dateText = item.installedAt ? ` · 설치 ${timeText(item.installedAt)}` : '';
+      const categoryText = item.categoryName || item.category || '';
+      title.innerHTML = `<div>${escapeHtml(valueText(item.title))}</div>` +
+        `<div class="muted small">${escapeHtml(valueText(categoryText))}${escapeHtml(dateText)}</div>`;
+      row.appendChild(title);
+
+      const state = el('div');
+      state.innerHTML = isRemovable ? chip('제거 가능', 'green') : chip('제거 불가', 'gray');
+      row.appendChild(state);
+
+      if (!isRemovable && item.removalBlockedReason) {
+        row.appendChild(el('div', 'installed-blocked small', item.removalBlockedReason));
+      }
+      list.appendChild(row);
+    }
+  }
+
+  const selectAll = $('#installed-select-all');
+  selectAll.disabled = removable.length === 0;
+  selectAll.checked = removable.length > 0 && removable.every((item) => installedSelected.has(installedKey(item)));
+  $('#installed-selected-count').textContent = installedSelected.size > 0 ? `${installedSelected.size}건 선택됨` : '';
+
+  const scanButton = $('#installed-scan');
+  scanButton.disabled = !online || !installedSupports(agent, 'listInstalledUpdates');
+  scanButton.title = !installedSupports(agent, 'listInstalledUpdates')
+    ? '이 에이전트는 설치 목록 확인을 지원하지 않습니다.'
+    : online ? '' : '오프라인 PC에는 확인할 수 없습니다.';
+  const removeButton = $('#installed-remove');
+  removeButton.disabled = installedSelected.size === 0 || !installedSupports(agent, 'removeInstalledUpdates');
+  removeButton.title = installedSupports(agent, 'removeInstalledUpdates')
+    ? '' : '이 에이전트는 설치 업데이트 제거를 지원하지 않습니다.';
+}
+
+async function waitForInstalledSnapshot(token, previousScannedAt, attempts, intervalMs) {
+  for (let i = 0; i < attempts; i++) {
+    await wait(intervalMs);
+    if (installedPollToken !== token || $('#installed-modal')?.classList.contains('hidden')) return null;
+    try {
+      const snapshot = await api(`/api/admin/agents/${encodeURIComponent(installedAgent.agentId)}/installed-updates`);
+      if (snapshot?.scannedAt && snapshot.scannedAt !== previousScannedAt) return snapshot;
+    } catch {
+      // 확인 중 일시 오류는 다음 재시도에서 다시 읽는다.
+    }
+  }
+  return null;
+}
+
+async function requestInstalledScan() {
+  if (!installedAgent) return;
+  const token = ++installedPollToken;
+  const previousScannedAt = installedSnapshot?.scannedAt || null;
+  try {
+    await api(`/api/admin/agents/${encodeURIComponent(installedAgent.agentId)}/installed-updates/scan`, { method: 'POST' });
+  } catch (error) {
+    toast(error.message || '확인 요청에 실패했습니다.', 'error');
+    return;
+  }
+  setInstalledStatus('에이전트에서 설치 목록을 확인하고 있습니다...');
+  const snapshot = await waitForInstalledSnapshot(token, previousScannedAt, 20, 3000);
+  if (installedPollToken !== token) return;
+  if (snapshot) {
+    installedSnapshot = snapshot;
+    installedSelected = new Set();
+    setInstalledStatus('');
+    renderInstalledUpdates();
+    toast('설치 목록을 확인했습니다.');
+  } else {
+    setInstalledStatus('아직 확인 결과가 없습니다. 잠시 뒤 "목록 새로고침"을 눌러주세요.');
+    renderInstalledUpdates();
+  }
+}
+
+async function removeSelectedInstalled() {
+  if (!installedAgent || !installedSnapshot) return;
+  const selectedItems = (installedSnapshot.items || [])
+    .filter((item) => item.isRemovable === true && installedSelected.has(installedKey(item)));
+  if (selectedItems.length === 0) return;
+  const labels = selectedItems.map((item) => item.kbLabel || 'KB-').join(', ');
+  if (!confirm(`선택한 ${selectedItems.length}건을 제거합니다.\n${labels}\n\n제거한 업데이트는 다시 설치해야 복구됩니다. 계속할까요?`)) return;
+
+  const token = ++installedPollToken;
+  const previousScannedAt = installedSnapshot.scannedAt || null;
+  try {
+    await api(`/api/admin/agents/${encodeURIComponent(installedAgent.agentId)}/installed-updates/remove`, {
+      method: 'POST',
+      body: JSON.stringify({
+        items: selectedItems.map((item) => ({
+          updateId: item.updateId,
+          revisionNumber: item.revisionNumber || '',
+          kbArticleIds: item.kbArticleIds || [],
+        })),
+      }),
+    });
+  } catch (error) {
+    toast(error.message || '제거 요청에 실패했습니다.', 'error');
+    return;
+  }
+
+  installedSelected = new Set();
+  setInstalledStatus('에이전트에서 선택한 업데이트를 제거하고 있습니다...');
+  renderInstalledUpdates();
+  const snapshot = await waitForInstalledSnapshot(token, previousScannedAt, 60, 5000);
+  if (installedPollToken !== token) return;
+  if (snapshot) {
+    installedSnapshot = snapshot;
+    setInstalledStatus('');
+    renderInstalledUpdates();
+    toast('제거 후 설치 목록을 확인했습니다.');
+  } else {
+    setInstalledStatus('제거 결과를 아직 확인하지 못했습니다. 잠시 뒤 "목록 새로고침"을 눌러주세요.');
+    renderInstalledUpdates();
+  }
+  refresh();
 }
 
 async function submitStart() {
@@ -1421,6 +1633,31 @@ function wireEvents() {
   $('#detail-close').addEventListener('click', () => {
     $('#detail-modal').classList.add('hidden');
     openJobId = null;
+  });
+  $('#installed-close')?.addEventListener('click', closeInstalledUpdates);
+  $('#installed-reload')?.addEventListener('click', async () => {
+    installedPollToken++;
+    setInstalledStatus('');
+    await reloadInstalledUpdates();
+  });
+  $('#installed-scan')?.addEventListener('click', async () => {
+    try { await requestInstalledScan(); }
+    catch (error) { toast(error.message || '확인 요청에 실패했습니다.', 'error'); }
+  });
+  $('#installed-remove')?.addEventListener('click', async () => {
+    try { await removeSelectedInstalled(); }
+    catch (error) { toast(error.message || '제거 요청에 실패했습니다.', 'error'); }
+  });
+  $('#installed-select-all')?.addEventListener('change', (event) => {
+    const items = installedSnapshot?.items || [];
+    installedSelected = new Set(
+      event.target.checked
+        ? items.filter((item) => item.isRemovable === true).map(installedKey)
+        : []);
+    renderInstalledUpdates();
+  });
+  $('#installed-modal')?.addEventListener('click', (event) => {
+    if (event.target === $('#installed-modal')) closeInstalledUpdates();
   });
   $('#detail-modal').addEventListener('click', (event) => {
     if (event.target === $('#detail-modal')) {

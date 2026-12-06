@@ -289,6 +289,24 @@ public sealed class Worker : BackgroundService
                 _logger.LogWarning("서버 알림: {Notice}", notice);
             }
 
+            // 서버가 설치 업데이트 스냅샷 수령을 확정하면 대기 중인 사본을 지운다.
+            // 확정 전에는 다음 체크인에 다시 실려 보내므로 응답이 끊겨도 목록이 유실되지 않는다.
+            var pendingSnapshotAt = request.Telemetry.InstalledUpdates?.ScannedAt;
+            if (pendingSnapshotAt is { } pendingAt &&
+                response.InstalledUpdatesSnapshotScannedAt is { } acknowledgedAt &&
+                acknowledgedAt >= pendingAt)
+            {
+                try
+                {
+                    await _store.SetSettingAsync(
+                        CommandExecutor.InstalledUpdatesSettingKey, "", cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "설치 업데이트 스냅샷 정리 실패");
+                }
+            }
+
             if (response.Commands.Count > 0)
             {
                 // 긴 명령이 체크인 루프를 막지 않도록 백그라운드로 실행한다.
@@ -375,6 +393,21 @@ public sealed class Worker : BackgroundService
         var current = _runner.Current;
         var state = DetermineState(current);
 
+        InstalledUpdatesSnapshot? installedSnapshot = null;
+        try
+        {
+            var snapshotJson = await _store.GetSettingAsync(
+                CommandExecutor.InstalledUpdatesSettingKey, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(snapshotJson))
+            {
+                installedSnapshot = UpdateAgentJson.Deserialize<InstalledUpdatesSnapshot>(snapshotJson);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "대기 중인 설치 업데이트 스냅샷을 읽지 못했습니다.");
+        }
+
         var agent = new AgentInfo
         {
             AgentId = agentId,
@@ -416,6 +449,9 @@ public sealed class Worker : BackgroundService
             RebootPending = rebootProbe.Pending ?? false,
             RebootPendingProbeFailed = rebootProbe.ProbeFailed,
             Maestro = maestro,
+            InstalledUpdates = installedSnapshot is null
+                ? null
+                : installedSnapshot with { AgentId = agentId },
             FreeDiskMb = hardware.FreeDiskMb,
             OnAcPower = hardware.OnAcPower,
             LastError = ResolveTelemetryLastError(current?.Summary.LastError, _labManager.LastError),

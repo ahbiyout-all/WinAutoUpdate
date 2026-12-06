@@ -64,6 +64,9 @@ public enum CommandType
     ApplyPowerSchedule = 12,
     ClearPowerSchedule = 13,
     UpdateAgent = 14,
+    // 설치된 업데이트 목록 확인/제거. 구버전 에이전트는 지원 목록으로 게이트한다.
+    ListInstalledUpdates = 15,
+    RemoveInstalledUpdates = 16,
 }
 
 public enum CommandStatus

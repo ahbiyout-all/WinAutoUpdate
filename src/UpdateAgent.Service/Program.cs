@@ -108,6 +108,8 @@ try
         }));
 
     // 원격 관리 + 학생용 앱 로컬 제어
+    builder.Services.AddSingleton<IInstalledUpdateManager>(
+        sp => new InstalledUpdateManager(sp.GetRequiredService<IWuaClient>()));
     builder.Services.AddSingleton<ServerPolicyProvider>();
     builder.Services.AddSingleton<LabManagerClient>();
     builder.Services.AddSingleton<CommandExecutor>();

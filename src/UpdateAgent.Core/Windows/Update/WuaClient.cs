@@ -13,6 +13,23 @@ public interface IWuaClient
     Task<WuaInstallResult> InstallAsync(WuaUpdate update, CancellationToken cancellationToken = default);
     Task<WuaSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default);
     Task<bool> IsBusyAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>현재 설치된 업데이트 목록(제거 가능 여부 포함). 기본 구현은 빈 목록이다.</summary>
+    Task<IReadOnlyList<InstalledUpdateInfo>> GetInstalledUpdatesAsync(
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<InstalledUpdateInfo>>([]);
+
+    /// <summary>
+    /// UpdateID로 현재 항목을 다시 찾아 제거한다. 기본 구현은 찾지 못한 것으로 응답한다.
+    /// </summary>
+    Task<WuaUninstallResult> UninstallUpdateAsync(
+        string updateId, string revisionNumber, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new WuaUninstallResult
+        {
+            Success = false,
+            ResultCode = 4,
+            Message = "이 클라이언트는 설치 업데이트 제거를 지원하지 않습니다.",
+        });
 }
 
 /// <summary>
@@ -212,6 +229,273 @@ public sealed class WuaClient : IWuaClient, IDisposable
         }
     }
 
+    public Task<IReadOnlyList<InstalledUpdateInfo>> GetInstalledUpdatesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        return _sta.InvokeAsync(GetInstalledUpdatesCore, cancellationToken);
+    }
+
+    private IReadOnlyList<InstalledUpdateInfo> GetInstalledUpdatesCore()
+    {
+        try
+        {
+            dynamic session = CreateCom("Microsoft.Update.Session");
+            dynamic searcher = session.CreateUpdateSearcher();
+            // 설치 목록은 로컬 데이터스토어에서 찾는다. 온라인 검색으로 바꾸지 않는다.
+            TrySet(() => searcher.Online = false);
+            TrySet(() => searcher.SearchScope = 1); // ssMachine
+
+            var results = new List<InstalledUpdateInfo>();
+            CollectInstalled(searcher, "IsInstalled=1 and Type='Software'", "Software", results);
+
+            try
+            {
+                CollectInstalled(searcher, "IsInstalled=1 and Type='Driver'", "Driver", results);
+            }
+            catch (Exception ex) when (ex is COMException or InvalidCastException)
+            {
+                // 드라이버 목록 실패는 소프트웨어 목록을 실패로 만들지 않는다.
+            }
+
+            // 설치 시각은 이력에서 찾는다. 찾지 못한 항목은 null로 두어 "확인 불가"로 표시한다.
+            var installedAtById = ReadInstalledAtByUpdateId(
+                searcher, results.Select(r => r.UpdateId).ToList());
+            for (var i = 0; i < results.Count; i++)
+            {
+                var hasInstalledAt = installedAtById.TryGetValue(
+                    results[i].UpdateId, out DateTimeOffset installedAt);
+                if (hasInstalledAt) results[i] = results[i] with { InstalledAt = installedAt };
+            }
+
+            return results;
+        }
+        catch (WuaException)
+        {
+            throw;
+        }
+        catch (COMException ex)
+        {
+            throw new WuaException(DescribeHResult(ex.ErrorCode), ex.ErrorCode, ex);
+        }
+        catch (Exception ex)
+        {
+            throw new WuaException($"설치된 업데이트 목록 확인 실패: {ex.Message}", 0, ex);
+        }
+    }
+
+    private static void CollectInstalled(
+        dynamic searcher,
+        string criteria,
+        string fallbackType,
+        List<InstalledUpdateInfo> results)
+    {
+        dynamic result = searcher.Search(criteria);
+        int count = result.Updates.Count;
+        for (var i = 0; i < count; i++)
+        {
+            dynamic update = result.Updates.Item(i);
+            var info = MapUpdate(update);
+            var type = TryGet<string>(() => update.Type);
+            if (string.IsNullOrWhiteSpace(type)) type = fallbackType;
+            results.Add(InstalledUpdateClassifier.FromUpdateInfo(
+                info, type, TryGetBool(() => update.IsUninstallable), null));
+        }
+    }
+
+    /// <summary>
+    /// 설치 이력(QueryHistory)에서 원하는 업데이트별 마지막 설치 성공 시각을 모은다.
+    /// 이력은 최신순이며 한 번에 500건씩 읽는다. 실패하면 찾은 만큼만 돌려준다.
+    /// </summary>
+    private static Dictionary<string, DateTimeOffset> ReadInstalledAtByUpdateId(
+        dynamic searcher, IReadOnlyList<string> wantedIds)
+    {
+        var map = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
+        var wanted = new HashSet<string>(
+            wantedIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase);
+        if (wanted.Count == 0) return map;
+
+        const int pageSize = 500;
+        const int maxEntries = 5000;
+        try
+        {
+            for (var offset = 0; offset < maxEntries; offset += pageSize)
+            {
+                dynamic entries = searcher.QueryHistory(offset, pageSize);
+                var count = TryGetInt(() => entries.Count) ?? 0;
+                if (count == 0) break;
+
+                for (var i = 0; i < count; i++)
+                {
+                    dynamic entry = entries.Item(i);
+                    // Operation 1=설치, ResultCode 2=성공, 3=오류 포함 성공.
+                    if (TryGetInt(() => entry.Operation) != 1) continue;
+                    if (TryGetInt(() => entry.ResultCode) is not (2 or 3)) continue;
+                    var id = TryGet<string>(() => entry.UpdateIdentity.UpdateID);
+                    if (string.IsNullOrWhiteSpace(id) || !wanted.Contains(id)) continue;
+                    var at = TryGetDateTimeOffset(() => entry.Date);
+                    if (at is null) continue;
+                    if (!map.TryGetValue(id, out var existing) || at.Value > existing)
+                        map[id] = at.Value;
+                }
+
+                if (map.Count >= wanted.Count || count < pageSize) break;
+            }
+        }
+        catch
+        {
+            // 이력은 표시용 보조 정보다. 읽지 못해도 현재 설치 목록은 그대로 돌려준다.
+        }
+        return map;
+    }
+
+    public Task<WuaUninstallResult> UninstallUpdateAsync(
+        string updateId, string revisionNumber, CancellationToken cancellationToken = default)
+    {
+        return _sta.InvokeAsync(() => UninstallUpdateCore(updateId, revisionNumber), cancellationToken);
+    }
+
+    private WuaUninstallResult UninstallUpdateCore(string updateId, string revisionNumber)
+    {
+        var title = "";
+        var kbIds = new List<string>();
+        var isDriver = false;
+        var isFeature = false;
+
+        WuaUninstallResult FoundResult(
+            bool success, int resultCode, int hResult, string message,
+            bool isInstalled, bool? isUninstallable, bool rebootRequired = false) => new()
+        {
+            Success = success,
+            ResultCode = resultCode,
+            HResult = hResult,
+            Message = message,
+            Found = true,
+            IsInstalled = isInstalled,
+            IsUninstallable = isUninstallable,
+            Title = title,
+            KbArticleIds = kbIds,
+            IsDriver = isDriver,
+            IsFeatureUpdate = isFeature,
+            RebootRequired = rebootRequired,
+        };
+
+        if (string.IsNullOrWhiteSpace(updateId) ||
+            updateId.Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_')))
+        {
+            return new WuaUninstallResult
+            {
+                Success = false, ResultCode = 4, Message = "잘못된 업데이트 ID입니다.",
+            };
+        }
+
+        try
+        {
+            dynamic session = CreateCom("Microsoft.Update.Session");
+            dynamic searcher = session.CreateUpdateSearcher();
+            TrySet(() => searcher.Online = false);
+            TrySet(() => searcher.SearchScope = 1); // ssMachine
+
+            dynamic result = searcher.Search($"UpdateID='{updateId}'");
+            dynamic? native = null;
+            UpdateItemInfo? info = null;
+            var count = (int)result.Updates.Count;
+            for (var i = 0; i < count; i++)
+            {
+                dynamic candidate = result.Updates.Item(i);
+                var candidateInfo = MapUpdate(candidate);
+                if (!string.Equals(candidateInfo.UpdateId, updateId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!string.IsNullOrWhiteSpace(revisionNumber) &&
+                    !string.Equals(candidateInfo.RevisionNumber, revisionNumber, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                native = candidate;
+                info = candidateInfo;
+                break;
+            }
+
+            if (native is null || info is null)
+            {
+                return new WuaUninstallResult
+                {
+                    Success = false,
+                    ResultCode = 4,
+                    Message = "설치된 업데이트를 찾을 수 없습니다.",
+                };
+            }
+
+            title = info.Title;
+            kbIds = info.KbArticleIds.ToList();
+            isDriver = info.IsDriver;
+            isFeature = info.IsFeatureUpdate;
+
+            var isUninstallable = TryGetBool(() => native.IsUninstallable);
+            if (TryGetBool(() => native.IsInstalled) != true)
+            {
+                return FoundResult(false, 4, 0, "이미 설치되어 있지 않습니다.", false, isUninstallable);
+            }
+
+            var type = TryGet<string>(() => native.Type) ?? (isDriver ? "Driver" : "Software");
+            // WUA 제거를 허용하지 않는 항목은 여기서 막지 않고 매니저가 DISM 경로를 시도하게 한다.
+            if (isUninstallable != true)
+            {
+                var decision = InstalledUpdateClassifier.Decide(
+                    type, isDriver, isFeature, isUninstallable);
+                return FoundResult(false, 4, 0,
+                    decision.BlockedReason ?? InstalledUpdateClassifier.NotAllowedBlockedReason,
+                    true, isUninstallable);
+            }
+
+            dynamic installer = session.CreateUpdateInstaller();
+            TrySet(() => installer.ForceQuiet = true);
+            TrySet(() => installer.ClientApplicationID = "WinAutoUpdate.UpdateAgent");
+            if (installer.IsBusy)
+            {
+                return FoundResult(false, -1, 0,
+                    "다른 Windows Update 설치가 진행 중입니다. 잠시 후 재시도합니다.", true, isUninstallable);
+            }
+
+            dynamic coll = CreateCom("Microsoft.Update.UpdateColl");
+            coll.Add(native);
+            installer.Updates = coll;
+
+            dynamic uninstallResult = installer.Uninstall();
+            var overallCode = (int)uninstallResult.ResultCode;
+            var updateResultCode = overallCode;
+            var hResult = 0;
+            var rebootRequired = false;
+            TrySet(() => rebootRequired = installer.RebootRequired || uninstallResult.RebootRequired);
+            try
+            {
+                dynamic itemResult = uninstallResult.GetUpdateResult(0);
+                updateResultCode = itemResult.ResultCode;
+                hResult = itemResult.HResult;
+                TrySet(() => rebootRequired = rebootRequired || itemResult.RebootRequired);
+            }
+            catch
+            {
+                hResult = SafeHResult(uninstallResult);
+            }
+
+            if (updateResultCode is 2 or 3)
+            {
+                return FoundResult(true, updateResultCode, hResult, "제거 완료", true, isUninstallable, rebootRequired);
+            }
+
+            return FoundResult(false, updateResultCode, hResult,
+                $"제거 실패: {DescribeHResult(hResult)} (code {updateResultCode})",
+                true, isUninstallable, rebootRequired);
+        }
+        catch (COMException ex)
+        {
+            return FoundResult(false, 4, ex.ErrorCode,
+                $"제거 오류: {DescribeHResult(ex.ErrorCode)}", title != "", null);
+        }
+        catch (Exception ex)
+        {
+            return FoundResult(false, 4, 0, $"제거 오류: {ex.Message}", title != "", null);
+        }
+    }
+
     public Task<WuaSystemStatus> GetSystemStatusAsync(CancellationToken cancellationToken = default)
     {
         return _sta.InvokeAsync(GetSystemStatusCore, cancellationToken);
@@ -401,6 +685,48 @@ public sealed class WuaClient : IWuaClient, IDisposable
         }
     }
 
+    private static bool? TryGetBool(Func<object?> getter)
+    {
+        try
+        {
+            var value = getter();
+            return value is bool b ? b : value is null ? null : Convert.ToBoolean(value);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static int? TryGetInt(Func<object?> getter)
+    {
+        try
+        {
+            var value = getter();
+            return value is null ? null : Convert.ToInt32(value);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static DateTimeOffset? TryGetDateTimeOffset(Func<object?> getter)
+    {
+        try
+        {
+            var value = getter();
+            if (value is not DateTime dt) return null;
+            return dt.Kind == DateTimeKind.Utc
+                ? new DateTimeOffset(dt)
+                : new DateTimeOffset(dt).ToUniversalTime();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static int SafeHResult(dynamic result)
     {
         try
@@ -429,6 +755,7 @@ public sealed class WuaClient : IWuaClient, IDisposable
         0x80070422u => "Windows Update 서비스가 실행 중이 아닙니다 (service disabled).",
         0x800F0922u => "구성 요소 저장소 오류입니다 (CBS_E_INSTALLERS_FAILED).",
         0x80070005u => "액세스가 거부되었습니다. 관리자 권한으로 실행하세요.",
+        0x80240028u => "WSUS 경유 설치가 아니라 WUA 제거가 허용되지 않습니다 (WU_E_UNINSTALL_NOT_ALLOWED).",
         _ => $"알 수 없는 오류 (0x{hresult:X8})",
     };
 

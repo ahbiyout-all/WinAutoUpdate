@@ -87,3 +87,35 @@ public sealed record WuaInstallResult : WuaOperationResult
         Message = message,
     };
 }
+
+/// <summary>설치된 업데이트 한 건의 제거 시도 결과. 찾지 못했거나 제거 불가인 경우도 구분한다.</summary>
+public sealed record WuaUninstallResult : WuaOperationResult
+{
+    /// <summary>UpdateID로 현재 업데이트 항목을 찾았는지.</summary>
+    public bool Found { get; init; }
+
+    /// <summary>찾은 항목이 현재 설치된 상태인지.</summary>
+    public bool IsInstalled { get; init; }
+
+    /// <summary>Windows가 보고한 제거 허용 여부. 조회 실패면 null이다.</summary>
+    public bool? IsUninstallable { get; init; }
+
+    public string Title { get; init; } = "";
+    public IReadOnlyList<string> KbArticleIds { get; init; } = [];
+    public bool IsDriver { get; init; }
+    public bool IsFeatureUpdate { get; init; }
+    public bool RebootRequired { get; init; }
+}
+
+/// <summary>CBS에 등록된 업데이트 래퍼 패키지(Package_for_*) 한 건.</summary>
+public sealed record CbsUpdatePackage
+{
+    /// <summary>DISM 패키지명.</summary>
+    public required string PackageName { get; init; }
+
+    /// <summary>패키지에서 추출한 KB 숫자only 문자열. 없으면 빈 문자열이다.</summary>
+    public string KbDigits { get; init; } = "";
+
+    /// <summary>서비스 스택(SSU) 패키지인지. SSU는 별도로 제거하지 않는다.</summary>
+    public bool IsServicingStack { get; init; }
+}

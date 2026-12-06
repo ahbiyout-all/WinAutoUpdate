@@ -10,6 +10,7 @@
 - Maestro Network 7은 **수동 모드**로만 연동합니다. 앱이 Maestro 설정을 변경하지 않습니다.
 - 기능 업데이트(OS 업그레이드)는 기본 꺼짐이며, 관리자/학생이 명시적으로 선택할 때만 Windows Update 항목으로 설치합니다.
 - 교사 대시보드에서 선택한 학생 PC의 에이전트를 최신 GitHub 릴리스 설치 파일로 원격 업데이트할 수 있습니다(지원 목록을 보고하는 에이전트만).
+- 교사 대시보드에서 학생 PC에 이미 설치된 업데이트 목록을 확인하고, 제거 가능한 항목만 선택해 제거할 수 있습니다. 제거할 수 없는 항목은 이유와 함께 구분해 표시합니다(드라이버·기능 업데이트·서비스 스택은 제거하지 않습니다).
 
 ## 아키텍처
 
@@ -512,6 +513,9 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/admin/agents/update` | 선택한 에이전트에 원격 업데이트 명령 발급(`agentIds`) |
 | GET | `/api/admin/live` | 모니터용 SSE 스트림 (`text/event-stream`, 변경 시 즉시 + 15초 하트비트) |
 | POST | `/api/admin/agents/{agentId}/integrity/baseline` | 에이전트 구성 지문 기준선 저장/재설정 |
+| GET | `/api/admin/agents/{agentId}/installed-updates` | 마지막으로 확인한 설치 업데이트 목록(제거 가능 여부 포함) |
+| POST | `/api/admin/agents/{agentId}/installed-updates/scan` | 에이전트에 설치 목록 확인 요청 |
+| POST | `/api/admin/agents/{agentId}/installed-updates/remove` | 선택한 설치 업데이트 제거 요청(`items`) |
 | POST | `/api/admin/agents/{agentId}/power-schedule` | 예약 전원 규칙 배포(`rules`, `overwrite`) |
 | POST | `/api/admin/agents/{agentId}/power-schedule/clear` | 예약 전원 규칙 초기화 |
 | GET | `/api/admin/power/profiles` | 교실 프리셋 목록 |
@@ -526,6 +530,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 - MSI 설치 프로그램은 제공되지만, 상승된 VM/실 PC에서 설치·업그레이드·제거 검증이 아직 필요합니다. 에이전트 원격 업데이트는 Inno Setup 설치 파일을 사용합니다.
 - 다중 랩 통합 대시보드와 외부 원격 접속은 범위 밖입니다.
 - 드라이버 업데이트는 기본 제외입니다.
+- 설치 업데이트 제거는 "제거 가능"으로 판정한 항목만 허용합니다. WUA가 허용한 항목은 WUA로, 최신 누적 업데이트처럼 WUA가 막아도 CBS 패키지가 설치 완료인 항목은 DISM으로 제거합니다. 드라이버·기능 업데이트(OS 업그레이드)·서비스 스택은 제거하지 않으며, 제거한 업데이트는 다시 설치해야 복구됩니다.
 
 ## 라이선스
 

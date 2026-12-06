@@ -252,6 +252,40 @@
     </div>
   </div>
 
+  <!-- 설치된 업데이트 목록/제거 -->
+  <div id="installed-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="installed-title">설치된 업데이트</h3>
+        <button id="installed-close" class="icon-btn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-row"><span>대상 PC</span><span id="installed-pc" class="strong"></span></div>
+        <div class="detail-row"><span>마지막 확인</span><span id="installed-scanned"></span></div>
+        <div class="detail-row"><span>목록</span><span id="installed-counts"></span></div>
+        <div id="installed-status" class="muted small"></div>
+
+        <div class="row gap wrap installed-tools">
+          <label class="check-line">
+            <input type="checkbox" id="installed-select-all" />
+            <span>제거 가능한 항목 전체 선택</span>
+          </label>
+          <span id="installed-selected-count" class="muted small"></span>
+        </div>
+        <div class="section-label">설치된 업데이트</div>
+        <div id="installed-list" class="item-list"></div>
+        <p class="muted small">제거할 수 없는 항목은 Windows가 허용하지 않거나 드라이버·기능 업데이트인 경우입니다.
+          제거한 업데이트는 다시 설치해야 복구됩니다.</p>
+
+        <div class="modal-foot">
+          <button id="installed-reload" class="btn">목록 새로고침</button>
+          <button id="installed-scan" class="btn">에이전트에 확인 요청</button>
+          <button id="installed-remove" class="btn btn-danger">선택한 업데이트 제거</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 작업 상세 -->
   <div id="detail-modal" class="modal hidden">
     <div class="modal-card wide">

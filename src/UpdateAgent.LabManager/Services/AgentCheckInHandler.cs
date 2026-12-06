@@ -100,6 +100,8 @@ public static class AgentCheckInHandler
                     }
                     : null,
                 CurrentPhase = TextGuard.Truncate(request.Telemetry.CurrentPhase, TextGuard.MaxLabelLength),
+                InstalledUpdates = InstalledUpdatesGuard.Sanitize(
+                    agentId, request.Telemetry.InstalledUpdates),
                 LastError = request.Telemetry.LastError is null
                     ? null
                     : TextGuard.Truncate(request.Telemetry.LastError, TextGuard.MaxAuditTextLength),
@@ -253,6 +255,15 @@ public static class AgentCheckInHandler
         }
 
         await labStore.UpsertAgentAsync(request.Agent, request.Telemetry, cancellationToken);
+
+        // 설치 목록 스냅샷은 별도 표에 보관하고, 저장된 확인 시각을 응답에 실어 보낸다.
+        // 에이전트는 그 시각을 확정받으면 대기 중인 사본을 지운다.
+        DateTimeOffset? installedSnapshotAck = null;
+        if (request.Telemetry.InstalledUpdates is { ScannedAt: not null } snapshot)
+        {
+            installedSnapshotAck = await labStore.SaveInstalledUpdatesSnapshotAsync(
+                agentId, snapshot, cancellationToken);
+        }
 
         // 무결성 관찰은 탐지 보조 기능이므로 실패해도 체크인/명령 흐름을 막지 않는다.
         // 실패하면 기준선이 없으므로 화면에는 확인 불가로 표시된다.
@@ -578,6 +589,7 @@ public static class AgentCheckInHandler
                 Policy = policy,
                 MaestroManualConfirmationRequired = policy.RequireMaestroManualConfirmation,
                 CommandResultOutcomes = outcomes,
+                InstalledUpdatesSnapshotScannedAt = installedSnapshotAck,
             });
     }
 

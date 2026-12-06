@@ -434,6 +434,145 @@ app.MapPost("/api/admin/agents/{agentId}/integrity/baseline", async (
     return Results.Ok(state);
 });
 
+// 설치된 업데이트 목록은 마지막으로 확인한 스냅샷을 돌려준다. 아직 확인한 적이 없으면
+// 빈 목록과 null 확인 시각으로 응답해 화면이 "확인 안 됨"을 표시할 수 있게 한다.
+app.MapGet("/api/admin/agents/{agentId}/installed-updates", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    var snapshot = await labStore.GetInstalledUpdatesSnapshotAsync(agentId, cancellationToken);
+    return Results.Ok(snapshot ?? new InstalledUpdatesSnapshot
+    {
+        AgentId = agent.Agent.AgentId,
+        ScannedAt = null,
+        Items = [],
+    });
+});
+
+// 설치 목록 확인을 에이전트에 요청한다. 이미 확인 요청이 미확정 상태면 중복 발급하지 않는다.
+app.MapPost("/api/admin/agents/{agentId}/installed-updates/scan", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.ListInstalledUpdates))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 설치 업데이트 목록 확인을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    if (await labStore.HasPendingCommandOfTypeAsync(
+            agentId, CommandType.ListInstalledUpdates, cancellationToken))
+    {
+        return Results.Conflict(new { error = "이미 설치 내역을 확인하고 있습니다. 잠시 후 새로고침하세요." });
+    }
+
+    var command = NewCommand(agentId, CommandType.ListInstalledUpdates, "{}");
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "installed-updates-scan", agent.Agent.MachineName,
+        "설치된 업데이트 목록 확인 요청", cancellationToken);
+    return Results.Ok(command);
+});
+
+// 선택한 설치 업데이트의 제거를 지시한다. 목록에 없거나 제거 불가로 표시된 항목은 발급하지 않고,
+// 에이전트도 실행 전에 현재 상태를 다시 검증한다.
+app.MapPost("/api/admin/agents/{agentId}/installed-updates/remove", async (
+    string agentId,
+    RemoveInstalledUpdatesCommandPayload request,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.RemoveInstalledUpdates))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 설치 업데이트 제거를 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    var requested = request?.Items ?? [];
+    if (requested.Count == 0)
+        return Results.BadRequest(new { error = "제거할 업데이트를 선택하세요." });
+    if (requested.Count > InstalledUpdateLimits.MaxRemovalItems)
+    {
+        return Results.BadRequest(new
+        {
+            error = $"한 번에 제거할 수 있는 업데이트가 {InstalledUpdateLimits.MaxRemovalItems}건을 초과합니다.",
+        });
+    }
+
+    var snapshot = await labStore.GetInstalledUpdatesSnapshotAsync(agentId, cancellationToken);
+    if (snapshot?.ScannedAt is null)
+    {
+        return Results.Conflict(new { error = "먼저 설치 내역을 확인한 뒤 제거할 업데이트를 선택하세요." });
+    }
+
+    var normalized = new List<RemoveInstalledUpdateItem>();
+    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var item in requested)
+    {
+        if (item is null || !TextGuard.IsSafeIdentifier(item.UpdateId))
+            return Results.BadRequest(new { error = "잘못된 업데이트 ID가 포함되어 있습니다." });
+
+        var key = item.UpdateId + "|" + (item.RevisionNumber ?? "");
+        if (!seen.Add(key))
+            return Results.BadRequest(new { error = "제거 대상에 중복된 업데이트가 있습니다." });
+
+        var found = snapshot.Items.FirstOrDefault(candidate =>
+            string.Equals(candidate.UpdateId, item.UpdateId, StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(item.RevisionNumber) ||
+             string.Equals(candidate.RevisionNumber, item.RevisionNumber, StringComparison.OrdinalIgnoreCase)));
+        if (found is null)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"현재 설치 목록에 없는 업데이트입니다: {TextGuard.Truncate(item.UpdateId, 64)}",
+            });
+        }
+        if (!found.IsRemovable)
+        {
+            return Results.BadRequest(new
+            {
+                error = $"제거할 수 없는 업데이트가 포함되어 있습니다: {found.KbLabel}",
+            });
+        }
+
+        normalized.Add(new RemoveInstalledUpdateItem
+        {
+            UpdateId = found.UpdateId,
+            RevisionNumber = found.RevisionNumber,
+            KbArticleIds = found.KbArticleIds,
+        });
+    }
+
+    var payload = UpdateAgentJson.Serialize(new RemoveInstalledUpdatesCommandPayload
+    {
+        Items = normalized,
+    });
+    var labels = string.Join(", ", normalized.Select(item =>
+        item.KbArticleIds.Count == 0 ? "KB-" : string.Join(", ", item.KbArticleIds.Select(kb => $"KB{kb}"))));
+    var command = NewCommand(agentId, CommandType.RemoveInstalledUpdates, payload);
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "installed-updates-remove", agent.Agent.MachineName,
+        TextGuard.Truncate($"설치 업데이트 제거 요청 {normalized.Count}건: {labels}", TextGuard.MaxAuditTextLength),
+        cancellationToken);
+    return Results.Ok(command);
+});
+
 app.MapGet("/api/admin/agents/{agentId}", async (
     string agentId,
     LabStore labStore,

@@ -157,6 +157,12 @@ public sealed record AgentTelemetry
     public bool RebootPendingProbeFailed { get; init; }
 
     public MaestroDetectionResult? Maestro { get; init; }
+
+    /// <summary>
+    /// 방금 확인한 설치 업데이트 스냅샷. 매 체크인에 싣지 않고 서버가 수령을 확정하면
+    /// 에이전트가 지우므로 이 값은 한 번만 전달되는 것이 원칙이다.
+    /// </summary>
+    public InstalledUpdatesSnapshot? InstalledUpdates { get; init; }
     public int FreeDiskMb { get; init; }
     public bool OnAcPower { get; init; } = true;
     public string? LastError { get; init; }
@@ -220,6 +226,12 @@ public sealed record AgentCheckInResponse
     /// 비어 있으면 제출한 결과 전체를 ack 처리한다.
     /// </summary>
     public IReadOnlyList<CommandResultOutcome> CommandResultOutcomes { get; init; } = [];
+
+    /// <summary>
+    /// 서버가 저장한 설치 업데이트 스냅샷의 확인 시각. 에이전트는 이 값 이상을 확정하면
+    /// 대기 중인 스냅샷을 지운다. 이전 서버는 보내지 않으므로 null이다.
+    /// </summary>
+    public DateTimeOffset? InstalledUpdatesSnapshotScannedAt { get; init; }
 }
 
 /// <summary>StartJob 명령의 payload.</summary>

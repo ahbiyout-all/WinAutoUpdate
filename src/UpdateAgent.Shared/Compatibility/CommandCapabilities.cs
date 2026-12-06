@@ -21,7 +21,8 @@ public static class CommandCapabilities
     /// 구버전도 이해하므로 여기에 넣지 않는다.
     /// </summary>
     public static bool RequiresCapability(CommandType type) =>
-        type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule or CommandType.UpdateAgent;
+        type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule or CommandType.UpdateAgent
+            or CommandType.ListInstalledUpdates or CommandType.RemoveInstalledUpdates;
 
     /// <summary>에이전트가 보낸 지원 목록에 해당 명령이 있는지 확인한다.</summary>
     public static bool Supports(AgentInfo? agent, CommandType type)

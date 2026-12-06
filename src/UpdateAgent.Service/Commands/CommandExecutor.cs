@@ -20,6 +20,9 @@ public sealed class CommandExecutor
 {
     private const string ProcessedSettingKey = "processed-command-ids";
     private const string PendingResultsSettingKey = "pending-command-results";
+
+    /// <summary>확인한 설치 업데이트 스냅샷을 체크인에 실어 보내는 동안 보관하는 설정 키.</summary>
+    public const string InstalledUpdatesSettingKey = "installed-updates-snapshot";
     private const int MaxRememberedCommands = 200;
     private const int MaxPendingResults = 100;
 
@@ -31,6 +34,7 @@ public sealed class CommandExecutor
     private readonly PowerScheduleStore? _schedules;
     private readonly IOptionsMonitor<AgentOptions>? _options;
     private readonly ILogger<CommandExecutor> _logger;
+    private readonly IInstalledUpdateManager? _installedUpdates;
     private readonly List<CommandResult> _pendingResults = new();
     private readonly LinkedList<string> _processed = new();
     private readonly HashSet<string> _processedSet = new(StringComparer.OrdinalIgnoreCase);
@@ -55,7 +59,8 @@ public sealed class CommandExecutor
         ServerPolicyProvider policies,
         ILogger<CommandExecutor> logger,
         PowerScheduleStore? schedules = null,
-        IOptionsMonitor<AgentOptions>? options = null)
+        IOptionsMonitor<AgentOptions>? options = null,
+        IInstalledUpdateManager? installedUpdates = null)
     {
         _runner = runner;
         _reboot = reboot;
@@ -65,6 +70,7 @@ public sealed class CommandExecutor
         _logger = logger;
         _schedules = schedules;
         _options = options;
+        _installedUpdates = installedUpdates;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -342,6 +348,8 @@ public sealed class CommandExecutor
         CommandType.StartJob => TimeSpan.FromMinutes(5),
         CommandType.ScanNow => TimeSpan.FromMinutes(10),
         CommandType.UpdateAgent => TimeSpan.FromMinutes(30),
+        CommandType.ListInstalledUpdates => TimeSpan.FromMinutes(5),
+        CommandType.RemoveInstalledUpdates => TimeSpan.FromMinutes(30),
         CommandType.PauseJob or CommandType.ResumeJob or CommandType.CancelJob or CommandType.UnlockInput
             => TimeSpan.FromMinutes(2),
         _ => TimeSpan.FromMinutes(5),
@@ -567,6 +575,90 @@ public sealed class CommandExecutor
                 }
             }
 
+            case CommandType.ListInstalledUpdates:
+            {
+                if (_installedUpdates is null)
+                    return Fail(command, "설치 업데이트 목록 기능을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+                if (_runner?.Current is { Summary.IsTerminal: false })
+                    return Fail(command, "업데이트 작업 중에는 설치 내역을 확인할 수 없습니다.");
+
+                try
+                {
+                    var snapshot = await _installedUpdates.GetSnapshotAsync(cancellationToken);
+                    await PersistInstalledUpdatesSnapshotAsync(snapshot, cancellationToken);
+                    return Ok(command,
+                        $"설치된 업데이트 확인 완료: 전체 {snapshot.TotalCount}건 · " +
+                        $"제거 가능 {snapshot.RemovableCount}건 · 제거 불가 {snapshot.NonRemovableCount}건");
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "설치된 업데이트 목록 확인 실패");
+                    return Fail(command, $"설치 내역 확인 실패: {ex.Message}");
+                }
+            }
+
+            case CommandType.RemoveInstalledUpdates:
+            {
+                if (_installedUpdates is null)
+                    return Fail(command, "설치 업데이트 제거 기능을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+                if (!TryDeserialize(command.PayloadJson, out RemoveInstalledUpdatesCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                var items = payload?.Items ?? [];
+                if (items.Count == 0)
+                    return Fail(command, "제거할 업데이트를 지정하세요.");
+                if (items.Count > InstalledUpdateManager.MaxRemovalItems)
+                    return Fail(command, $"한 번에 제거할 수 있는 업데이트가 {InstalledUpdateManager.MaxRemovalItems}건을 초과합니다.");
+                if (items.Select(i => i.UpdateId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != items.Count)
+                    return Fail(command, "제거 대상에 중복된 업데이트가 있습니다.");
+                if (_runner?.Current is { Summary.IsTerminal: false })
+                    return Fail(command, "업데이트 작업 중에는 설치 업데이트를 제거할 수 없습니다.");
+                if (_options?.CurrentValue.DryRun == true)
+                {
+                    return Ok(command, $"DRY RUN: 설치 업데이트 {items.Count}건 제거를 시뮬레이션했습니다.");
+                }
+
+                try
+                {
+                    var report = await _installedUpdates.RemoveAsync(items, cancellationToken);
+
+                    // 제거 결과에 맞춰 다음 체크인의 목록도 최신 상태로 맞춘다. 실패해도 제거 결과는 유효하다.
+                    try
+                    {
+                        var snapshot = await _installedUpdates.GetSnapshotAsync(cancellationToken);
+                        await PersistInstalledUpdatesSnapshotAsync(snapshot, cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "제거 후 설치 내역 재확인이 실패했습니다.");
+                    }
+
+                    return new CommandResult
+                    {
+                        CommandId = command.CommandId,
+                        AgentId = command.AgentId,
+                        Success = report.FailedCount == 0,
+                        Message = FormatRemovalMessage(report),
+                    };
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "설치 업데이트 제거 실패");
+                    return Fail(command, $"설치 업데이트 제거 실패: {ex.Message}");
+                }
+            }
+
             default:
                 return Fail(command, $"지원하지 않는 명령입니다: {command.Type}");
         }
@@ -593,6 +685,45 @@ public sealed class CommandExecutor
         {
             error = "명령 payload JSON이 올바르지 않습니다.";
             return false;
+        }
+    }
+
+    /// <summary>제거 보고를 한 줄 메시지로 만든다. 실패 항목은 처음 세 건까지만 넣는다.</summary>
+    private static string FormatRemovalMessage(InstalledUpdateRemovalReport report)
+    {
+        var message = $"제거 완료 {report.RemovedCount}건, 실패 {report.FailedCount}건";
+        var failures = report.Outcomes
+            .Where(o => o.Status != InstalledUpdateRemovalStatus.Removed)
+            .Take(3)
+            .Select(o => $"{o.Label}({o.StatusLabel}): {o.Message}");
+        var detail = string.Join("; ", failures);
+        if (!string.IsNullOrWhiteSpace(detail))
+            message += $": {detail}";
+        if (report.FailedCount > 3)
+            message += $"; 외 {report.FailedCount - 3}건 실패";
+        if (report.RebootRequired)
+            message += " · 재부팅 필요";
+        return message.Length > 450 ? message[..450] : message;
+    }
+
+    /// <summary>확인한 설치 목록을 다음 체크인까지 보관한다. 저장 실패는 로그만 남긴다.</summary>
+    private async Task PersistInstalledUpdatesSnapshotAsync(
+        InstalledUpdatesSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _store.SetSettingAsync(
+                InstalledUpdatesSettingKey,
+                UpdateAgentJson.Serialize(snapshot),
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "설치 업데이트 스냅샷 저장 실패");
         }
     }
 
