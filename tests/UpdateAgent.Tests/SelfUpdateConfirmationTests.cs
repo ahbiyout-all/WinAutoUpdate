@@ -182,6 +182,9 @@ public sealed class SelfUpdateConfirmationTests
         var program = Read("src/UpdateAgent.LabManager/Program.cs");
         Assert.Contains("request?.RequireUserConfirmation ?? true", program);
         Assert.Contains("RequireUserConfirmation = requireUserConfirmation", program);
+        // 발급 전 검증이 에이전트 검증과 같은 계약(구간 수·태그 구간·최신 강제 확인)을 쓰는지.
+        Assert.Contains("assetSegments.Length != 6", program);
+        Assert.Contains("GetAsync(UpdateProduct.Agent, force: true", program);
 
         var app = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
         Assert.Contains("requireUserConfirmation: true", app);

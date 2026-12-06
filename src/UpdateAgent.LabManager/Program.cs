@@ -947,7 +947,7 @@ app.MapPost("/api/admin/agents/update", async (
         return Results.BadRequest(new { error = "한 번에 최대 500대까지 업데이트할 수 있습니다." });
     }
 
-    var info = await updateCheck.GetAsync(UpdateProduct.Agent, false, cancellationToken);
+    var info = await updateCheck.GetAsync(UpdateProduct.Agent, force: true, cancellationToken);
     if (!info.CheckSucceeded)
     {
         return Results.BadRequest(new { error = $"최신 릴리스를 확인할 수 없습니다: {info.Error}" });
@@ -962,18 +962,22 @@ app.MapPost("/api/admin/agents/update", async (
     }
 
     // 에이전트가 설치 전에 검증하는 계약과 서버 발급 조건을 맞춘다.
+    // 주소 구간 수와 태그 구간까지 에이전트와 동일하게 확인해 거부될 명령을 미리 막는다.
+    var normalizedLatest = VersionGuard.Normalize(info.LatestVersion);
     var assetSegments = Uri.TryCreate(info.AssetUrl, UriKind.Absolute, out var assetUri) && assetUri is not null
         ? assetUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries)
         : [];
-    var expectedAssetName = $"UpdateAgent.Agent-Setup-{VersionGuard.Normalize(info.LatestVersion)}-x64.exe";
+    var expectedAssetName = $"UpdateAgent.Agent-Setup-{normalizedLatest}-x64.exe";
     if (assetUri is null ||
         !string.Equals(assetUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(assetUri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
-        assetSegments.Length < 5 ||
+        assetSegments.Length != 6 ||
         !string.Equals(assetSegments[0], UpdateAgentConstants.GitHubOwner, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(assetSegments[1], UpdateAgentConstants.GitHubRepositoryName, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(assetSegments[2], "releases", StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(assetSegments[3], "download", StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(assetSegments[4], $"v{normalizedLatest}", StringComparison.Ordinal) ||
+        !string.Equals(assetSegments[5], expectedAssetName, StringComparison.OrdinalIgnoreCase) ||
         !string.Equals(info.AssetName, expectedAssetName, StringComparison.OrdinalIgnoreCase) ||
         info.AssetSizeBytes is null or <= 0 or > 512L * 1024 * 1024 ||
         string.IsNullOrWhiteSpace(info.AssetDigest))
@@ -1017,6 +1021,18 @@ app.MapPost("/api/admin/agents/update", async (
                 MachineName = agent.Agent.MachineName,
                 Status = "skipped",
                 Message = "이 에이전트는 원격 업데이트를 지원하지 않습니다. 설치 파일로 직접 업데이트하세요.",
+            });
+            continue;
+        }
+
+        if (await labStore.CountPendingCommandsAsync(canonicalId, cancellationToken) >= 500)
+        {
+            results.Add(new AgentUpdateResult
+            {
+                AgentId = canonicalId,
+                MachineName = agent.Agent.MachineName,
+                Status = "skipped",
+                Message = "대기 중인 명령이 너무 많습니다. 에이전트 체크인을 확인하세요.",
             });
             continue;
         }

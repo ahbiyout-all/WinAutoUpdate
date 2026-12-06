@@ -47,7 +47,7 @@ internal sealed class SelfUpdatePromptForm : Form
         {
             Text = "나중에",
             DialogResult = DialogResult.No,
-            Bounds = new Rectangle(250, 132, 120, 34),
+            Bounds = new Rectangle(196, 132, 120, 34),
         };
         Controls.Add(laterButton);
 

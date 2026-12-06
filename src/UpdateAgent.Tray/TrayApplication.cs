@@ -197,11 +197,11 @@ internal sealed class TrayApplication : ApplicationContext
     private void PromptSelfUpdate(SelfUpdateConfirmationInfo info)
     {
         if (_disposed || _selfUpdatePromptInFlight) return;
+        if (_promptedSelfUpdateIds.Count > 50) _promptedSelfUpdateIds.Clear();
         if (!_promptedSelfUpdateIds.Add(info.RequestId))
         {
             return;
         }
-        if (_promptedSelfUpdateIds.Count > 50) _promptedSelfUpdateIds.Clear();
 
         _selfUpdatePromptInFlight = true;
         try

@@ -54,7 +54,8 @@ internal static class AgentUpdateInstaller
             !string.Equals(segments[0], UpdateAgentConstants.GitHubOwner, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(segments[1], UpdateAgentConstants.GitHubRepositoryName, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(segments[2], "releases", StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(segments[3], "download", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(segments[3], "download", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(segments[4], $"v{version}", StringComparison.Ordinal))
         {
             error = "다운로드 주소가 이 저장소의 릴리스 주소가 아닙니다.";
             return false;

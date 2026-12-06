@@ -39,6 +39,7 @@ public sealed class AgentUpdateTests
     [InlineData("https://example.com/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
     [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-0.999.0.0-x64.msi")]
     [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-0.0.1-x64.exe")]
+    [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v0.0.1/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
     [InlineData("https://github.com/someone-else/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
     [InlineData("https://github.com/ahbiyout-all/OtherRepo/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
     public void TryValidate_RejectsUnsafeOrMismatchedUrls(string url)
