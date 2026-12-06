@@ -981,12 +981,14 @@ app.MapPost("/api/admin/agents/update", async (
         return Results.Conflict(new { error = "릴리스 자산이 원격 업데이트 조건을 만족하지 않습니다." });
     }
 
+    var requireUserConfirmation = request?.RequireUserConfirmation ?? true;
     var payload = UpdateAgentJson.Serialize(new AgentUpdateCommandPayload
     {
         Version = info.LatestVersion,
         DownloadUrl = info.AssetUrl,
         Sha256 = info.AssetDigest,
         SizeBytes = info.AssetSizeBytes,
+        RequireUserConfirmation = requireUserConfirmation,
     });
 
     var results = new List<AgentUpdateResult>();
@@ -1035,7 +1037,8 @@ app.MapPost("/api/admin/agents/update", async (
         await labStore.AddCommandWithAuditAsync(
             command,
             "teacher", "agent-update", agent.Agent.MachineName,
-            $"에이전트 업데이트 명령 발급 ({info.LatestVersion})",
+            $"에이전트 업데이트 명령 발급 ({info.LatestVersion})" +
+                (requireUserConfirmation ? " · 사용자 확인 후 설치" : " · 사용자 확인 없음"),
             cancellationToken,
             supersedeTypes: [CommandType.UpdateAgent],
             supersedeMessage: "새 에이전트 업데이트 명령으로 대체됨");
@@ -1044,7 +1047,9 @@ app.MapPost("/api/admin/agents/update", async (
             AgentId = canonicalId,
             MachineName = agent.Agent.MachineName,
             Status = "queued",
-            Message = $"다음 체크인 때 {info.LatestVersion} 설치를 시작합니다.",
+            Message = requireUserConfirmation
+                ? $"다음 체크인 때 다운로드하고 PC 사용자의 확인 후 {info.LatestVersion}을(를) 설치합니다."
+                : $"다음 체크인 때 {info.LatestVersion} 설치를 시작합니다.",
             CommandId = command.CommandId,
         });
         }

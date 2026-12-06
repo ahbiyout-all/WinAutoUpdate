@@ -1,0 +1,270 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using UpdateAgent.Core.Orchestration;
+using UpdateAgent.Core.Storage;
+using UpdateAgent.Service.Commands;
+using UpdateAgent.Service.Comms;
+using UpdateAgent.Service.Configuration;
+using UpdateAgent.Shared.Models;
+using UpdateAgent.Shared.Serialization;
+
+namespace UpdateAgent.Tests;
+
+/// <summary>셀프 업데이트 사용자 확인 구조의 회귀 테스트.</summary>
+public sealed class SelfUpdateConfirmationTests
+{
+    private const string ValidUrl =
+        "https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe";
+
+    [Fact]
+    public async Task Request_WithoutLoggedOnUser_ReturnsNoUserImmediately()
+    {
+        var service = new SelfUpdateConfirmationService(() => false, TimeSpan.FromSeconds(30));
+
+        var outcome = await service.RequestAsync("999.0.0");
+
+        Assert.Equal(SelfUpdateConfirmationOutcome.NoUser, outcome);
+        Assert.Null(service.GetPendingInfo());
+    }
+
+    [Fact]
+    public async Task Request_ApprovedByUserAnswer()
+    {
+        var service = new SelfUpdateConfirmationService(() => true, TimeSpan.FromSeconds(30));
+        var pending = service.RequestAsync("999.0.0");
+
+        var info = await WaitForPendingAsync(service);
+        Assert.Equal("999.0.0", info.Version);
+        Assert.True(service.TryAnswer(info.RequestId, approved: true));
+
+        Assert.Equal(SelfUpdateConfirmationOutcome.Approved, await pending);
+        Assert.Null(service.GetPendingInfo());
+    }
+
+    [Fact]
+    public async Task Request_DeclinedByUserAnswer()
+    {
+        var service = new SelfUpdateConfirmationService(() => true, TimeSpan.FromSeconds(30));
+        var pending = service.RequestAsync("999.0.0");
+        var info = await WaitForPendingAsync(service);
+
+        Assert.True(service.TryAnswer(info.RequestId, approved: false));
+        Assert.Equal(SelfUpdateConfirmationOutcome.Declined, await pending);
+    }
+
+    [Fact]
+    public async Task Request_TimesOutAndClearsPending()
+    {
+        var service = new SelfUpdateConfirmationService(() => true, TimeSpan.FromMilliseconds(50));
+
+        var outcome = await service.RequestAsync("999.0.0");
+
+        Assert.Equal(SelfUpdateConfirmationOutcome.TimedOut, outcome);
+        Assert.Null(service.GetPendingInfo());
+    }
+
+    [Fact]
+    public async Task TryAnswer_WrongId_DoesNotCompletePending()
+    {
+        var service = new SelfUpdateConfirmationService(() => true, TimeSpan.FromSeconds(30));
+        var pending = service.RequestAsync("999.0.0");
+        var info = await WaitForPendingAsync(service);
+
+        Assert.False(service.TryAnswer("wrong-id", approved: true));
+        Assert.False(pending.IsCompleted);
+        Assert.True(service.TryAnswer(info.RequestId, approved: true));
+        Assert.Equal(SelfUpdateConfirmationOutcome.Approved, await pending);
+    }
+
+    [Fact]
+    public async Task GetPendingInfo_ExpiresPendingRequest()
+    {
+        var service = new SelfUpdateConfirmationService(() => true, TimeSpan.FromMilliseconds(40));
+        var pending = service.RequestAsync("999.0.0");
+        var info = await WaitForPendingAsync(service);
+        Assert.NotNull(info);
+
+        await Task.Delay(80);
+
+        Assert.Null(service.GetPendingInfo());
+        Assert.Equal(SelfUpdateConfirmationOutcome.TimedOut, await pending);
+    }
+
+    [Fact]
+    public async Task Executor_ConfirmationDeclined_DoesNotDownloadOrInstall()
+    {
+        var root = NewTempDirectory();
+        var store = new SqliteJobStore(Path.Combine(root, "agent.db"));
+        await store.InitializeAsync();
+        var confirmer = new SelfUpdateConfirmationService(() => true, TimeSpan.FromSeconds(30));
+        var executor = new CommandExecutor(
+            null!,
+            null!,
+            null!,
+            store,
+            new ServerPolicyProvider(store),
+            NullLogger<CommandExecutor>.Instance,
+            schedules: null,
+            options: new StubOptionsMonitor(new AgentOptions()),
+            selfUpdateConfirmation: confirmer);
+
+        var execution = executor.ExecuteAsync([UpdateCommand(requireConfirmation: true)]);
+        var info = await WaitForPendingAsync(confirmer);
+        Assert.True(confirmer.TryAnswer(info.RequestId, approved: false));
+        await execution;
+
+        var result = Assert.Single(executor.SnapshotResults());
+        Assert.False(result.Success);
+        Assert.Contains("연기", result.Message);
+    }
+
+    [Fact]
+    public async Task Executor_ConfirmationTimeout_FailsAsDeferred()
+    {
+        var root = NewTempDirectory();
+        var store = new SqliteJobStore(Path.Combine(root, "agent.db"));
+        await store.InitializeAsync();
+        var confirmer = new SelfUpdateConfirmationService(() => true, TimeSpan.FromMilliseconds(50));
+        var executor = new CommandExecutor(
+            null!,
+            null!,
+            null!,
+            store,
+            new ServerPolicyProvider(store),
+            NullLogger<CommandExecutor>.Instance,
+            schedules: null,
+            options: new StubOptionsMonitor(new AgentOptions()),
+            selfUpdateConfirmation: confirmer);
+
+        await executor.ExecuteAsync([UpdateCommand(requireConfirmation: true)]);
+
+        var result = Assert.Single(executor.SnapshotResults());
+        Assert.False(result.Success);
+        Assert.Contains("보류", result.Message);
+    }
+
+    [Fact]
+    public async Task Trigger_AnswerSelfUpdate_CompletesPendingRequest()
+    {
+        var confirmer = new SelfUpdateConfirmationService(() => true, TimeSpan.FromSeconds(30));
+        var pending = confirmer.RequestAsync("999.0.0");
+        var info = await WaitForPendingAsync(confirmer);
+        var trigger = new LocalUpdateTrigger(
+            (_, _, _, _) => throw new NotImplementedException(),
+            new ServerPolicyProvider(new SqliteJobStore(Path.Combine(NewTempDirectory(), "a.db"))),
+            NullLogger<LocalUpdateTrigger>.Instance,
+            selfUpdateConfirmation: confirmer);
+
+        var wrong = await trigger.HandleAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.AnswerSelfUpdate,
+            SelfUpdateRequestId = "wrong-id",
+            SelfUpdateApproved = true,
+        });
+        Assert.False(wrong.Success);
+
+        var ok = await trigger.HandleAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.AnswerSelfUpdate,
+            SelfUpdateRequestId = info.RequestId,
+            SelfUpdateApproved = true,
+        });
+        Assert.True(ok.Success);
+        Assert.Equal(SelfUpdateConfirmationOutcome.Approved, await pending);
+    }
+
+    [Fact]
+    public void Payload_DefaultsToNoConfirmation_ServerDefaultsToRequire()
+    {
+        Assert.False(new AgentUpdateCommandPayload { Version = "1.0.0", DownloadUrl = ValidUrl }
+            .RequireUserConfirmation);
+
+        var program = Read("src/UpdateAgent.LabManager/Program.cs");
+        Assert.Contains("request?.RequireUserConfirmation ?? true", program);
+        Assert.Contains("RequireUserConfirmation = requireUserConfirmation", program);
+
+        var app = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
+        Assert.Contains("requireUserConfirmation: true", app);
+
+        var tray = Read("src/UpdateAgent.Tray/TrayApplication.cs");
+        Assert.Contains("SelfUpdateConfirmation", tray);
+        Assert.Contains("AnswerSelfUpdate", tray);
+    }
+
+    [Fact]
+    public void LocalControl_AnswerIsNotReadOnly()
+    {
+        Assert.False(LocalControlActions.IsReadOnly(LocalControlActions.AnswerSelfUpdate));
+        Assert.True(LocalControlActions.IsReadOnly(LocalControlActions.GetStatus));
+    }
+
+    private static AgentCommand UpdateCommand(bool requireConfirmation) => new()
+    {
+        CommandId = Guid.NewGuid().ToString("N"),
+        AgentId = "pc-1",
+        Type = CommandType.UpdateAgent,
+        PayloadJson = UpdateAgentJson.Serialize(new AgentUpdateCommandPayload
+        {
+            Version = "999.0.0",
+            DownloadUrl = ValidUrl,
+            Sha256 = new string('a', 64),
+            RequireUserConfirmation = requireConfirmation,
+        }),
+        IssuedBy = "teacher",
+        CreatedAt = DateTimeOffset.UtcNow,
+        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+    };
+
+    private static async Task<SelfUpdateConfirmationInfo> WaitForPendingAsync(
+        SelfUpdateConfirmationService service)
+    {
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(2);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (service.GetPendingInfo() is { } info) return info;
+            await Task.Delay(10);
+        }
+        throw new TimeoutException("확인 요청이 생성되지 않았습니다.");
+    }
+
+    private static string NewTempDirectory()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "UpdateAgentSelfUpdate", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
+
+    private static string Read(string relativePath)
+    {
+        var path = Path.Combine(FindRepoRoot(), relativePath.Replace('/', Path.DirectorySeparatorChar));
+        return File.ReadAllText(path);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Directory.Build.props")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Repository root not found.");
+    }
+
+    private sealed class StubOptionsMonitor(AgentOptions value) : IOptionsMonitor<AgentOptions>
+    {
+        public AgentOptions CurrentValue => value;
+
+        public AgentOptions Get(string? name) => value;
+
+        public IDisposable OnChange(Action<AgentOptions, string?> listener) => new NoopDisposable();
+
+        private sealed class NoopDisposable : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
+    }
+}

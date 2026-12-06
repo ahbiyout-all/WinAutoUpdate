@@ -35,6 +35,7 @@ public sealed class CommandExecutor
     private readonly IOptionsMonitor<AgentOptions>? _options;
     private readonly ILogger<CommandExecutor> _logger;
     private readonly IInstalledUpdateManager? _installedUpdates;
+    private readonly SelfUpdateConfirmationService? _selfUpdateConfirmation;
     private readonly List<CommandResult> _pendingResults = new();
     private readonly LinkedList<string> _processed = new();
     private readonly HashSet<string> _processedSet = new(StringComparer.OrdinalIgnoreCase);
@@ -60,7 +61,8 @@ public sealed class CommandExecutor
         ILogger<CommandExecutor> logger,
         PowerScheduleStore? schedules = null,
         IOptionsMonitor<AgentOptions>? options = null,
-        IInstalledUpdateManager? installedUpdates = null)
+        IInstalledUpdateManager? installedUpdates = null,
+        SelfUpdateConfirmationService? selfUpdateConfirmation = null)
     {
         _runner = runner;
         _reboot = reboot;
@@ -71,6 +73,7 @@ public sealed class CommandExecutor
         _schedules = schedules;
         _options = options;
         _installedUpdates = installedUpdates;
+        _selfUpdateConfirmation = selfUpdateConfirmation;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -535,6 +538,32 @@ public sealed class CommandExecutor
                 if (options?.DryRun == true)
                 {
                     return Ok(command, $"DRY RUN: 에이전트 업데이트를 시뮬레이션했습니다 ({payload.Version}).");
+                }
+
+                // 로그온한 사용자가 있으면 설치 전에 확인을 받는다. 없으면 교사 지시대로 바로 진행한다.
+                if (payload.RequireUserConfirmation)
+                {
+                    if (_selfUpdateConfirmation is null)
+                    {
+                        return Fail(command,
+                            "사용자 확인을 지원하지 않는 에이전트입니다. 에이전트 업데이트가 필요합니다.");
+                    }
+
+                    var confirmation = await _selfUpdateConfirmation.RequestAsync(
+                        payload.Version, cancellationToken);
+                    if (confirmation == SelfUpdateConfirmationOutcome.Declined)
+                    {
+                        return Fail(command,
+                            $"사용자가 에이전트 업데이트를 연기했습니다 ({payload.Version}).");
+                    }
+                    if (confirmation == SelfUpdateConfirmationOutcome.TimedOut)
+                    {
+                        return Fail(command,
+                            $"사용자 확인 응답이 없어 에이전트 업데이트를 보류했습니다 ({payload.Version}).");
+                    }
+                    _logger.LogInformation(
+                        "셀프 업데이트 사용자 확인 완료: {Version} ({Outcome})",
+                        payload.Version, confirmation);
                 }
 
                 try

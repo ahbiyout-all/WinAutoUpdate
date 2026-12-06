@@ -30,6 +30,8 @@ internal sealed class TrayApplication : ApplicationContext
     private bool _connectionRefreshInFlight;
     private bool _disposed;
     private int _statusGeneration;
+    private readonly HashSet<string> _promptedSelfUpdateIds = new(StringComparer.OrdinalIgnoreCase);
+    private bool _selfUpdatePromptInFlight;
 
     public TrayApplication(TrayMode mode)
     {
@@ -170,6 +172,12 @@ internal sealed class TrayApplication : ApplicationContext
                 _connectionLabel += $" ({connectionPreset.Label})";
             }
             RefreshConnectionText();
+
+            // 셀프 업데이트 확인이 대기 중이면 사용자에게 묻는다. 이 메서드는 UI 스레드에서 이어진다.
+            if (response.SelfUpdateConfirmation is { } pending)
+            {
+                PromptSelfUpdate(pending);
+            }
         }
         catch
         {
@@ -182,6 +190,57 @@ internal sealed class TrayApplication : ApplicationContext
         finally
         {
             _connectionRefreshInFlight = false;
+        }
+    }
+
+    /// <summary>셀프 업데이트 확인 창을 띄우고 답변을 서비스에 전달한다.</summary>
+    private void PromptSelfUpdate(SelfUpdateConfirmationInfo info)
+    {
+        if (_disposed || _selfUpdatePromptInFlight) return;
+        if (!_promptedSelfUpdateIds.Add(info.RequestId))
+        {
+            return;
+        }
+        if (_promptedSelfUpdateIds.Count > 50) _promptedSelfUpdateIds.Clear();
+
+        _selfUpdatePromptInFlight = true;
+        try
+        {
+            DialogResult answer;
+            using (var form = new SelfUpdatePromptForm(info))
+            {
+                answer = form.ShowDialog();
+            }
+
+            if (!_disposed && answer is DialogResult.Yes or DialogResult.No)
+            {
+                _ = AnswerSelfUpdateAsync(info.RequestId, answer == DialogResult.Yes);
+            }
+        }
+        catch
+        {
+            // 확인 창 실패는 조용히 넘어간다. 서비스 쪽 제한 시간이 지나면 보류로 처리된다.
+        }
+        finally
+        {
+            _selfUpdatePromptInFlight = false;
+        }
+    }
+
+    private async Task AnswerSelfUpdateAsync(string requestId, bool approved)
+    {
+        try
+        {
+            await new LocalControlPipeClient().SendAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.AnswerSelfUpdate,
+                SelfUpdateRequestId = requestId,
+                SelfUpdateApproved = approved,
+            }).ConfigureAwait(true);
+        }
+        catch
+        {
+            // 답변 전송 실패 시 서비스 제한 시간이 지나면 보류로 처리된다.
         }
     }
 

@@ -275,6 +275,12 @@ public sealed record AgentUpdateCommandPayload
     /// <summary>적용할 에이전트 버전(v 접두사 없음).</summary>
     public required string Version { get; init; }
 
+    /// <summary>
+    /// 설치 전에 로그온한 사용자에게 확인을 받을지 여부. true면 승인 후에만 설치하고,
+    /// 거절/미응답이면 보류한다. 로그온 사용자가 없으면 확인 없이 설치한다.
+    /// </summary>
+    public bool RequireUserConfirmation { get; init; }
+
     /// <summary>GitHub 릴리스 에이전트 Setup 설치 파일 다운로드 주소.</summary>
     public required string DownloadUrl { get; init; }
 

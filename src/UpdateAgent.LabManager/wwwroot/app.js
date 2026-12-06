@@ -857,13 +857,15 @@ async function updateAgents(agentIds) {
   if (!confirm(
     `선택한 ${agentIds.length}대의 에이전트를 ${info.latestVersion}으로 원격 업데이트할까요?\n\n` +
     `설치 파일: ${info.assetName}\n` +
-    '각 PC는 다음 체크인 때 다운로드 후 설치하며 서비스가 재시작됩니다. PC는 재부팅되지 않습니다.')) {
+    '각 PC는 다음 체크인 때 다운로드 후 설치하며 서비스가 재시작됩니다. PC는 재부팅되지 않습니다.\n' +
+    '학생 PC에 사용자가 로그온해 있으면 사용자에게 확인을 먼저 묻고, 응답이 없으면 보류합니다. ' +
+    '로그온 사용자가 없으면 바로 설치합니다.')) {
     return;
   }
 
   const result = await api('/api/admin/agents/update', {
     method: 'POST',
-    body: JSON.stringify({ agentIds }),
+    body: JSON.stringify({ agentIds, requireUserConfirmation: true }),
   });
   const queued = (result.results || []).filter((r) => r.status === 'queued').length;
   const skipped = (result.results || []).filter((r) => r.status !== 'queued');

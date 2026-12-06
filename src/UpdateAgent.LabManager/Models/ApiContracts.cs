@@ -130,6 +130,12 @@ public sealed record WakeResponse
 public sealed record AgentUpdateRequest
 {
     public IReadOnlyList<string> AgentIds { get; init; } = [];
+
+    /// <summary>
+    /// 에이전트 설치 전에 로그온 사용자에게 확인할지 여부.
+    /// null이면 확인을 요구하고, false를 명시한 경우에만 무인 설치를 지시한다.
+    /// </summary>
+    public bool? RequireUserConfirmation { get; init; }
 }
 
 /// <summary>에이전트 원격 업데이트 발급 결과.</summary>

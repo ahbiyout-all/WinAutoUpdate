@@ -37,6 +37,7 @@ public sealed class LocalUpdateTrigger
     private readonly Func<string, string, CancellationToken, Task>? _hideOverlay;
     private readonly ServerPolicyProvider _policies;
     private readonly Func<OsInfo> _getOs;
+    private readonly SelfUpdateConfirmationService? _selfUpdateConfirmation;
     private readonly ILogger<LocalUpdateTrigger> _logger;
 
     public LocalUpdateTrigger(
@@ -46,7 +47,8 @@ public sealed class LocalUpdateTrigger
         CancelJobDelegate? cancelJob = null,
         Func<string, string, CancellationToken, Task>? hideOverlay = null,
         Func<OsInfo>? osProvider = null,
-        PauseJobDelegate? pauseJob = null)
+        PauseJobDelegate? pauseJob = null,
+        SelfUpdateConfirmationService? selfUpdateConfirmation = null)
     {
         _startJob = startJob;
         _policies = policies;
@@ -55,6 +57,7 @@ public sealed class LocalUpdateTrigger
         _pauseJob = pauseJob;
         _hideOverlay = hideOverlay;
         _getOs = osProvider ?? WindowsOsInfoProvider.GetCurrent;
+        _selfUpdateConfirmation = selfUpdateConfirmation;
     }
 
     public async Task<LocalControlResponse> HandleAsync(
@@ -74,6 +77,11 @@ public sealed class LocalUpdateTrigger
         if (string.Equals(request.Action, LocalControlActions.PauseUpdate, StringComparison.OrdinalIgnoreCase))
         {
             return await HandlePauseAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.AnswerSelfUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            return HandleSelfUpdateAnswer(request);
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -227,6 +235,25 @@ public sealed class LocalUpdateTrigger
             _logger.LogError(ex, "로컬 일시중지 처리 실패: {ErrorId}", errorId);
             return Fail("작업을 일시중지하지 못했습니다.");
         }
+    }
+
+    /// <summary>트레이에서 전달한 셀프 업데이트 확인 답변을 대기 중인 요청에 반영한다.</summary>
+    private LocalControlResponse HandleSelfUpdateAnswer(LocalControlRequest request)
+    {
+        if (_selfUpdateConfirmation is null)
+            return Fail("셀프 업데이트 확인을 사용할 수 없습니다.");
+
+        var accepted = _selfUpdateConfirmation.TryAnswer(
+            request.SelfUpdateRequestId, request.SelfUpdateApproved);
+        return accepted
+            ? new LocalControlResponse
+            {
+                Success = true,
+                Message = request.SelfUpdateApproved
+                    ? "에이전트 업데이트를 승인했습니다."
+                    : "에이전트 업데이트를 연기했습니다.",
+            }
+            : Fail("이미 만료되었거나 처리된 업데이트 확인 요청입니다.");
     }
 
     private static LocalControlResponse Fail(string message) =>

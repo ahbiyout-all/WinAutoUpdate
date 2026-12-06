@@ -17,6 +17,9 @@ public static class LocalControlActions
     /// <summary>상태 앱/트레이가 LabManager 연결 상태를 조회하는 읽기 전용 요청.</summary>
     public const string GetStatus = "get-status";
 
+    /// <summary>트레이가 셀프 업데이트 확인 요청에 대한 사용자 답변을 서비스에 전달한다.</summary>
+    public const string AnswerSelfUpdate = "answer-self-update";
+
     /// <summary>작업 상태를 바꾸지 않는 읽기 전용 요청인지 확인한다(불필요한 즉시 체크인 방지).</summary>
     public static bool IsReadOnly(string action) =>
         string.Equals(action, GetStatus, StringComparison.OrdinalIgnoreCase);
@@ -84,6 +87,12 @@ public sealed record LocalControlRequest
     /// 학생이 수동 시작 전 선택한 옵션. 없으면 서비스에 캐시된 정책을 그대로 사용한다.
     /// </summary>
     public ManualUpdateOptions? Options { get; init; }
+
+    /// <summary>AnswerSelfUpdate 요청의 대상 확인 요청 ID.</summary>
+    public string? SelfUpdateRequestId { get; init; }
+
+    /// <summary>AnswerSelfUpdate 요청의 사용자 승인 여부.</summary>
+    public bool SelfUpdateApproved { get; init; }
 }
 
 /// <summary>서비스 → 학생용 상태 앱 로컬 제어 응답.</summary>
@@ -97,8 +106,25 @@ public sealed record LocalControlResponse
     public LabManagerConnectionStatus? Connection { get; init; }
 
     /// <summary>
+    /// GetStatus 응답에서만 채워지는 보류 중인 셀프 업데이트 확인 요청.
+    /// 트레이가 이를 보고 사용자에게 확인을 묻는다.
+    /// </summary>
+    public SelfUpdateConfirmationInfo? SelfUpdateConfirmation { get; init; }
+
+    /// <summary>
     /// 클라이언트 파이프 연결 자체가 실패했음을 나타낸다. 서버 응답 시간 초과와 구분해
     /// 호출자가 "서비스 없음"으로 폴백해도 되는지 판단할 수 있게 한다.
     /// </summary>
     public bool ConnectionFailed { get; init; }
+}
+
+/// <summary>서비스가 사용자에게 확인을 기다리는 셀프 업데이트 요청.</summary>
+public sealed record SelfUpdateConfirmationInfo
+{
+    public required string RequestId { get; init; }
+    public string Version { get; init; } = "";
+    public DateTimeOffset IssuedAt { get; init; } = UpdateAgent.Guards.UtcClock.Now;
+
+    /// <summary>이 시각까지 응답이 없으면 업데이트를 보류한다.</summary>
+    public DateTimeOffset ExpiresAt { get; init; }
 }

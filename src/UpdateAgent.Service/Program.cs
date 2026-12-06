@@ -110,6 +110,9 @@ try
     // 원격 관리 + 학생용 앱 로컬 제어
     builder.Services.AddSingleton<IInstalledUpdateManager>(
         sp => new InstalledUpdateManager(sp.GetRequiredService<IWuaClient>()));
+    // 세션 조회 실패는 사용자가 있는 것으로 취급한다(HasInteractiveUser의 fail-closed 규칙).
+    builder.Services.AddSingleton(sp => new SelfUpdateConfirmationService(
+        sp.GetRequiredService<IUserSessionProbe>().HasInteractiveUser));
     builder.Services.AddSingleton<ServerPolicyProvider>();
     builder.Services.AddSingleton<LabManagerClient>();
     builder.Services.AddSingleton<CommandExecutor>();
@@ -120,6 +123,7 @@ try
     {
         var runner = sp.GetRequiredService<UpdateJobRunner>();
         var overlay = sp.GetRequiredService<OverlayJobProgressSink>();
+        var selfUpdateConfirmation = sp.GetRequiredService<SelfUpdateConfirmationService>();
         var trigger = new LocalUpdateTrigger(
             (policy, confirmed, by, ct) => runner.StartAsync(policy, confirmed, by, null, ct),
             sp.GetRequiredService<ServerPolicyProvider>(),
@@ -127,7 +131,8 @@ try
             (force, ct) => runner.CancelAsync(force, ct),
             (notice, jobId, ct) => overlay.HideAsync(notice, jobId, ct),
             null,
-            (reason, ct) => runner.PauseAsync(reason, ct));
+            (reason, ct) => runner.PauseAsync(reason, ct),
+            selfUpdateConfirmation);
         return new LocalControlPipeServer((request, ct) =>
         {
             if (string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase))
@@ -137,6 +142,7 @@ try
                     Success = true,
                     Message = "서버 연결 상태",
                     Connection = sp.GetRequiredService<LabManagerClient>().GetConnectionStatus(),
+                    SelfUpdateConfirmation = selfUpdateConfirmation.GetPendingInfo(),
                 });
             }
 
