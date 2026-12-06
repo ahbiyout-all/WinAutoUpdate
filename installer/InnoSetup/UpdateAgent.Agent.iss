@@ -26,7 +26,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.70"
+  #define AppVersion "0.1.71"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -307,7 +307,8 @@ begin
   end;
 end;
 
-{ taskkill returns before the target is guaranteed to have exited; poll until gone. }
+{ taskkill은 한 번의 호출이 실패하거나 대상이 다시 실행될 수 있다(세션 헬퍼 재실행 등).
+  프로세스가 사라질 때까지 주기적으로 종료를 다시 시도한다. }
 function KillAndWait(const ImageName: String): Boolean;
 var
   I: Integer;
@@ -315,11 +316,11 @@ begin
   Result := True;
   if not IsProcessRunning(ImageName) then Exit;
   Log('Terminating running app: ' + ImageName);
-  RunHidden(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ImageName + '"');
-  for I := 0 to 19 do
+  for I := 0 to 29 do
   begin
     if not IsProcessRunning(ImageName) then Exit;
-    Sleep(250);
+    RunHidden(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ImageName + '"');
+    Sleep(500);
   end;
   Result := not IsProcessRunning(ImageName);
   if not Result then
@@ -371,8 +372,14 @@ begin
   Result := True;
   Sc := ExpandConstant('{sys}\sc.exe');
   StatusFile := AddBackslash(GetTempDir) + 'UpdateAgent.Service.status.txt';
-  for I := 0 to 10 do
+  for I := 0 to 39 do
   begin
+    { 프로세스 자체가 사라졌으면 SCM 상태 보고가 늦어도 종료된 것으로 본다. }
+    if not IsProcessRunning('UpdateAgent.Service.exe') then
+    begin
+      DeleteFile(StatusFile);
+      Exit;
+    end;
     DeleteFile(StatusFile);
     Cmd := '/c ""' + Sc + '" query ' + ServiceName + ' > "' + StatusFile + '" 2>&1"';
     RunHidden(ExpandConstant('{sys}\cmd.exe'), Cmd);
@@ -418,12 +425,13 @@ begin
   Sleep(800);
 
   Result := True;
+  { 감시자(SessionWatcher)가 헬퍼를 되살리지 않도록 서비스를 먼저 확실히 내린다. }
+  if not KillAndWait('UpdateAgent.Service.exe') then Result := False;
+  if not WaitForServiceStopped then Result := False;
   if not KillAndWait('UpdateAgent.SessionHelper.exe') then Result := False;
   if not KillAndWait('UpdateAgent.Tray.exe') then Result := False;
   if not KillAndWait('UpdateAgent.Agent.Desktop.exe') then Result := False;
   if not KillAndWait('UpdateAgent.Cli.exe') then Result := False;
-  if not KillAndWait('UpdateAgent.Service.exe') then Result := False;
-  if not WaitForServiceStopped then Result := False;
 end;
 
 function ExtractGuid(const S: String): String;
@@ -797,6 +805,9 @@ begin
     '창과 서비스를 정리한 뒤 언인스톨을 준비합니다.');
   if not TerminateAgentApps then
   begin
+    { 설치를 중단하더라도 기존 서비스를 다시 시작해 반쪽 상태로 두지 않는다. }
+    Log('Restarting UpdateAgentService after failed termination.');
+    RunHidden(ExpandConstant('{sys}\sc.exe'), 'start ' + ServiceName);
     Result := '기존 UpdateAgent 앱을 종료하지 못해 설치를 중단합니다. ' +
       '실행 중인 UpdateAgent 창/서비스를 닫은 뒤 다시 실행해 주세요.';
     Exit;

@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.70"
+  #define AppVersion "0.1.71"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -116,6 +116,7 @@ var
   LabManagerConfigRestoreNeeded: Boolean;
   FirewallPort: String;
   RunHiddenStarted: Boolean;
+  LabManagerServiceRecoveryDisabled: Boolean;
   StepNoticePage: TOutputProgressWizardPage;
   LastAclDetail: String;
   LastBackupCleanupError: String;
@@ -289,7 +290,8 @@ begin
   end;
 end;
 
-{ taskkill returns before the target is guaranteed to have exited; poll until gone. }
+{ taskkill은 한 번의 호출이 실패하거나 대상이 다시 실행될 수 있다.
+  프로세스가 사라질 때까지 주기적으로 종료를 다시 시도한다. }
 function KillAndWait(const ImageName: String): Boolean;
 var
   I: Integer;
@@ -297,15 +299,51 @@ begin
   Result := True;
   if not IsProcessRunning(ImageName) then Exit;
   Log('Terminating running app: ' + ImageName);
-  RunHidden(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ImageName + '"');
-  for I := 0 to 19 do
+  for I := 0 to 29 do
   begin
     if not IsProcessRunning(ImageName) then Exit;
-    Sleep(250);
+    RunHidden(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ImageName + '"');
+    Sleep(500);
   end;
   Result := not IsProcessRunning(ImageName);
   if not Result then
     Log('Failed to terminate running app: ' + ImageName);
+end;
+
+procedure DisableLabManagerServiceRecovery;
+var
+  Sc: String;
+begin
+  { Stop the SCM from restarting the service while it is being killed. }
+  Sc := ExpandConstant('{sys}\sc.exe');
+  RunHidden(Sc, 'failure ' + LabManagerServiceName + ' reset= 0 actions= none');
+  RunHidden(Sc, 'failureflag ' + LabManagerServiceName + ' 0');
+  LabManagerServiceRecoveryDisabled := True;
+end;
+
+{ 복구 설정 복원은 두 명령이 모두 성공해야 완료된다. 실패하면 플래그를 유지해
+  DeinitializeSetup에서 다시 시도한다. }
+function RestoreLabManagerServiceRecovery: Boolean;
+var
+  Sc: String;
+  FailureCode, FlagCode: Integer;
+begin
+  if not LabManagerServiceRecoveryDisabled then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  Sc := ExpandConstant('{sys}\sc.exe');
+  FailureCode := RunHidden(Sc, 'failure ' + LabManagerServiceName +
+    ' reset= 86400 actions= restart/60000/restart/60000/restart/60000');
+  FlagCode := RunHidden(Sc, 'failureflag ' + LabManagerServiceName + ' 1');
+  Result := (FailureCode = 0) and (FlagCode = 0);
+  if Result then
+    LabManagerServiceRecoveryDisabled := False
+  else
+    Log('Failed to restore UpdateAgentLabManager recovery (failure=' +
+      IntToStr(FailureCode) + ', failureflag=' + IntToStr(FlagCode) + ').');
 end;
 
 function WaitForLabManagerServiceStopped: Boolean;
@@ -317,8 +355,15 @@ begin
   Result := False;
   Sc := ExpandConstant('{sys}\sc.exe');
   StatusFile := AddBackslash(GetTempDir) + 'UpdateAgent.LabManager.status.txt';
-  for I := 0 to 20 do
+  for I := 0 to 39 do
   begin
+    { 프로세스 자체가 사라졌으면 SCM 상태 보고가 늦어도 종료된 것으로 본다. }
+    if not IsProcessRunning('UpdateAgent.LabManager.exe') then
+    begin
+      Result := True;
+      DeleteFile(StatusFile);
+      Exit;
+    end;
     DeleteFile(StatusFile);
     Cmd := '/c ""' + Sc + '" query ' + LabManagerServiceName + ' > "' + StatusFile + '" 2>&1"';
     RunHidden(ExpandConstant('{sys}\cmd.exe'), Cmd);
@@ -423,7 +468,7 @@ end;
 function EnsureLabManagerService: Boolean;
 var
   ServiceExe, Sc: String;
-  Code: Integer;
+  Code, FailureCode, FlagCode: Integer;
 begin
   Result := False;
   ServiceExe := ExpandConstant('{app}\UpdateAgent.LabManager.exe');
@@ -444,9 +489,14 @@ begin
 
   RunHidden(Sc, 'description ' + LabManagerServiceName +
     ' "LabManager API server for computer labs"');
-  RunHidden(Sc, 'failure ' + LabManagerServiceName +
+  FailureCode := RunHidden(Sc, 'failure ' + LabManagerServiceName +
     ' reset= 86400 actions= restart/60000/restart/60000/restart/60000');
-  RunHidden(Sc, 'failureflag ' + LabManagerServiceName + ' 1');
+  FlagCode := RunHidden(Sc, 'failureflag ' + LabManagerServiceName + ' 1');
+  if (FailureCode = 0) and (FlagCode = 0) then
+    LabManagerServiceRecoveryDisabled := False
+  else
+    Log('Failed to restore UpdateAgentLabManager recovery (failure=' +
+      IntToStr(FailureCode) + ', failureflag=' + IntToStr(FlagCode) + ').');
   Result := True;
 end;
 
@@ -502,15 +552,18 @@ function TerminateLabManagerApps: Boolean;
 var
   Sc: String;
 begin
+  DisableLabManagerServiceRecovery;
   Sc := ExpandConstant('{sys}\sc.exe');
   { SCM이 파일 교체 중 서비스를 다시 시작하지 않도록 먼저 중지한다. }
   RunHidden(Sc, 'stop ' + LabManagerServiceName);
-  WaitForLabManagerServiceStopped;
+  Sleep(800);
 
   Result := True;
+  { 서버 프로세스를 먼저 확실히 내린 뒤 나머지 앱을 정리한다. }
+  if not KillAndWait('UpdateAgent.LabManager.exe') then Result := False;
+  if not WaitForLabManagerServiceStopped then Result := False;
   if not KillAndWait('UpdateAgent.Tray.exe') then Result := False;
   if not KillAndWait('UpdateAgent.LabManager.Desktop.exe') then Result := False;
-  if not KillAndWait('UpdateAgent.LabManager.exe') then Result := False;
 end;
 
 function ExtractExePath(const Command: String): String;
@@ -775,6 +828,9 @@ begin
     '대시보드 창과 서버를 정리한 뒤 언인스톨을 준비합니다.');
   if not TerminateLabManagerApps then
   begin
+    { 설치를 중단하더라도 기존 서비스를 다시 시작해 반쪽 상태로 두지 않는다. }
+    Log('Restarting UpdateAgentLabManager after failed termination.');
+    RunHidden(ExpandConstant('{sys}\sc.exe'), 'start ' + LabManagerServiceName);
     Result := '기존 UpdateAgent LabManager 앱을 종료하지 못해 설치를 중단합니다. ' +
       '대시보드 창과 LabManager 서버를 닫은 뒤 다시 실행해 주세요.';
     Exit;
@@ -1093,4 +1149,14 @@ begin
     if (Code <> 0) and (Code <> 1060) then
       RaiseException('UpdateAgentLabManager 서비스 삭제에 실패했습니다(sc ' + IntToStr(Code) + ').');
   end;
+end;
+
+procedure DeinitializeSetup;
+var
+  Restored: Boolean;
+begin
+  { Restore SCM recovery if the install aborted after termination. }
+  Restored := RestoreLabManagerServiceRecovery;
+  if not Restored then
+    Log('UpdateAgentLabManager recovery is still disabled; check sc.exe failure settings.');
 end;
