@@ -441,6 +441,29 @@ public sealed class InstalledUpdatesTests
     }
 
     [Fact]
+    public async Task Scanner_MicrosoftProductsOptIn_EnsuresRegistrationBeforeScan()
+    {
+        var wua = new FakeWua { ScanToReturn = new WuaScanResult() };
+        var ensured = 0;
+        var scanner = new UpdateScanner(wua, new OsInfo
+        {
+            ProductName = "Windows 11 Pro",
+            EditionId = "Professional",
+            DisplayVersion = "23H2",
+            Build = 22631,
+        }, ensureMicrosoftUpdateOptIn: () => ensured++);
+
+        var policy = UpdatePolicy.Default with { ReceiveOtherMicrosoftProductUpdates = true };
+        await scanner.ScanAsync(policy);
+
+        Assert.Equal(1, ensured);
+        // 학생이 명시적으로 켠 선택은 교사 기본값과 무관하게 적용된다.
+        var manual = new ManualUpdateOptions { ReceiveOtherMicrosoftProductUpdates = true };
+        Assert.True(manual.LimitTo(UpdatePolicy.Default).ReceiveOtherMicrosoftProductUpdates);
+        Assert.True(manual.ApplyTo(UpdatePolicy.Default).ReceiveOtherMicrosoftProductUpdates);
+    }
+
+    [Fact]
     public void NewCommands_AreAppendedAndCapabilityGated()
     {
         Assert.Equal(15, (int)CommandType.ListInstalledUpdates);
@@ -667,6 +690,9 @@ public sealed class InstalledUpdatesTests
         Assert.Contains("data-bulk-action", app);
         Assert.Contains("p-latest-updates", html);
         Assert.Contains("ap-latest-updates", html);
+        Assert.Contains("p-microsoft-products", html);
+        Assert.Contains("ap-microsoft-products", html);
+        Assert.Contains("receiveOtherMicrosoftProductUpdates", app);
         Assert.Contains("getLatestUpdatesImmediately", app);
 
         var program = Read("src/UpdateAgent.LabManager/Program.cs");

@@ -46,6 +46,9 @@
                         <CheckBox x:Name="LatestUpdatesCheck" Content="최신 업데이트 제공 즉시 받기"
                                   IsChecked="False" Margin="0,0,12,6"
                                   ToolTip="Windows에서 최신 업데이트를 제공 즉시 받도록 켜고 선택적 업데이트까지 검색합니다." />
+                        <CheckBox x:Name="MicrosoftProductsCheck" Content="다른 Microsoft 제품 업데이트 받기"
+                                  IsChecked="False" Margin="0,0,12,6"
+                                  ToolTip="Office 등 다른 Microsoft 제품 업데이트도 받도록 Microsoft Update 서비스를 등록합니다." />
                     </WrapPanel>
                 </GroupBox>
 

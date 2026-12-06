@@ -50,7 +50,8 @@ public partial class ManualUpdateOptionsWindow : Window
         foreach (var check in new[]
                  {
                      SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
-                     DriversCheck, DefinitionsCheck, FeatureCheck, LatestUpdatesCheck, OverlayCheck, NoRebootCheck,
+                     DriversCheck, DefinitionsCheck, FeatureCheck, LatestUpdatesCheck,
+                     MicrosoftProductsCheck, OverlayCheck, NoRebootCheck,
                  })
         {
             check.Checked += DetailChanged;
@@ -128,6 +129,7 @@ public partial class ManualUpdateOptionsWindow : Window
         DefinitionsCheck.IsChecked = options.IncludeDefinitionUpdates;
         FeatureCheck.IsChecked = options.IncludeFeatureUpdates;
         LatestUpdatesCheck.IsChecked = options.GetLatestUpdatesImmediately;
+        MicrosoftProductsCheck.IsChecked = options.ReceiveOtherMicrosoftProductUpdates;
         OverlayCheck.IsChecked = options.OverlayEnabled && _os.SupportsOverlay;
         NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
         MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
@@ -160,6 +162,7 @@ public partial class ManualUpdateOptionsWindow : Window
             IncludeDefinitionUpdates = DefinitionsCheck.IsChecked == true,
             IncludeFeatureUpdates = FeatureCheck.IsChecked == true,
             GetLatestUpdatesImmediately = LatestUpdatesCheck.IsChecked == true,
+            ReceiveOtherMicrosoftProductUpdates = MicrosoftProductsCheck.IsChecked == true,
             OverlayEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay,
             PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
             MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,

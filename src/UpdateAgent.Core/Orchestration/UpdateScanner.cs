@@ -20,12 +20,18 @@ public sealed class UpdateScanner
     private readonly IWuaClient _wua;
     private readonly OsInfo _os;
     private readonly Action _ensureLatestOptIn;
+    private readonly Action _ensureMicrosoftUpdateOptIn;
 
-    public UpdateScanner(IWuaClient wua, OsInfo? os = null, Action? ensureLatestOptIn = null)
+    public UpdateScanner(
+        IWuaClient wua, OsInfo? os = null,
+        Action? ensureLatestOptIn = null,
+        Action? ensureMicrosoftUpdateOptIn = null)
     {
         _wua = wua;
         _os = os ?? WindowsOsInfoProvider.GetCurrent();
         _ensureLatestOptIn = ensureLatestOptIn ?? (() => LatestUpdatesOptIn.EnsureOptedIn());
+        _ensureMicrosoftUpdateOptIn =
+            ensureMicrosoftUpdateOptIn ?? (() => MicrosoftUpdateOptIn.EnsureRegistered());
     }
 
     public OsInfo Os => _os;
@@ -39,6 +45,10 @@ public sealed class UpdateScanner
         if (effectivePolicy.GetLatestUpdatesImmediately)
         {
             _ensureLatestOptIn();
+        }
+        if (effectivePolicy.ReceiveOtherMicrosoftProductUpdates)
+        {
+            _ensureMicrosoftUpdateOptIn();
         }
         var result = await _wua.ScanAsync(
             includeDrivers: true,

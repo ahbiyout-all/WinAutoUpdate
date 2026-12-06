@@ -43,6 +43,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     private readonly IJobProgressSink _sink;
     private readonly UpdateJobRunnerOptions _options;
     private readonly Action _ensureLatestOptIn;
+    private readonly Action _ensureMicrosoftUpdateOptIn;
     private readonly ILogger<UpdateJobRunner> _logger;
     private readonly SemaphoreSlim _control = new(1, 1);
     private readonly SemaphoreSlim _persistLock = new(1, 1);
@@ -72,7 +73,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         IJobProgressSink sink,
         ILogger<UpdateJobRunner> logger,
         UpdateJobRunnerOptions? options = null,
-        Action? ensureLatestOptIn = null)
+        Action? ensureLatestOptIn = null,
+        Action? ensureMicrosoftUpdateOptIn = null)
     {
         _wua = wua;
         _store = store;
@@ -84,6 +86,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         _logger = logger;
         _options = options ?? new UpdateJobRunnerOptions();
         _ensureLatestOptIn = ensureLatestOptIn ?? (() => LatestUpdatesOptIn.EnsureOptedIn());
+        _ensureMicrosoftUpdateOptIn =
+            ensureMicrosoftUpdateOptIn ?? (() => MicrosoftUpdateOptIn.EnsureRegistered());
     }
 
     public bool IsRunning => _isRunning;
@@ -652,6 +656,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 if (context.Policy.GetLatestUpdatesImmediately)
                 {
                     _ensureLatestOptIn();
+                }
+                if (context.Policy.ReceiveOtherMicrosoftProductUpdates)
+                {
+                    _ensureMicrosoftUpdateOptIn();
                 }
                 for (var scanAttempt = 0; ; scanAttempt++)
                 {

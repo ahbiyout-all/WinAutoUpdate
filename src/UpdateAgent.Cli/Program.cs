@@ -527,6 +527,9 @@ internal static class Program
         if (options.ContainsKey("latest-updates"))
             policy = policy with { GetLatestUpdatesImmediately = true };
 
+        if (options.ContainsKey("microsoft-products"))
+            policy = policy with { ReceiveOtherMicrosoftProductUpdates = true };
+
         if (noUserPause)
         {
             policy = policy with { PauseOnUserLogon = false };
@@ -638,12 +641,12 @@ internal static class Program
             UpdateAgent CLI
 
             사용법:
-              UpdateAgent.Cli scan       [--drivers] [--optional] [--feature-updates] [--latest-updates] [--json]
+              UpdateAgent.Cli scan       [--drivers] [--optional] [--feature-updates] [--latest-updates] [--microsoft-products] [--json]
               UpdateAgent.Cli installed  [--json]
               UpdateAgent.Cli uninstall  (--kb <번호>|--id <UpdateID>|<KB번호>) [--yes]
               UpdateAgent.Cli preflight  [--confirm-maestro]
               UpdateAgent.Cli run        [--confirm-maestro] [--max-reboots 5] [--dry-run]
-                                         [--optional] [--drivers] [--feature-updates] [--latest-updates] [--pause-on-user]
+                                         [--optional] [--drivers] [--feature-updates] [--latest-updates] [--microsoft-products] [--pause-on-user]
                                          [--no-user-pause] [--no-overlay] [--reboot-never] [--shutdown]
               UpdateAgent.Cli resume
               UpdateAgent.Cli status

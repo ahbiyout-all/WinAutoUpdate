@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-06 v0.1.80 — 다른 Microsoft 제품 업데이트 받기 옵션 추가
+
+### 변경 내용
+
+- 정책에 `ReceiveOtherMicrosoftProductUpdates`("다른 Microsoft 제품 업데이트 받기") 옵션을 추가했습니다. 대시보드 시작/PC별 옵션 대화상자, 학생용 수동 업데이트 옵션, CLI `--microsoft-products`에서 설정할 수 있습니다.
+- 옵션을 켜면 에이전트가 검색 전에 Microsoft Update 서비스 등록(`AllowMUUpdateService=1` 및 서비스 등록)을 적용해 Office·Visual Studio 등 다른 Microsoft 제품 업데이트까지 검색에 포함합니다.
+- 옵션을 끄면 기기 설정을 되돌리지 않습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release --no-build`: **717개 통과**, 실패 0, 건너뜀 0.
+- 이 PC에서 `--microsoft-products` 스캔을 실행해 레지스트리 등록이 켜지고 Visual Studio 보안 업데이트 2건이 선택 목록에 포함되는 것을 확인했습니다. 확인 뒤 레지스트리는 원래 값(0)으로 되돌렸습니다.
+
+---
+
 ## 2026-12-06 v0.1.79 — 모니터·작업 상세 일시중지 버튼 추가
 
 ### 문제

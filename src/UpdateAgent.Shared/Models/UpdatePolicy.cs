@@ -37,6 +37,12 @@ public sealed record UpdatePolicy
     /// </summary>
     public bool GetLatestUpdatesImmediately { get; init; }
 
+    /// <summary>
+    /// 다른 Microsoft 제품(Office 등) 업데이트 받기. 켜면 에이전트가 Microsoft Update 서비스를
+    /// 등록해 검색에 포함한다. 기본 꺼짐이며, 끄더라도 사용자가 설정에서 켠 상태는 바꾸지 않는다.
+    /// </summary>
+    public bool ReceiveOtherMicrosoftProductUpdates { get; init; }
+
     /// <summary>최대 자동 재부팅 횟수.</summary>
     public int MaxRebootCount { get; init; } = 5;
 
