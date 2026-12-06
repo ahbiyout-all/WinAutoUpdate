@@ -1,3 +1,5 @@
+using System.IO.Pipes;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -922,6 +924,62 @@ app.MapPost("/api/admin/agents/{agentId}/unlock", async (
         "teacher", "unlock", agent.Agent.MachineName, "입력 잠금 해제", cancellationToken);
 
     return Results.Ok(command);
+});
+
+// 브라우저 앱 모드에서는 window.open이 차단되므로, 교사 PC의 상주 트레이를 거쳐
+// 모니터 전용 런처(--monitor)로 별도 앱 창을 연다. 트레이가 없으면 409로 알려준다.
+app.MapPost("/api/admin/monitor/open", async (
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    string? answer;
+    try
+    {
+        using var pipe = new NamedPipeClientStream(
+            ".",
+            UpdateAgentConstants.LabManagerTrayPipeName,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(3000, cancellationToken);
+        var requestBytes = Encoding.UTF8.GetBytes(UpdateAgentConstants.MonitorOpenCommand + "\n");
+        await pipe.WriteAsync(requestBytes, cancellationToken);
+        await pipe.FlushAsync(cancellationToken);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var buffer = new byte[1];
+        var responseBytes = new List<byte>(16);
+        while (responseBytes.Count < 64)
+        {
+            var read = await pipe.ReadAsync(buffer.AsMemory(), timeout.Token);
+            if (read == 0 || buffer[0] == (byte)'\n') break;
+            responseBytes.Add(buffer[0]);
+        }
+        answer = Encoding.UTF8.GetString(responseBytes.ToArray()).Trim();
+    }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+        throw;
+    }
+    catch (Exception)
+    {
+        return Results.Conflict(new
+        {
+            error = "모니터 창을 열 수 없습니다. 교사 PC의 트레이 아이콘이 실행 중인지 확인하세요.",
+        });
+    }
+
+    if (!string.Equals(answer, UpdateAgentConstants.MonitorOpenOk, StringComparison.Ordinal))
+    {
+        return Results.Conflict(new
+        {
+            error = "모니터 창을 열지 못했습니다. 교사 PC의 트레이와 브라우저 설치를 확인하세요.",
+        });
+    }
+
+    await labStore.AddAuditAsync(
+        "teacher", "monitor-open", "LabManager", "작업 현황 모니터 창 열기", cancellationToken);
+    return Results.Ok(new { opened = true });
 });
 
 // 서버에서 최신 에이전트 설치 파일을 골라 선택한 PC에 원격 업데이트 명령을 발급한다.

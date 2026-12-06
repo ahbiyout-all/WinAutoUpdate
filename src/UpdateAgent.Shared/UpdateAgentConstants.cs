@@ -25,6 +25,18 @@ public static class UpdateAgentConstants
     /// <summary>학생용 상태 앱 ↔ 서비스 로컬 제어 명명된 파이프.</summary>
     public const string LocalControlPipeName = "UpdateAgent.LocalControl.v1";
 
+    /// <summary>LabManager 서버 → 교사 PC 트레이의 모니터 열기 요청 파이프.</summary>
+    public const string LabManagerTrayPipeName = "UpdateAgent.LabManagerTray.v1";
+
+    /// <summary>트레이 파이프로 모니터 열기를 요청하는 명령어.</summary>
+    public const string MonitorOpenCommand = "open-monitor";
+
+    /// <summary>트레이 파이프 응답: 모니터 창을 열었다.</summary>
+    public const string MonitorOpenOk = "ok";
+
+    /// <summary>트레이 파이프 응답: 모니터 창을 열지 못했다.</summary>
+    public const string MonitorOpenFail = "fail";
+
     /// <summary>에이전트 로컬 DB에 캐시된 교사 정책 설정 키.</summary>
     public const string ServerPolicySettingKey = "server-policy";
 

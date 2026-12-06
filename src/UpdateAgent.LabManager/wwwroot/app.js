@@ -1710,7 +1710,14 @@ function wireEvents() {
       }
     });
   }
-  $('#monitor-button').addEventListener('click', () => window.open('/monitor.html', '_blank'));
+  $('#monitor-button').addEventListener('click', async () => {
+    try {
+      // 앱 모드에서는 window.open이 차단되므로 서버를 거쳐 트레이에 열기를 요청한다.
+      await api('/api/admin/monitor/open', { method: 'POST' });
+    } catch {
+      window.open('/monitor.html', '_blank');
+    }
+  });
   $('#start-close').addEventListener('click', () => $('#start-modal').classList.add('hidden'));
   $('#start-cancel').addEventListener('click', () => $('#start-modal').classList.add('hidden'));
   $('#start-submit').addEventListener('click', submitStart);

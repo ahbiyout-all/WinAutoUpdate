@@ -27,6 +27,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem? _pauseResumeItem;
     private readonly ToolStripMenuItem? _cancelItem;
+    private readonly MonitorLaunchPipeServer? _monitorPipe;
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
     private bool _connectionRefreshInFlight;
@@ -64,6 +65,13 @@ internal sealed class TrayApplication : ApplicationContext
             _cancelItem.Click += (_, _) => _ = ControlJobAsync(cancel: true);
             menu.Items.Add(_pauseResumeItem);
             menu.Items.Add(_cancelItem);
+        }
+
+        if (mode == TrayMode.LabManager)
+        {
+            _monitorPipe = new MonitorLaunchPipeServer();
+            _monitorPipe.OpenMonitorRequested += OpenMonitorWindow;
+            _monitorPipe.Start();
         }
         menu.Items.Add(_openItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -204,6 +212,29 @@ internal sealed class TrayApplication : ApplicationContext
         finally
         {
             _connectionRefreshInFlight = false;
+        }
+    }
+
+    /// <summary>모니터 전용 런처(--monitor)를 실행해 별도 앱 모드 창으로 연다.</summary>
+    private bool OpenMonitorWindow()
+    {
+        try
+        {
+            var relative = Path.Combine("..", "UpdateAgent.LabManager.Desktop.exe");
+            var target = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, relative));
+            if (!File.Exists(target)) return false;
+
+            using var started = Process.Start(new ProcessStartInfo(target)
+            {
+                UseShellExecute = false,
+                ArgumentList = { "--monitor" },
+                WorkingDirectory = Path.GetDirectoryName(target) ?? AppContext.BaseDirectory,
+            });
+            return started is not null;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -405,6 +436,7 @@ internal sealed class TrayApplication : ApplicationContext
             _icon.Dispose();
             if (_ownsRoleIcon) _roleIcon.Dispose();
             _icon.ContextMenuStrip?.Dispose();
+            if (_monitorPipe is not null) _ = _monitorPipe.DisposeAsync();
         }
 
         base.Dispose(disposing);

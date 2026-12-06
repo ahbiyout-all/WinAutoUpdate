@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text;
 using UpdateAgent.LabManager.Configuration;
 using UpdateAgent.Shared;
@@ -18,6 +19,59 @@ public sealed class ServiceAndTrayTests
         Assert.Equal("UpdateAgent Service", UpdateAgentConstants.ServiceDisplayName);
         Assert.Equal("UpdateAgentLabManager", UpdateAgentConstants.LabManagerServiceName);
         Assert.Equal("UpdateAgent LabManager Service", UpdateAgentConstants.LabManagerServiceDisplayName);
+    }
+
+    [Fact]
+    public async Task MonitorLaunchPipe_RespondsOkToOpenCommandAndFailToOthers()
+    {
+        var pipeName = "UpdateAgent.Test.Monitor." + Guid.NewGuid().ToString("N");
+        var calls = 0;
+        await using var server = new MonitorLaunchPipeServer(pipeName);
+        server.OpenMonitorRequested += () =>
+        {
+            Interlocked.Increment(ref calls);
+            return true;
+        };
+        server.Start();
+
+        Assert.Equal("ok", await SendMonitorCommandAsync(pipeName, UpdateAgentConstants.MonitorOpenCommand));
+        Assert.Equal(1, calls);
+        Assert.Equal("fail", await SendMonitorCommandAsync(pipeName, "something-else"));
+        Assert.Equal(1, calls);
+    }
+
+    private static async Task<string> SendMonitorCommandAsync(string pipeName, string command)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (true)
+        {
+            try
+            {
+                using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+                await pipe.ConnectAsync(1000);
+                await pipe.WriteAsync(Encoding.UTF8.GetBytes(command + "\n"));
+                pipe.WaitForPipeDrain();
+
+                var bytes = new List<byte>();
+                var buffer = new byte[1];
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (bytes.Count < 64)
+                {
+                    var read = await pipe.ReadAsync(buffer.AsMemory(), timeout.Token);
+                    if (read == 0 || buffer[0] == (byte)'\n') break;
+                    bytes.Add(buffer[0]);
+                }
+                return Encoding.UTF8.GetString(bytes.ToArray());
+            }
+            catch (TimeoutException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100);
+            }
+            catch (IOException) when (DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100);
+            }
+        }
     }
 
     [Theory]

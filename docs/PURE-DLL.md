@@ -3,7 +3,7 @@
 > **v0.1.54부터 앱의 토큰 인증이 제거되었습니다.** 아래 문서에 남아 있는 토큰 관련 설명은
 > 과거 기록이며 현재 버전에는 적용되지 않습니다.
 
-작성일: 2026-11-24 · 최종 갱신: 2026-12-06 · 적용 버전: `0.1.74`
+작성일: 2026-11-24 · 최종 갱신: 2026-12-06 · 적용 버전: `0.1.75`
 
 이 문서는 프로젝트가 **직접 작성한** 공통 라이브러리 `UpdateAgent.Guards.dll`의 존재 이유,
 동작 원리, 호출부 연결, 그리고 기존 DLL 산출물 점검 결과를 기록합니다.
@@ -35,7 +35,7 @@
 | 타깃 프레임워크 | `net10.0` |
 | NuGet `PackageReference` | **없음** |
 | OS 전용 API | 없음(`System.Security.Cryptography.SHA256`은 관리형 BCL) |
-| 버전 | `Directory.Build.props`의 `<Version>` 단일 소스(현재 `0.1.74`) |
+| 버전 | `Directory.Build.props`의 `<Version>` 단일 소스(현재 `0.1.75`) |
 | 테스트 접근 | `InternalsVisibleTo UpdateAgent.Tests` |
 
 프로젝트 참조를 통해 각 실행 파일의 게시 폴더로 DLL이 자동 복사됩니다.
