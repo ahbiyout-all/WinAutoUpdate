@@ -263,19 +263,25 @@ public sealed class Improvement05TamperDetectionTests
             var unconfigured = integrity.Evaluate(state, agent, Now);
             Assert.True(unconfigured.VersionUnknown);
             Assert.False(unconfigured.VersionMismatch);
+            Assert.False(unconfigured.VersionExpected);
 
             var drifted = new AgentIntegrityService(store, "0.1.45").Evaluate(state, agent, Now);
             Assert.True(drifted.VersionMismatch);
             Assert.False(drifted.VersionUnknown);
+            Assert.True(drifted.VersionExpected);
 
             var missingReport = new AgentIntegrityService(store, "0.1.45")
                 .Evaluate(state, agent with { AgentVersion = "" }, Now);
             Assert.True(missingReport.VersionUnknown);
             Assert.False(missingReport.VersionMismatch);
+            Assert.True(missingReport.VersionExpected);
 
             Assert.Null(AgentIntegrityService.CompareVersion(null, "0.1.44"));
             Assert.Null(AgentIntegrityService.CompareVersion("0.1.45", null));
             Assert.False(AgentIntegrityService.CompareVersion("v0.1.44", "0.1.44"));
+            // 빌드 메타데이터(+커밋)·프리릴리스 접미사는 버전 식별에서 제외한다.
+            Assert.False(AgentIntegrityService.CompareVersion("0.1.44+deadbeef", "0.1.44"));
+            Assert.False(AgentIntegrityService.CompareVersion("0.1.44-rc1", "v0.1.44"));
         });
     }
 
@@ -351,6 +357,8 @@ public sealed class Improvement05TamperDetectionTests
         Assert.Contains("체크인 없음", monitor);
         Assert.Contains("integrity/baseline", monitor);
         Assert.Contains("기준 재설정", monitor);
+        Assert.Contains("agent.agentVersion", monitor);
+        Assert.Contains("versionExpected", monitor);
 
         var app = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
         var appFlags = Slice(app, "function integrityChips", "function isActiveJobState");
@@ -361,6 +369,8 @@ public sealed class Improvement05TamperDetectionTests
         }
         Assert.DoesNotContain("정상", appFlags);
         Assert.Contains("체크인 없음", app);
+        Assert.Contains("agent.agentVersion", app);
+        Assert.Contains("versionExpected", app);
 
         var program = Read("src/UpdateAgent.LabManager/Program.cs");
         Assert.Contains("/api/admin/agents/{agentId}/integrity/baseline", program);

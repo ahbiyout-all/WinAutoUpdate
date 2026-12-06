@@ -23,7 +23,9 @@ public sealed record AgentIntegrityView(
     bool VersionMismatch,
     bool VersionUnknown,
     bool Departed,
-    string? DepartureReason);
+    string? DepartureReason,
+    /// <summary>기대 에이전트 버전이 설정돼 있는지. 설정이 없으면 버전 불일치를 판정하지 않는다.</summary>
+    bool VersionExpected = false);
 
 /// <summary>
 /// 체크인으로 받은 구성 지문의 기준선을 관리하고, 버전·체크인 공백을 해석한다.
@@ -215,7 +217,8 @@ public sealed class AgentIntegrityService
             VersionMismatch: version == true,
             VersionUnknown: version is null,
             Departed: departed,
-            DepartureReason: departed ? DepartureReasonText : null);
+            DepartureReason: departed ? DepartureReasonText : null,
+            VersionExpected: NormalizeVersion(_expectedAgentVersion) is not null);
     }
 
     private static string Key(string canonicalAgentId) => SettingKeyPrefix + canonicalAgentId;
@@ -246,6 +249,9 @@ public sealed class AgentIntegrityService
         if (string.IsNullOrWhiteSpace(value)) return null;
         var text = value.Trim();
         if (text.StartsWith('v') || text.StartsWith('V')) text = text[1..];
+        // 빌드 메타데이터(+커밋)·프리레리스 접미사는 버전 식별에서 제외한다.
+        var suffix = text.IndexOfAny(['+', '-']);
+        if (suffix >= 0) text = text[..suffix];
         return text.Length == 0 ? null : text;
     }
 }

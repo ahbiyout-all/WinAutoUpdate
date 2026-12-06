@@ -92,7 +92,7 @@ function integrityChips(agent) {
   if (agent.integrityUnavailable !== false) chips.push(chip('무결성 확인 불가', 'gray'));
   if (agent.configChanged === true) chips.push(chip('설정 변경', 'red'));
   if (agent.versionMismatch === true) chips.push(chip('버전 불일치', 'red'));
-  else if (agent.versionUnknown !== false) chips.push(chip('버전 확인 불가', 'gray'));
+  else if (agent.versionUnknown !== false && agent.versionExpected !== false) chips.push(chip('버전 확인 불가', 'gray'));
   if (agent.departed === true) chips.push(chip('이탈', 'red'));
   return chips.join(' ');
 }
@@ -578,6 +578,7 @@ function renderAgents(agents) {
       <td>
         <div class="strong">${escapeHtml(valueText(agent.machineName))}</div>
         <div class="muted small mono">${escapeHtml(valueText(agent.agentId))}</div>
+        <div class="muted small">${escapeHtml(agent.agentVersion ? 'v' + agent.agentVersion : '버전 정보 없음')}</div>
       </td>
       <td>
         ${chip(label, tone)}

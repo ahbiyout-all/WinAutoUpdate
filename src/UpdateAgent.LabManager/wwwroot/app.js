@@ -196,7 +196,7 @@ function integrityChips(record) {
   if (state.integrityUnavailable !== false) chips.push(chip('무결성 확인 불가', 'gray'));
   if (state.configChanged === true) chips.push(chip('설정 변경', 'red'));
   if (state.versionMismatch === true) chips.push(chip('버전 불일치', 'red'));
-  else if (state.versionUnknown !== false) chips.push(chip('버전 확인 불가', 'gray'));
+  else if (state.versionUnknown !== false && state.versionExpected !== false) chips.push(chip('버전 확인 불가', 'gray'));
   if (state.departed === true) chips.push(chip('이탈', 'red'));
   return chips.join(' ');
 }
@@ -626,6 +626,7 @@ function renderAgents() {
     osCell.innerHTML = `<div class="small">${chip(group.label, group.tone)}</div>
       <div class="small">${escapeHtml(os.shortName || os.productName || '알 수 없음')}</div>
       <div class="muted small">${escapeHtml(valueText(os.versionString))}</div>
+      <div class="muted small">${escapeHtml(agent.agentVersion ? '에이전트 v' + agent.agentVersion : '에이전트 버전 정보 없음')}</div>
       ${policyInfo?.hasOverride ? chip('개별 옵션', 'purple') + ' ' : ''}
       ${agent.maestroInstalled ? '<span class="small amber-text">Maestro 감지됨</span>' : ''}
       ${(agent.maestroDetectionFailed || telemetry.maestro?.detectionFailed) ? ` ${chip('Maestro 확인 실패', 'red')}` : ''}`;

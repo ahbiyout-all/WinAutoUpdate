@@ -29,7 +29,11 @@ public sealed record LiveAgentView(
     /// <summary>오래된 체크인으로 이탈이 의심되는 경우.</summary>
     bool Departed = false,
     /// <summary>이탈 사유. 이탈이 아니면 null이다.</summary>
-    string? DepartureReason = null);
+    string? DepartureReason = null,
+    /// <summary>에이전트가 보고한 버전 문자열. 없으면 빈 문자열이다.</summary>
+    string AgentVersion = "",
+    /// <summary>기대 에이전트 버전이 설정돼 있는지.</summary>
+    bool VersionExpected = false);
 
 /// <summary>실시간 모니터가 표시하는 작업 요약.</summary>
 public sealed record LiveJobView(
@@ -181,7 +185,9 @@ public static class LiveSnapshotBuilder
                 flags.VersionMismatch,
                 flags.VersionUnknown,
                 flags.Departed,
-                flags.DepartureReason));
+                flags.DepartureReason,
+                agent.Agent.AgentVersion ?? "",
+                flags.VersionExpected));
         }
         agentViews = agentViews
             .OrderBy(a => a.MachineName, StringComparer.OrdinalIgnoreCase)
