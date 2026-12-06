@@ -9,6 +9,7 @@ let overview = {};
 let lastRefreshAt = null;
 let selected = new Set();
 let openJobId = null;
+let detailJob = null;
 let lastError = '';
 let pendingJobId = null;
 let osFilter = 'all';
@@ -1375,6 +1376,16 @@ async function resetAgentPolicy() {
 
 function renderJobDetail(data) {
   const job = data.summary;
+  detailJob = job;
+  const detailActions = $('#detail-actions');
+  if (detailActions) {
+    const active = isActiveJobState(job.state);
+    detailActions.classList.toggle('hidden', !active);
+    const pauseButton = $('#detail-pause-button');
+    if (pauseButton) {
+      pauseButton.textContent = String(job.state || '').toLowerCase() === 'paused' ? '재개' : '일시중지';
+    }
+  }
   const [label, tone] = jobStateInfo(job.state);
   $('#detail-title').textContent = `${data.machineName || job.agentName || ''} · ${job.jobId}`;
 
@@ -1732,6 +1743,17 @@ function wireEvents() {
   $('#detail-close').addEventListener('click', () => {
     $('#detail-modal').classList.add('hidden');
     openJobId = null;
+  });
+  $('#detail-pause-button')?.addEventListener('click', async () => {
+    if (!detailJob) return;
+    const action = String(detailJob.state || '').toLowerCase() === 'paused' ? 'resume' : 'pause';
+    await jobCommand(detailJob, action);
+  });
+  $('#detail-cancel-button')?.addEventListener('click', async () => {
+    if (detailJob) await jobCommand(detailJob, 'cancel');
+  });
+  $('#detail-force-button')?.addEventListener('click', async () => {
+    if (detailJob) await jobCommand(detailJob, 'force-stop');
   });
   $('#installed-close')?.addEventListener('click', closeInstalledUpdates);
   $('#installed-reload')?.addEventListener('click', async () => {

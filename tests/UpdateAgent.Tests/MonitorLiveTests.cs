@@ -129,6 +129,15 @@ public sealed class MonitorLiveTests
         Assert.Contains("activeCompletedUpdates", monitor);
         Assert.Contains("건 중", monitor);
         Assert.Contains("건 진행", monitor);
+        // 모니터 작업 행에도 일시중지/재개·취소 버튼이 있어야 한다.
+        Assert.Contains("data-job-action", monitor);
+        Assert.Contains("/api/admin/jobs/", monitor);
+
+        var dashboard = File.ReadAllText(Path.Combine(
+            root!, "src", "UpdateAgent.LabManager", "wwwroot", "app.js"));
+        Assert.Contains("detail-pause-button", dashboard);
+        Assert.Contains("detail-cancel-button", dashboard);
+        Assert.Contains("detail-force-button", dashboard);
     }
 
     [Fact]

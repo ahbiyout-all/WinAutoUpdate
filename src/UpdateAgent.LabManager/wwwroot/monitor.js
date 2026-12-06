@@ -500,6 +500,7 @@ function renderActiveJobs(jobs) {
       : attentionFlag ? chip('Maestro 확인', 'red') : '';
     const dryRunFlag = unknownFlag(job.isDryRun);
     const dryRun = dryRunFlag === UNKNOWN ? chip(UNKNOWN, 'gray') : dryRunFlag ? chip('DRY RUN', 'purple') : '';
+    const paused = String(job.state || '').toLowerCase() === 'paused';
     const percentText = job.progressPercent === null || job.progressPercent === undefined
       ? ABSENT : `${job.progressPercent}%`;
     const items = job.completedItems === null || job.completedItems === undefined ||
@@ -531,6 +532,8 @@ function renderActiveJobs(jobs) {
         <div class="muted small">${escapeHtml(agoText(job.updatedAt))}</div>
       </td>
       <td>
+        <button class="btn btn-mini" data-job-action="${paused ? 'resume' : 'pause'}" data-action-job-id="${escapeHtml(job.jobId)}">${paused ? '재개' : '일시중지'}</button>
+        <button class="btn btn-mini" data-job-action="cancel" data-action-job-id="${escapeHtml(job.jobId)}">취소</button>
         <button class="btn btn-mini" data-job-id="${escapeHtml(job.jobId)}">상세</button>
       </td>`;
     tbody.appendChild(tr);
@@ -712,6 +715,21 @@ function openDashboard(jobId) {
   window.open(url, '_blank');
 }
 
+async function monitorJobCommand(jobId, action) {
+  const label = action === 'pause' ? '일시중지' : action === 'resume' ? '재개' : '취소';
+  if (!confirm(`이 작업을 ${label}할까요?`)) return;
+  try {
+    const response = await fetch(
+      `/api/admin/jobs/${encodeURIComponent(jobId)}/${action}`,
+      { method: 'POST' });
+    if (!response.ok) throw new Error(`${label} 실패 (${response.status})`);
+    setError('');
+    connect();
+  } catch (error) {
+    setError(`${label} 오류: ${error.message}`);
+  }
+}
+
 function wireEvents() {
   $('#dashboard-button').addEventListener('click', () => openDashboard());
   $('#reconnect-button').addEventListener('click', () => connect());
@@ -750,7 +768,12 @@ function wireEvents() {
       setError(`기준 재설정 오류: ${error.message}`);
     }
   });
-  $('#active-jobs-body').addEventListener('click', (event) => {
+  $('#active-jobs-body').addEventListener('click', async (event) => {
+    const actionButton = event.target.closest?.('button[data-job-action]');
+    if (actionButton) {
+      await monitorJobCommand(actionButton.dataset.actionJobId, actionButton.dataset.jobAction);
+      return;
+    }
     const button = event.target.closest('button[data-job-id]');
     if (button) openDashboard(button.dataset.jobId);
   });
