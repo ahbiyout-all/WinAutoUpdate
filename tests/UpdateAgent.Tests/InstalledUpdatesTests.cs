@@ -318,6 +318,59 @@ public sealed class InstalledUpdatesTests
     // ---------------- 명령/게이트 ----------------
 
     [Fact]
+    public async Task Scanner_AlwaysSearchesDrivers_ExcludedByDefaultPolicy()
+    {
+        var wua = new FakeWua
+        {
+            ScanToReturn = new WuaScanResult
+            {
+                Updates =
+                [
+                    new WuaUpdate
+                    {
+                        Info = new UpdateItemInfo
+                        {
+                            UpdateId = "drv-1",
+                            Title = "Intel Driver Update",
+                            Category = UpdateCategory.Driver,
+                            IsDriver = true,
+                        },
+                    },
+                    new WuaUpdate
+                    {
+                        Info = new UpdateItemInfo
+                        {
+                            UpdateId = "sec-1",
+                            Title = "Security Update",
+                            Category = UpdateCategory.Security,
+                            IsSecurity = true,
+                        },
+                    },
+                ],
+            },
+        };
+        var scanner = new UpdateScanner(wua, new OsInfo
+        {
+            ProductName = "Windows 11 Pro",
+            EditionId = "Professional",
+            DisplayVersion = "23H2",
+            Build = 22631,
+        });
+
+        var report = await scanner.ScanAsync(UpdatePolicy.Default);
+
+        // 정책이 꺼져 있어도 드라이버 검색은 수행하고, 제외 사유와 함께 보고한다.
+        Assert.True(wua.LastIncludeDrivers);
+        Assert.Contains(report.Selected, u => u.UpdateId == "sec-1");
+        var excluded = Assert.Single(report.Excluded);
+        Assert.Equal("drv-1", excluded.UpdateId);
+        Assert.Contains("드라이버", excluded.Description);
+
+        var runnerSource = Read("src/UpdateAgent.Core/Orchestration/UpdateJobRunner.cs");
+        Assert.Contains("ScanAsync(includeDrivers: true", runnerSource);
+    }
+
+    [Fact]
     public void NewCommands_AreAppendedAndCapabilityGated()
     {
         Assert.Equal(15, (int)CommandType.ListInstalledUpdates);
@@ -602,6 +655,8 @@ public sealed class InstalledUpdatesTests
     private sealed class FakeWua : IWuaClient
     {
         public IReadOnlyList<InstalledUpdateInfo> Installed { get; init; } = [];
+        public WuaScanResult? ScanToReturn { get; init; }
+        public bool LastIncludeDrivers { get; private set; }
         public Func<string, string, WuaUninstallResult>? UninstallImpl { get; init; }
         public List<(string UpdateId, string Revision)> UninstallCalls { get; } = [];
 
@@ -616,8 +671,11 @@ public sealed class InstalledUpdatesTests
             return Task.FromResult(UninstallImpl!(updateId, revisionNumber));
         }
 
-        public Task<WuaScanResult> ScanAsync(bool includeDrivers, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new WuaScanResult());
+        public Task<WuaScanResult> ScanAsync(bool includeDrivers, CancellationToken cancellationToken = default)
+        {
+            LastIncludeDrivers = includeDrivers;
+            return Task.FromResult(ScanToReturn ?? new WuaScanResult());
+        }
 
         public Task<WuaOperationResult> DownloadAsync(WuaUpdate update, CancellationToken cancellationToken = default) =>
             Task.FromResult(WuaOperationResult.Ok());

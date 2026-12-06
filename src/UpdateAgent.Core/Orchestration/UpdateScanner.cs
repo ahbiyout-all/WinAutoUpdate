@@ -32,7 +32,9 @@ public sealed class UpdateScanner
     {
         // CLI/직접 호출에서도 실행 경로와 같은 규칙을 적용하도록 러너와 동일하게 정규화한다.
         var effectivePolicy = policy.ForExecution(_os);
-        var result = await _wua.ScanAsync(effectivePolicy.IncludeDrivers, cancellationToken);
+        // 드라이버도 항상 검색해 정책 제외 사유와 함께 보고한다.
+        // 검색 자체를 생략하면 설정 화면의 선택적(드라이버) 업데이트가 "없다"로 보인다.
+        var result = await _wua.ScanAsync(includeDrivers: true, cancellationToken);
         var evaluation = UpdatePolicyEvaluator.Evaluate(
             result.Updates.Select(u => u.Info),
             effectivePolicy);

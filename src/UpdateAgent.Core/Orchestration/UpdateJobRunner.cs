@@ -650,7 +650,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 {
                     try
                     {
-                        scan = await _wua.ScanAsync(context.Policy.IncludeDrivers, cancellationToken);
+                        // 드라이버 검색도 항상 수행하고 정책이 선별한다(제외 목록에 사유와 함께 표시).
+                        scan = await _wua.ScanAsync(includeDrivers: true, cancellationToken);
                         break;
                     }
                     catch (WuaException ex) when (scanAttempt < 2)

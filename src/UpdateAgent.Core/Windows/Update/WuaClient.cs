@@ -65,7 +65,17 @@ public sealed class WuaClient : IWuaClient, IDisposable
         {
             dynamic session = CreateCom("Microsoft.Update.Session");
             dynamic searcher = session.CreateUpdateSearcher();
-            TrySet(() => searcher.Online = true);
+            // 온라인 모드 설정이 실패하면 캐시된 결과로 "업데이트 없음"을 보고하게 되므로 실패로 드러낸다.
+            try
+            {
+                searcher.Online = true;
+            }
+            catch (COMException ex)
+            {
+                throw new WuaException(
+                    $"Windows Update 온라인 검색을 설정하지 못했습니다: {DescribeHResult(ex.ErrorCode)}",
+                    ex.ErrorCode, ex);
+            }
             TrySet(() => searcher.SearchScope = 1); // ssMachine
 
             var updates = new List<WuaUpdate>();
