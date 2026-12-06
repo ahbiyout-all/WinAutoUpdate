@@ -2,12 +2,6 @@ using WinAutoUpdate.PowerController.Core.Models;
 
 namespace WinAutoUpdate.PowerController.Core.Scheduling;
 
-/// <summary>유휴 시간 공급자. 테스트에서는 대체 구현을 주입합니다.</summary>
-public interface IIdleTimeProvider
-{
-    TimeSpan GetIdleTime();
-}
-
 /// <summary>
 /// 파이썬 check_advanced_schedules의 판정 로직을 옮긴 순수 계층입니다.
 /// 요일은 저장 포맷과 동일하게 일요일=0 ... 토요일=6을 사용합니다(C# DayOfWeek와 동일).

@@ -89,15 +89,6 @@ public sealed class SendResult
     public bool Cached { get; init; }
     public bool Duplicate { get; init; }
 
-    public static SendResult Confirmed(CommandEnvelope response, int latencyMs) => new()
-    {
-        Success = response.Success,
-        AckConfirmed = true,
-        Message = response.Message ?? "",
-        LatencyMs = latencyMs,
-        Response = response
-    };
-
     public static SendResult Unconfirmed(string reason, int latencyMs) => new()
     {
         Success = true,

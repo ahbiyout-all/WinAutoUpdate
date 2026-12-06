@@ -56,7 +56,4 @@ public static class UpdatePolicyPresets
         // 기능 업데이트는 OS 업그레이드이므로 프리셋 기본값에서는 끄고, 필요하면 체크박스로 켠다.
         return policy?.SanitizeFor(os);
     }
-
-    public static string Label(string? presetId) =>
-        All.FirstOrDefault(p => p.Id == presetId)?.Label ?? "사용자 설정";
 }

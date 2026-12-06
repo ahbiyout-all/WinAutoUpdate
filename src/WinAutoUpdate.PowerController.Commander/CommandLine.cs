@@ -43,8 +43,6 @@ public sealed class CommandLine
         return parsed;
     }
 
-    public bool Has(string key) => _options.ContainsKey(key);
-
     public string? Get(string key) => _options.TryGetValue(key, out var values) ? values.LastOrDefault() : null;
 
     public string Get(string key, string fallback) => Get(key) ?? fallback;

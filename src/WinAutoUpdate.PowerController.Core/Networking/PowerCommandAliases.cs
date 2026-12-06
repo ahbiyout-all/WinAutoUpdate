@@ -41,16 +41,4 @@ public static class PowerCommandAliases
         var value = (command ?? "").Trim();
         return Map.TryGetValue(value, out var kind) ? kind : PowerActionKind.Shutdown;
     }
-
-    public static string ToWire(PowerActionKind kind) => kind switch
-    {
-        PowerActionKind.Reboot => "reboot",
-        PowerActionKind.Sleep => "sleep",
-        PowerActionKind.Hibernate => "hibernate",
-        PowerActionKind.ScreenOff => "screenoff",
-        PowerActionKind.Lock => "lock",
-        PowerActionKind.Logout => "logout",
-        PowerActionKind.Alarm => "alarm",
-        _ => "shutdown"
-    };
 }

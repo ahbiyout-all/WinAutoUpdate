@@ -1589,17 +1589,6 @@ public sealed class LabStore
     }
 
     /// <summary>
-    /// 같은 PC에 새 예약 전원 명령을 발급할 때 이전 미전달 명령을 대체한다.
-    /// Apply/Clear가 순서대로 쌓여 오래된 규칙이 나중에 적용되는 것을 막는다.
-    /// </summary>
-    public Task<int> SupersedePendingCommandsAsync(
-        string agentId,
-        IEnumerable<CommandType> types,
-        CancellationToken cancellationToken = default) =>
-        RejectPendingCommandsAsync(
-            agentId, types, "새 예약 전원 명령으로 대체됨", cancellationToken);
-
-    /// <summary>
     /// 아직 전달되지 않았거나 결과가 확정되지 않은 특정 타입 명령을 거부한다.
     /// 에이전트가 지원하지 않는 새 명령을 계속 재전송해 체크인 응답 전체가
     /// 역직렬화 실패하는 것을 막는다.

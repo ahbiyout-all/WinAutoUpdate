@@ -15,14 +15,6 @@ public enum PowerActionKind
     Alarm
 }
 
-public enum ScheduleRuleKind
-{
-    Daily,
-    Weekly,
-    Once,
-    Interval
-}
-
 /// <summary>예약 규칙. JSON 필드명은 파이썬 구현과 동일하게 유지합니다.</summary>
 public sealed class ScheduleRule
 {

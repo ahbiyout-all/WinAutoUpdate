@@ -1,29 +1,10 @@
 using WinAutoUpdate.PowerController.Core.Data;
-using WinAutoUpdate.PowerController.Core.Models;
 using WinAutoUpdate.PowerController.Core.Networking;
-using WinAutoUpdate.PowerController.Core.Storage;
 
 namespace UpdateAgent.Tests.PowerController;
 
 public class CoreUtilityTests
 {
-    [Fact]
-    public void FailureLedger_KeepsDifferentOperationsPerHost()
-    {
-        var ledger = new FailureLedger();
-        ledger.Record("192.168.0.30", "register_schedule", Entry("register failure", "register_schedule"));
-        ledger.Record("192.168.0.30", "immediate_power", Entry("power failure", "immediate_power"));
-
-        Assert.Single(ledger.FailedHosts());
-        Assert.Equal(2, ledger.GroupByOperation().Count);
-
-        ledger.Clear("192.168.0.30", "register_schedule");
-        var grouped = ledger.GroupByOperation();
-
-        Assert.Single(grouped);
-        Assert.Equal("immediate_power", grouped.Keys.Single());
-    }
-
     [Fact]
     public void WolPacket_IsExactly102BytesWith16MacCopies()
     {
@@ -51,13 +32,4 @@ public class CoreUtilityTests
         Assert.Equal("AA:BB:CC:DD:EE:01", device.Mac);
         Assert.Equal("1조, 창가", device.Memo);
     }
-
-    private static FailureEntry Entry(string error, string operation) => new()
-    {
-        Label = operation,
-        Desc = error,
-        WorkerKey = operation,
-        LastError = error,
-        Timestamp = "2026-11-29 12:00:00"
-    };
 }

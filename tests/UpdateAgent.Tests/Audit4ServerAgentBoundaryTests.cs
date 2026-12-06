@@ -67,7 +67,7 @@ public sealed class Audit4ServerAgentBoundaryTests
     }
 
     [Fact]
-    public async Task SupersedePendingCommands_RejectsOnlyPowerScheduleCommands()
+    public async Task RejectPendingCommands_RejectsOnlyPowerScheduleCommands()
     {
         await WithLabStoreAsync(async store =>
         {
@@ -75,9 +75,10 @@ public sealed class Audit4ServerAgentBoundaryTests
             await store.AddCommandAsync(Command("clear", CommandType.ClearPowerSchedule, CommandStatus.Delivered));
             await store.AddCommandAsync(Command("start", CommandType.StartJob));
 
-            var changed = await store.SupersedePendingCommandsAsync(
+            var changed = await store.RejectPendingCommandsAsync(
                 AgentId,
-                [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule]);
+                [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
+                "새 예약 전원 명령으로 대체됨");
 
             Assert.Equal(2, changed);
             Assert.Equal(CommandStatus.Rejected, (await store.GetCommandAsync("apply"))!.Status);

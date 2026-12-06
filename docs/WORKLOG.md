@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-06 v0.1.70 — 전체 코드 미실행·미연결 코드 점검 및 제거
+
+### 점검 범위
+
+- 타입·public/private 메서드·정책/옵션 필드의 전수 사용처 집계, JS 함수와 DOM id 연결, 서버 엔드포인트와 화면 호출 대조, XAML 핸들러, 게시/설치 파일 목록과 실행 시 참조 경로 대조, 스크립트 참조를 확인했습니다.
+
+### 제거한 코드 (어디에서도 참조되지 않음)
+
+- 본제품: `UpdatePolicyPresets.Label()`(호출 0건), `LabStore.SupersedePendingCommandsAsync()` 래퍼(운영 경로의 대체 로직은 `AddCommandWithAuditAsync` 인라인 처리와 중복 — 테스트를 `RejectPendingCommandsAsync` 직접 호출로 전환), 모니터 페이지의 `toast-host` 요소(JS 참조 없음), 세션헬퍼의 미사용 `PhaseText` 이름.
+- 참조 도구(PowerController): 쓰이지 않던 `ScheduleRuleKind` 열거형, 구현체·소비자 없는 `IIdleTimeProvider`, `PowerCommandAliases.ToWire()`, `SendResult.Confirmed()`, `CommandLine.Has()`, 운영에서 쓰이지 않고 테스트만 참조하던 `FailureLedger` 클래스(전용 테스트 포함).
+
+### 유지한 것 (사용처가 있거나 의도된 구조)
+
+- 정책/옵션 필드는 전수 확인 결과 모두 실행 경로에서 읽고 있었습니다.
+- 문서·테스트로 고정된 운영자 API(`/api/admin/policy`, 전원 프로필, 명단 WoL, 작업 보고서)는 화면 호출이 없어도 유지합니다.
+- Guards 규칙 라이브러리 항목과 롤아웃 단일 조회 API처럼 테스트로 규칙을 고정하는 항목은 유지합니다.
+- 없는 네이티브 DLL(`PowerExecNative.dll`)을 향한 P/Invoke는 관리 폴백이 있어 의도된 구조로 유지합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release --no-build`: **709개 통과**, 실패 0, 건너뜀 0.
+
+---
+
 ## 2026-12-06 v0.1.69 — 셀프 업데이트 완주 검증 릴리스
 
 ### 목적
