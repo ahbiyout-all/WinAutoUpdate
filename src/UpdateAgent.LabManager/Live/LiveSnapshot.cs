@@ -33,7 +33,15 @@ public sealed record LiveAgentView(
     /// <summary>에이전트가 보고한 버전 문자열. 없으면 빈 문자열이다.</summary>
     string AgentVersion = "",
     /// <summary>기대 에이전트 버전이 설정돼 있는지.</summary>
-    bool VersionExpected = false);
+    bool VersionExpected = false,
+    /// <summary>현재 작업이 찾은 전체 업데이트 수. 작업이 없으면 null이다.</summary>
+    int? TotalItems = null,
+    /// <summary>현재 작업에서 완료된 업데이트 수. 작업이 없으면 null이다.</summary>
+    int? CompletedItems = null,
+    /// <summary>현재 작업에서 설치 완료된 업데이트 수. 작업이 없으면 null이다.</summary>
+    int? InstalledItems = null,
+    /// <summary>현재 작업에서 실패한 업데이트 수. 작업이 없으면 null이다.</summary>
+    int? FailedItems = null);
 
 /// <summary>실시간 모니터가 표시하는 작업 요약.</summary>
 public sealed record LiveJobView(
@@ -67,7 +75,11 @@ public sealed record LiveSnapshot(
     /// <summary>오래됨 판정과 표시에 사용한 스냅샷 기준 시각(UTC). 구 버전 호환을 위해 null 허용.</summary>
     DateTimeOffset? SnapshotAt = null,
     /// <summary>활성 작업 상한 때문에 스냅샷에 포함하지 못한 작업 수. 0이면 누락 없음.</summary>
-    int HiddenActiveJobCount = 0)
+    int HiddenActiveJobCount = 0,
+    /// <summary>진행 중인 작업들이 찾은 전체 업데이트 수 합계.</summary>
+    int ActiveTotalUpdates = 0,
+    /// <summary>진행 중인 작업들에서 완료된 업데이트 수 합계.</summary>
+    int ActiveCompletedUpdates = 0)
 {
     /// <summary>서버 설정의 기본 오래됨 기준(초). 실제 판정값은 OnlineThresholdSeconds를 사용한다.</summary>
     public const int StaleThresholdSeconds = 90;
@@ -166,6 +178,11 @@ public static class LiveSnapshotBuilder
                 : null;
             var flags = integrity.Evaluate(state, agent.Agent, snapshotAt, agent.LastSeen);
             var current = agent.Telemetry.CurrentJob;
+            // 텔레메트리 요약이 비어 있어도 DB의 활성 작업 수치를 우선해 표시한다.
+            var countedJob = jobs
+                .FirstOrDefault(job => !job.Summary.IsTerminal &&
+                                       string.Equals(job.Summary.AgentId, agent.Agent.AgentId, StringComparison.OrdinalIgnoreCase))
+                ?.Summary ?? current;
             agentViews.Add(new LiveAgentView(
                 agent.Agent.AgentId,
                 agent.Agent.MachineName,
@@ -187,7 +204,11 @@ public static class LiveSnapshotBuilder
                 flags.Departed,
                 flags.DepartureReason,
                 agent.Agent.AgentVersion ?? "",
-                flags.VersionExpected));
+                flags.VersionExpected,
+                countedJob?.TotalItems,
+                countedJob?.CompletedItems,
+                countedJob?.InstalledItems,
+                countedJob?.FailedItems));
         }
         agentViews = agentViews
             .OrderBy(a => a.MachineName, StringComparer.OrdinalIgnoreCase)
@@ -223,7 +244,9 @@ public static class LiveSnapshotBuilder
             jobViews,
             agentViews.Count(a => LiveSnapshot.IsStale(a.LastSeen, snapshotAt, staleThresholdSeconds)),
             snapshotAt,
-            Math.Max(0, activeJobCount - activeJobs.Count))
+            Math.Max(0, activeJobCount - activeJobs.Count),
+            jobs.Where(job => !job.Summary.IsTerminal).Sum(job => job.Summary.TotalItems),
+            jobs.Where(job => !job.Summary.IsTerminal).Sum(job => job.Summary.CompletedItems))
         {
             OnlineThresholdSeconds = staleThresholdSeconds,
         };

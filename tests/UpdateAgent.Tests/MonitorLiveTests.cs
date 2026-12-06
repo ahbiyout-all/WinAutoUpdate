@@ -112,6 +112,26 @@ public sealed class MonitorLiveTests
     }
 
     [Fact]
+    public void Monitor_ShowsAgentUpdateCounts()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? root = null;
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Directory.Build.props"))) { root = dir.FullName; break; }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(root);
+
+        var monitor = File.ReadAllText(Path.Combine(
+            root!, "src", "UpdateAgent.LabManager", "wwwroot", "monitor.js"));
+        Assert.Contains("activeTotalUpdates", monitor);
+        Assert.Contains("activeCompletedUpdates", monitor);
+        Assert.Contains("건 중", monitor);
+        Assert.Contains("건 진행", monitor);
+    }
+
+    [Fact]
     public async Task LiveSnapshotBuilder_CountsAgentsJobsAndAttention()
     {
         var root = Path.Combine(Path.GetTempPath(), "UpdateAgentTests", Guid.NewGuid().ToString("N"));
@@ -176,6 +196,10 @@ public sealed class MonitorLiveTests
             Assert.True(agent.HasActiveJob);
             Assert.True(agent.MaestroInstalled);
             Assert.Equal(42, agent.ProgressPercent);
+            Assert.Equal(7, agent.TotalItems);
+            Assert.Equal(3, agent.CompletedItems);
+            Assert.Equal(7, snapshot.ActiveTotalUpdates);
+            Assert.Equal(3, snapshot.ActiveCompletedUpdates);
 
             var job = Assert.Single(snapshot.Jobs, item => item.JobId == "job-active");
             Assert.Equal("Installing", job.State);

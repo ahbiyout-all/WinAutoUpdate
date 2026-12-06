@@ -456,9 +456,14 @@ async function copyFilterLink() {
 function renderStats(data) {
   const host = $('#stats');
   host.innerHTML = '';
+  const totalUpdates = Number.isFinite(data.activeTotalUpdates) ? data.activeTotalUpdates : null;
+  const completedUpdates = Number.isFinite(data.activeCompletedUpdates) ? data.activeCompletedUpdates : null;
+  const updatesValue = totalUpdates === null || completedUpdates === null
+    ? ABSENT : `${completedUpdates}/${totalUpdates}`;
   const cards = [
     ['등록된 PC', valueText(data.agentCount), countSubText(data.onlineCount, '대 온라인'), 'blue'],
     ['작업 중', valueText(data.activeJobCount), countSubText(data.busyCount, '대 실행 중'), 'amber'],
+    ['진행 중 업데이트', updatesValue, '전체 업데이트 중 완료', 'blue'],
     ['확인 필요', valueText(data.attentionCount), 'Maestro 작업', 'red'],
     ['오래됨', valueText(data.staleCount), `체크인 ${staleThresholdSeconds}초 초과`, 'amber'],
     ['접속 모니터', 'LIVE', `${HEARTBEAT_SECONDS}초 하트비트`, 'green'],
@@ -499,7 +504,7 @@ function renderActiveJobs(jobs) {
       ? ABSENT : `${job.progressPercent}%`;
     const items = job.completedItems === null || job.completedItems === undefined ||
       job.totalItems === null || job.totalItems === undefined
-      ? ABSENT : `${job.completedItems}/${job.totalItems}`;
+      ? ABSENT : `완료 ${job.completedItems}/${job.totalItems}건`;
     const reboots = job.rebootCount === null || job.rebootCount === undefined ||
       job.maxRebootCount === null || job.maxRebootCount === undefined
       ? ABSENT : `${job.rebootCount}/${job.maxRebootCount}`;
@@ -553,11 +558,15 @@ function renderAgents(agents) {
     const state = agent.online ? agent.state : 'offline';
     const [label, tone] = stateInfo(state ?? UNKNOWN);
     const hasJob = unknownFlag(agent.hasActiveJob);
+    const updateCounts = agent.totalItems === null || agent.totalItems === undefined ||
+        agent.completedItems === null || agent.completedItems === undefined
+      ? ABSENT : `전체 ${agent.totalItems}건 중 ${agent.completedItems}건 진행`;
     const current = hasJob === UNKNOWN
       ? chip(UNKNOWN, 'gray')
       : hasJob
         ? `${chip('작업 중', 'blue')} ${progressBar(agent.progressPercent)}
-           <div class="muted small">${escapeHtml(valueText(agent.phase))}</div>`
+           <div class="muted small">${escapeHtml(valueText(agent.phase))}</div>
+           <div class="muted small">${escapeHtml(updateCounts)}</div>`
         : `<span class="muted">${ABSENT}</span>`;
     const installed = unknownFlag(agent.maestroInstalled);
     const detectionFailed = unknownFlag(agent.maestroDetectionFailed);
