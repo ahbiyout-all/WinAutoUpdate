@@ -153,14 +153,19 @@ public static class AgentCheckInHandler
 
         var summary = request.Telemetry.CurrentJob;
         // 배열 안의 null 원소가 이후 속성 접근에서 500을 만들지 않게 걸러낸다.
+        // 같은 명령 ID의 중복 결과는 첫 번째만 남긴다. 성공 뒤 실패를 같은 ID로 다시 보내면
+        // 이미 성공한 시작 작업이 실패로 뒤집힐 수 있다.
         var commandResults = (request.CommandResults ?? [])
             .OfType<CommandResult>()
+            .Where(r => !string.IsNullOrWhiteSpace(r.CommandId))
+            .GroupBy(r => r.CommandId, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
             .ToList();
 
         if (originalTelemetryAgentId.Length > 0 &&
             !JobStateGuard.AgentIdsMatch(agentId, originalTelemetryAgentId))
         {
-            if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+            if (ShouldAuditThrottled($"{agentId}|job-state-rejected|telemetry-mismatch"))
             {
                 await labStore.AddAuditAsync(
                     "agent", "job-state-rejected",
@@ -173,7 +178,7 @@ public static class AgentCheckInHandler
 
         if (summary is not null && !TextGuard.IsSafeIdentifier(summary.JobId))
         {
-            if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+            if (ShouldAuditThrottled($"{agentId}|job-state-rejected|invalid-job-id"))
             {
                 await labStore.AddAuditAsync(
                     "agent", "job-state-rejected",
@@ -224,9 +229,12 @@ public static class AgentCheckInHandler
         if (existing is null &&
             await labStore.CountAgentsAsync(cancellationToken) >= MaxKnownAgents)
         {
-            await labStore.AddAuditAsync(
-                "agent", "checkin-rejected", request.Agent.MachineName,
-                "등록 가능한 에이전트 수 상한 초과", cancellationToken);
+            if (ShouldAuditThrottled("agent-cap"))
+            {
+                await labStore.AddAuditAsync(
+                    "agent", "checkin-rejected", request.Agent.MachineName,
+                    "등록 가능한 에이전트 수 상한 초과", cancellationToken);
+            }
             return new CheckInProcessingResult(
                 StatusCodes.Status429TooManyRequests, Error: "등록 가능한 PC 수를 초과했습니다.");
         }
@@ -283,7 +291,8 @@ public static class AgentCheckInHandler
                     rejectedTotal++;
                     // 거부 결과가 대량으로 들어와도 감사 테이블을 채우지 않는다.
                     // ID는 위 outcomes에 모두 남기므로 에이전트 ack에는 영향이 없다.
-                    if (rejectedAuditRows < MaxRejectedAuditRowsPerCheckIn)
+                    if (rejectedAuditRows < MaxRejectedAuditRowsPerCheckIn &&
+                        ShouldAuditThrottled($"{agentId}|cmd-rejected|{result.CommandId}"))
                     {
                         await labStore.AddAuditAsync(
                             "agent",
@@ -346,7 +355,7 @@ public static class AgentCheckInHandler
             {
                 displayCurrentJob = previous?.Summary;
                 displayDetailValid = false;
-                if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+                if (ShouldAuditThrottled($"{agentId}|job-state-rejected|state-validation"))
                 {
                     await labStore.AddAuditAsync(
                         "agent", "job-state-rejected",
@@ -360,7 +369,7 @@ public static class AgentCheckInHandler
             {
                 displayCurrentJob = previous?.Summary;
                 displayDetailValid = false;
-                if (ShouldAuditThrottled($"{agentId}|job-state-rejected"))
+                if (ShouldAuditThrottled($"{agentId}|job-state-rejected|detail-mismatch"))
                 {
                     await labStore.AddAuditAsync(
                         "agent", "job-state-rejected",
@@ -382,26 +391,67 @@ public static class AgentCheckInHandler
                     displayDetailValid = false;
                     // 새 작업 ID를 무한 생성해 SSE 스냅샷을 키우는 것을 막는다.
                     // 저장하지 않았으므로 대시보드에는 해당 작업을 "확인 불가"로 표시한다.
-                    await labStore.AddAuditAsync(
-                        "agent", "job-active-cap-rejected",
-                        $"{request.Agent.MachineName}/{validated.JobId}",
-                        $"비종료 작업 {LabStore.MaxActiveJobs}건 상한으로 새 작업은 저장하지 않음(확인 불가)",
-                        cancellationToken);
+                    if (ShouldAuditThrottled($"{agentId}|job-active-cap-rejected"))
+                    {
+                        await labStore.AddAuditAsync(
+                            "agent", "job-active-cap-rejected",
+                            $"{request.Agent.MachineName}/{validated.JobId}",
+                            $"비종료 작업 {LabStore.MaxActiveJobs}건 상한으로 새 작업은 저장하지 않음(확인 불가)",
+                            cancellationToken);
+                    }
                 }
                 else
                 {
+                    bool saved;
                     if (request.Telemetry.CurrentJobDetail is { } detail)
                     {
                         // 상세의 요약은 검증된 요약으로 교체해 별도로 위조된 값이 저장되지 않게 한다.
-                        await labStore.SaveJobAsync(
-                            detail with { Summary = validated },
-                            request.Agent.MachineName,
-                            cancellationToken);
+                        var detailToSave = detail with { Summary = validated };
+                        saved = previous is null
+                            ? await labStore.TrySaveNewJobAsync(detailToSave, request.Agent.MachineName, cancellationToken)
+                            : await labStore.TrySaveJobDetailIfStateAsync(
+                                detailToSave, request.Agent.MachineName, previous.Summary.State, cancellationToken);
                     }
                     else
                     {
-                        await labStore.SaveJobSummaryAsync(validated, request.Agent.MachineName, cancellationToken);
+                        saved = previous is null
+                            ? await labStore.TrySaveNewJobSummaryAsync(validated, request.Agent.MachineName, cancellationToken)
+                            : await labStore.TrySaveJobSummaryIfStateAsync(
+                                validated, request.Agent.MachineName, previous.Summary.State, cancellationToken);
                     }
+
+                    if (!saved)
+                    {
+                        // 그 사이 교사 취소/상태 변경이 끼어들었거나 상한에 닿았다. 덮어쓰지 않는다.
+                        displayDetailValid = false;
+                        if (previous is null)
+                        {
+                            displayCurrentJob = null;
+                            if (ShouldAuditThrottled($"{agentId}|job-active-cap-rejected"))
+                            {
+                                await labStore.AddAuditAsync(
+                                    "agent", "job-active-cap-rejected",
+                                    $"{request.Agent.MachineName}/{validated.JobId}",
+                                    $"비종료 작업 {LabStore.MaxActiveJobs}건 상한으로 새 작업은 저장하지 않음(확인 불가)",
+                                    cancellationToken);
+                            }
+                        }
+                        else
+                        {
+                            var fresh = await labStore.GetJobAsync(summary.JobId, cancellationToken);
+                            displayCurrentJob = fresh?.Summary;
+                            if (ShouldAuditThrottled($"{agentId}|job-state-rejected|concurrent"))
+                            {
+                                await labStore.AddAuditAsync(
+                                    "agent", "job-state-rejected",
+                                    $"{request.Agent.MachineName}/{summary.JobId}",
+                                    "동시 상태 변경으로 저장 거부",
+                                    cancellationToken);
+                            }
+                        }
+                    }
+                    else
+                    {
 
                     if (validated.RequiresMaestroAttention &&
                         await labStore.GetChecklistAsync(summary.JobId, cancellationToken) is null)
@@ -442,6 +492,7 @@ public static class AgentCheckInHandler
                             DedupeKey = $"agent-state:{validated.JobId}:{fromState}:{validated.State}:" +
                                         UtcTimestamps.Format(validated.UpdatedAt),
                         }, cancellationToken);
+                    }
                     }
                 }
             }
@@ -571,7 +622,9 @@ public static class AgentCheckInHandler
 
             if (LastThrottledAuditAt.Count >= 1000)
             {
-                LastThrottledAuditAt.Clear();
+                // 전체를 비우지 않고 가장 오래된 항목 하나만 제거한다.
+                var oldestKey = LastThrottledAuditAt.MinBy(pair => pair.Value).Key;
+                LastThrottledAuditAt.Remove(oldestKey);
             }
 
             LastThrottledAuditAt[key] = now;
@@ -593,7 +646,8 @@ public static class AgentCheckInHandler
 
             if (LastInvalidIdAuditAt.Count >= 1000)
             {
-                LastInvalidIdAuditAt.Clear();
+                var oldestKey = LastInvalidIdAuditAt.MinBy(pair => pair.Value).Key;
+                LastInvalidIdAuditAt.Remove(oldestKey);
             }
 
             LastInvalidIdAuditAt[key] = now;
@@ -632,7 +686,12 @@ public static class AgentCheckInHandler
             CompletedAt = now,
         };
 
-        await store.SaveJobSummaryAsync(failed, job.MachineName, cancellationToken);
+        if (!await store.TrySaveJobSummaryIfStateAsync(
+                failed, job.MachineName, job.Summary.State, cancellationToken, job.CorrelationId))
+        {
+            // 그 사이 상태가 바뀐 작업은 실패로 덮어쓰지 않는다.
+            return;
+        }
         await store.AddAuditAsync(
             "system",
             "job-failed",

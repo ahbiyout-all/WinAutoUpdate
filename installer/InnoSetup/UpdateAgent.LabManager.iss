@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.63"
+  #define AppVersion "0.1.64"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -194,7 +194,7 @@ begin
   end;
 end;
 
-{ 실제 토큰이 들어 있는 appsettings.json은 Administrators, SYSTEM,
+{ 설정이 들어 있는 appsettings.json은 Administrators, SYSTEM,
   설치를 실행한 교사 계정만 읽도록 제한한다. 실패하면 호출자가 설치를 중단한다. }
 function RestrictLabManagerConfigAcl(const Path: String): Boolean;
 var
@@ -342,7 +342,7 @@ begin
   DeleteFile(StatusFile);
 end;
 
-{ 서비스는 SYSTEM 프로필을 사용하므로 데이터/로그/런타임 토큰을 공유 경로로 옮긴다. }
+{ 서비스는 SYSTEM 프로필을 사용하므로 데이터/로그를 공유 경로로 옮긴다. }
 function LabManagerDataDirectory: String;
 begin
   Result := ExpandConstant('{commonappdata}\UpdateAgent\LabManager');
@@ -371,7 +371,7 @@ begin
   Result := SaveStringsToUTF8File(Path, Lines, False);
 end;
 
-{ 구버전이 교사 사용자 %LOCALAPPDATA%에 둔 DB/토큰을 한 번만 복사한다.
+{ 구버전이 교사 사용자 %LOCALAPPDATA%에 둔 DB/데이터를 한 번만 복사한다.
   대상에 이미 DB가 있으면 덮어쓰지 않고 마커만 만들어 재설치 시 중복 복사를 막는다. }
 function MigrateLabManagerDataDirectory: Boolean;
 var
@@ -714,7 +714,7 @@ begin
 end;
 
 { CopyFile는 원본 파일 속성을 유지한다. 백업본이 읽기 전용이면 복원된
-  appsettings.json도 읽기 전용이 되어 토큰 저장이 실패하므로 먼저 해제한다. }
+  appsettings.json도 읽기 전용이 되어 설정 저장이 실패하므로 먼저 해제한다. }
 function EnsureWritableConfigFile(const Path: String): Boolean;
 begin
   Result := True;
@@ -726,7 +726,7 @@ begin
   end;
 end;
 
-{ 백업본에는 이전 토큰 원문이 들어 있다. 성공 경로와 중단 경로 모두에서
+{ 백업본에는 이전 설정이 들어 있다. 성공 경로와 중단 경로 모두에서
   읽기 전용 속성을 해제하고 여러 번 시도해 반드시 정리한다. }
 function RemoveLabManagerConfigBackup(const Path: String): Boolean;
 var
@@ -846,38 +846,88 @@ begin
     주소·로깅 등 기존 설정은 백업에서 복원된다. }
 end;
 
-{ 교사 PC 방화벽은 복원된 appsettings.json의 Urls 포트(기본 5080, 프리셋 5080-5084 또는
-  커스텀 1025-65535)를 Domain/Private 프로필로 연다. 파싱할 수 없는 값은 5080으로 되돌린다. }
+{ 교사 PC 방화벽은 복원된 appsettings.json의 Urls 첫 항목 포트(기본 5080, 프리셋 5080-5084 또는
+  커스텀 1025-65535)를 Domain/Private 프로필로 연다. 파싱할 수 없는 값은 5080으로 되돌린다.
+  여러 URL을 바인딩하는 설정은 첫 항목만 방화벽 규칙으로 열므로, 포트 프리셋 운용에서는
+  Urls에 단일 항목만 두는 것을 권장한다. }
 function GetConfiguredFirewallPort: String;
 var
   Lines: TArrayOfString;
-  I, J, P, PortValue: Integer;
-  UrlLine, Digits: String;
+  I, J, KeyPos, ColonPos, RelPos, QuoteStart, QuoteEnd, SemiPos, SchemeEnd, AuthEnd, PortPos, DefaultPort, PortValue: Integer;
+  Text, UpperText, Entry, LowerEntry, Digits: String;
 begin
   Result := '5080';
   if not LoadStringsFromFile(LabManagerConfigFile, Lines) then Exit;
+  Text := '';
   for I := 0 to GetArrayLength(Lines) - 1 do
+    Text := Text + ' ' + Lines[I];
+  UpperText := Uppercase(Text);
+  KeyPos := Pos('"URLS"', UpperText);
+  if KeyPos = 0 then Exit;
+  RelPos := Pos(':', Copy(Text, KeyPos + 6, Length(Text)));
+  if RelPos = 0 then Exit;
+  ColonPos := KeyPos + 6 + RelPos - 1;
+  RelPos := Pos('"', Copy(Text, ColonPos + 1, Length(Text)));
+  if RelPos = 0 then Exit;
+  QuoteStart := ColonPos + RelPos;
+  RelPos := Pos('"', Copy(Text, QuoteStart + 1, Length(Text)));
+  if RelPos = 0 then Exit;
+  QuoteEnd := QuoteStart + RelPos;
+  Entry := Trim(Copy(Text, QuoteStart + 1, QuoteEnd - QuoteStart - 1));
+  SemiPos := Pos(';', Entry);
+  if SemiPos > 0 then Entry := Copy(Entry, 1, SemiPos - 1);
+  LowerEntry := Lowercase(Entry);
+  DefaultPort := 80;
+  SchemeEnd := 1;
+  if Pos('https://', LowerEntry) = 1 then
   begin
-    UrlLine := Trim(Lines[I]);
-    if Pos('"Urls"', UrlLine) = 1 then
+    DefaultPort := 443;
+    SchemeEnd := 9;
+  end
+  else if Pos('http://', LowerEntry) = 1 then
+    SchemeEnd := 8
+  else if Pos('://', Entry) > 0 then
+    Exit;
+  AuthEnd := Length(Entry);
+  PortPos := Pos('/', Copy(Entry, SchemeEnd, Length(Entry)));
+  if PortPos > 0 then AuthEnd := SchemeEnd + PortPos - 2;
+  PortValue := DefaultPort;
+  Digits := '';
+  if Copy(Entry, SchemeEnd, 1) = '[' then
+  begin
+    PortPos := Pos(']', Entry);
+    if PortPos = 0 then Exit;
+    if (PortPos < AuthEnd) and (Copy(Entry, PortPos + 1, 1) = ':') then
     begin
-      P := 0;
-      for J := 1 to Length(UrlLine) do
-        if UrlLine[J] = ':' then P := J;
-      if P = 0 then Exit;
-      Digits := '';
-      J := P + 1;
-      while (J <= Length(UrlLine)) and (UrlLine[J] >= '0') and (UrlLine[J] <= '9') do
+      J := PortPos + 2;
+      while (J <= AuthEnd) and (Entry[J] >= '0') and (Entry[J] <= '9') do
       begin
-        Digits := Digits + UrlLine[J];
+        Digits := Digits + Entry[J];
         J := J + 1;
       end;
+      if J <= AuthEnd then Exit;
       PortValue := StrToIntDef(Digits, 0);
-      if (PortValue >= 1025) and (PortValue <= 65535) then
-        Result := IntToStr(PortValue);
-      Exit;
+    end;
+  end
+  else
+  begin
+    PortPos := 0;
+    for J := SchemeEnd to AuthEnd do
+      if Entry[J] = ':' then PortPos := J;
+    if PortPos > 0 then
+    begin
+      J := PortPos + 1;
+      while (J <= AuthEnd) and (Entry[J] >= '0') and (Entry[J] <= '9') do
+      begin
+        Digits := Digits + Entry[J];
+        J := J + 1;
+      end;
+      if J <= AuthEnd then Exit;
+      PortValue := StrToIntDef(Digits, 0);
     end;
   end;
+  if (PortValue >= 1025) and (PortValue <= 65535) then
+    Result := IntToStr(PortValue);
 end;
 
 function PsLiteral(const Value: String): String;

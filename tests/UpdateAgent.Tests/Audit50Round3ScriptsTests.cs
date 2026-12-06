@@ -209,7 +209,7 @@ public sealed class Audit50Round3ScriptsTests
 
         var text = Encoding.UTF8.GetString(bytes);
         Assert.Contains("LabManagerUrl=http://<교사-PC-IP>:5080", text);
-        Assert.Contains("-DiscoverLabManager (TCP 5080 health check)", text);
+        Assert.Contains("-DiscoverLabManager (preset-port 5080-5084 health checks)", text);
         Assert.DoesNotContain("AgentTokenFile", text);
     }
 

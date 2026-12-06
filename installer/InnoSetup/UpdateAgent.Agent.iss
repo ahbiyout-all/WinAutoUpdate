@@ -26,7 +26,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.63"
+  #define AppVersion "0.1.64"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -571,8 +571,8 @@ begin
 end;
 
 { GetIniString은 UTF-8 BOM이 있는 INI의 [Agent] 섹션을 찾지 못해 빈 값을 반환한다.
-  일부 값만 명령줄로 overriding된 경우 이 빈 값이 조용히 무시되면 지정된 토큰 파일이
-  사라지고 내장 토큰으로 설치되므로, BOM은 어떤 경우에도 fail-closed로 중단한다. }
+  일부 값만 명령줄로 overriding된 경우 이 빈 값이 조용히 무시되면 지정된 설정값이
+  사라지므로, BOM은 어떤 경우에도 fail-closed로 중단한다. }
 function FileHasUtf8Bom(const Path: String): Boolean;
 var
   Raw: AnsiString;
@@ -770,7 +770,7 @@ begin
   OldInnoUninstall := FindInnoUninstallString;
   OldMsiProduct := FindMsiProductCode;
   { 레지스트리 잔존 여부가 아니라 재사용 가능한 설정 파일이 있는지로 첫 설치를 판단한다.
-    레지스트리가 남았지만 설정이 없거나 기본/샘플 토큰이면 첫 설치로 취급해 토큰을 다시 요청한다. }
+    레지스트리가 남았지만 설정이 없거나 유효하지 않으면 첫 설치로 취급한다. }
   ConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
   FirstInstall := not IsValidExistingAgentConfig(ConfigPath);
   Result := True;
@@ -783,7 +783,7 @@ var
 begin
   Result := '';
 
-  { 어떤 것도 지우기 전에 설정/토큰을 검증한다. 실패하면 PC를 변경하지 않는다. }
+  { 어떤 것도 지우기 전에 설정을 검증한다. 실패하면 PC를 변경하지 않는다. }
   ValidateAgentConfigRequest;
   if AgentConfigWriteFailed then
   begin
@@ -1193,7 +1193,7 @@ begin
   Result := True;
 end;
 
-{ 임시 백업에는 에이전트 토큰 원문이 들어 있다. 복원 성공 후에는 반드시 삭제하고,
+{ 임시 백업에는 에이전트 설정이 들어 있다. 복원 성공 후에는 반드시 삭제하고,
   읽기 전용 속성이나 일시적 잠금으로 실패하면 짧게 재시도한 뒤 설치를 중단한다. }
 function RemoveAgentConfigBackup(const Path: String): Boolean;
 var
@@ -1220,7 +1220,7 @@ begin
   Log('Could not remove the temporary Agent config backup: ' + Path);
 end;
 
-{ PrepareToInstall 실패 경로에서도 임시 백업에 남은 설정/토큰을 fail-closed로 정리한다. }
+{ PrepareToInstall 실패 경로에서도 임시 백업에 남은 설정을 fail-closed로 정리한다. }
 function FailWithAgentBackupCleanup(const Message: String): String;
 begin
   Result := Message;

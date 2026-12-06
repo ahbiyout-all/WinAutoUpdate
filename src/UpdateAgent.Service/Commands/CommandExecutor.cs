@@ -35,7 +35,9 @@ public sealed class CommandExecutor
     private readonly LinkedList<string> _processed = new();
     private readonly HashSet<string> _processedSet = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private bool _resultPersistedForCurrentCommand;
+    private readonly SemaphoreSlim _priorityGate = new(1, 1);
+    private readonly object _processedGate = new();
+    private readonly AsyncLocal<bool> _resultPersistedForCurrentCommand = new();
     private long _serverOffsetTicks;
     private int _executionRunning;
 
@@ -170,14 +172,22 @@ public sealed class CommandExecutor
 
     private void RememberCommand(string commandId)
     {
-        if (!_processedSet.Add(commandId)) return;
-        _processed.AddLast(commandId);
-        while (_processed.Count > MaxRememberedCommands)
+        lock (_processedGate)
         {
-            var oldest = _processed.First!.Value;
-            _processed.RemoveFirst();
-            _processedSet.Remove(oldest);
+            if (!_processedSet.Add(commandId)) return;
+            _processed.AddLast(commandId);
+            while (_processed.Count > MaxRememberedCommands)
+            {
+                var oldest = _processed.First!.Value;
+                _processed.RemoveFirst();
+                _processedSet.Remove(oldest);
+            }
         }
+    }
+
+    private bool IsAlreadyProcessed(string commandId)
+    {
+        lock (_processedGate) return _processedSet.Contains(commandId);
     }
 
     /// <summary>
@@ -189,7 +199,36 @@ public sealed class CommandExecutor
     {
         ArgumentNullException.ThrowIfNull(commands);
         if (commands.Count == 0) return false;
-        if (Interlocked.Exchange(ref _executionRunning, 1) == 1) return false;
+
+        if (Interlocked.Exchange(ref _executionRunning, 1) == 1)
+        {
+            // 일반 명령은 실행 중 배치가 끝나면 서버가 다시 전달한다.
+            // 긴급 제어 명령만 별도 레인으로 먼저 실행한다.
+            var urgent = commands.Where(IsUrgentCommand).ToList();
+            if (urgent.Count == 0) return false;
+
+            _ = Task.Run(async () =>
+            {
+                await _priorityGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await ExecuteAsync(urgent, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // 서비스 종료 중단은 정상 흐름이다.
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "우선순위 명령 실행 실패");
+                }
+                finally
+                {
+                    _priorityGate.Release();
+                }
+            });
+            return true;
+        }
 
         _ = Task.Run(async () =>
         {
@@ -212,6 +251,10 @@ public sealed class CommandExecutor
         });
         return true;
     }
+
+    private static bool IsUrgentCommand(AgentCommand command) =>
+        command.Type is CommandType.PauseJob or CommandType.ResumeJob or CommandType.CancelJob
+            or CommandType.UnlockInput;
 
     public async Task ExecuteAsync(
         IEnumerable<AgentCommand> commands,
@@ -236,7 +279,7 @@ public sealed class CommandExecutor
         {
             // 만료 여부보다 중복 여부를 먼저 확인한다. 만료 분기를 먼저 타면 서버가
             // 같은 명령을 다시 보낼 때마다 "유효 시간 만료" 결과를 중복 제출한다.
-            if (_processedSet.Contains(command.CommandId))
+            if (IsAlreadyProcessed(command.CommandId))
             {
                 continue;
             }
@@ -278,9 +321,9 @@ public sealed class CommandExecutor
                 result = Fail(command, $"명령 실행 중 오류: {ex.Message}");
             }
 
-            if (_resultPersistedForCurrentCommand)
+            if (_resultPersistedForCurrentCommand.Value)
             {
-                _resultPersistedForCurrentCommand = false;
+                _resultPersistedForCurrentCommand.Value = false;
             }
             else
             {
@@ -388,7 +431,8 @@ public sealed class CommandExecutor
                 // 되돌릴 수 없는 전원 동작은 실행 의도를 먼저 저장한다. 저장 후 충돌하면
                 // 재전달돼도 다시 예약하지 않는다(at-most-once).
                 RememberCommand(command.CommandId);
-                await PersistProcessedAsync(cancellationToken);
+                if (!await PersistProcessedAsync(cancellationToken))
+                    return Fail(command, "실행 의도를 저장하지 못해 재부팅을 예약하지 않았습니다.");
                 await _reboot.ScheduleRebootAsync(rebootDelay, payload.Reason, cancellationToken);
                 return Ok(command, $"{rebootDelay}초 후 재부팅합니다.");
             }
@@ -400,7 +444,8 @@ public sealed class CommandExecutor
                 payload ??= new ShutdownCommandPayload();
                 var shutdownDelay = RebootDelay.Normalize(payload.DelaySeconds);
                 RememberCommand(command.CommandId);
-                await PersistProcessedAsync(cancellationToken);
+                if (!await PersistProcessedAsync(cancellationToken))
+                    return Fail(command, "실행 의도를 저장하지 못해 종료를 예약하지 않았습니다.");
                 await _reboot.ScheduleShutdownAsync(shutdownDelay, payload.Reason, cancellationToken);
                 return Ok(command, $"{shutdownDelay}초 후 종료합니다.");
             }
@@ -496,13 +541,19 @@ public sealed class CommandExecutor
                     timeout.CancelAfter(TimeSpan.FromMinutes(15));
                     var installerPath = await AgentUpdateInstaller.DownloadAndVerifyAsync(
                         http, payload, directory, timeout.Token);
+                    // 다운로드 중 로컬 시작 등으로 작업이 생겼으면 설치를 시작하지 않는다.
+                    if (_runner?.Current is { Summary.IsTerminal: false })
+                    {
+                        return Fail(command, "업데이트 작업 중에는 에이전트 업데이트를 할 수 없습니다.");
+                    }
+
                     using var installer = AgentUpdateInstaller.StartInstaller(installerPath, options?.LabManagerUrl);
                     _logger.LogInformation(
                         "에이전트 업데이트 설치 시작: {Version} ({Path})", payload.Version, installerPath);
                     var ok = Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
                     // 설치 프로그램이 서비스를 멈추기 전에 결과를 먼저 확정한다.
                     await AddResultAsync(ok, cancellationToken);
-                    _resultPersistedForCurrentCommand = true;
+                    _resultPersistedForCurrentCommand.Value = true;
                     return ok;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -614,19 +665,27 @@ public sealed class CommandExecutor
         }
     }
 
-    private async Task PersistProcessedAsync(CancellationToken cancellationToken)
+    private async Task<bool> PersistProcessedAsync(CancellationToken cancellationToken)
     {
+        List<string> snapshot;
+        lock (_processedGate) snapshot = _processed.ToList();
         try
         {
             await _store.SetSettingAsync(
                 ProcessedSettingKey,
-                UpdateAgentJson.Serialize(_processed.ToList()),
+                UpdateAgentJson.Serialize(snapshot),
                 cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             // 저장 실패는 재시작 후 같은 명령이 다시 실행될 수 있으므로 경고로 남긴다.
             _logger.LogWarning(ex, "처리된 명령 목록 저장 실패");
+            return false;
         }
     }
 }

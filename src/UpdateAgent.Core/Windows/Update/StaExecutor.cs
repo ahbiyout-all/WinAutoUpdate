@@ -49,6 +49,15 @@ public sealed class StaExecutor : IDisposable
             return tcs.Task;
         }
 
+        // 대기 중인 작업은 토큰 취소만으로 호출자를 깨운다. 실행 중인 COM은 중단할 수 없지만
+        // 큐 뒤에 있는 호출자가 전체 COM 완료까지 묶이지 않는다.
+        var registration = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+        _ = tcs.Task.ContinueWith(
+            _ => registration.Dispose(),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
         _queue.Add(() =>
         {
             if (cancellationToken.IsCancellationRequested)

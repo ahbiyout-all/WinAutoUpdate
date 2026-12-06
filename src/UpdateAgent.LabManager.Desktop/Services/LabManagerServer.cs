@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Text.Json;
 using UpdateAgent.Guards;
 
 namespace UpdateAgent.LabManager.Desktop.Services;
@@ -114,7 +115,28 @@ public sealed class LabManagerServer
             using var client = new HttpClient(handler) { Timeout = HealthTimeout };
             var url = BuildHealthUrl();
             using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
-            return response.IsSuccessStatusCode;
+            if (!response.IsSuccessStatusCode) return false;
+
+            // 다른 서비스나 캐치올 페이지가 2xx를 돌려줘도 LabManager로 보지 않는다.
+            // port 필드가 있으면 기대 포트와 일치해야 한다(구버전 서버는 필드 없음 허용).
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            using var document = JsonDocument.Parse(body);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("product", out var product) ||
+                product.ValueKind != JsonValueKind.String ||
+                !string.Equals(product.GetString(), "UpdateAgent", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            if (root.TryGetProperty("port", out var portProperty) &&
+                portProperty.TryGetInt32(out var port) &&
+                port != url.Port)
+            {
+                return false;
+            }
+
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

@@ -366,7 +366,7 @@ public sealed class Improvement05TamperDetectionTests
         Assert.Contains("/api/admin/agents/{agentId}/integrity/baseline", program);
         Assert.Contains("AgentIntegrityService", program);
         Assert.Contains("ExpectedAgentVersion", program);
-        Assert.Contains("BuildAsync(labStore, integrity, cancellationToken)", program);
+        Assert.Contains("busVersion: version", program);
 
         var worker = Read("src/UpdateAgent.Service/Worker.cs");
         Assert.Contains("ServiceAlive = true", worker);

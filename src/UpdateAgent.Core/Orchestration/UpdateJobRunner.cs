@@ -223,6 +223,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             };
 
             await PersistAsync(context, cancellationToken);
+            // 저장 중 취소됐으면 런루프를 새로 만들지 않는다. 저장된 Pending 작업은
+            // 다음 시작 때 ResumeIfNeeded가 이어받는다.
+            cancellationToken.ThrowIfCancellationRequested();
             // 런루프가 시작되면 context.State가 곧 Scanning으로 바뀔 수 있다. 응답은
             // 시작 시점의 일관된 스냅샷을 반환해 호출자가 상태를 오판하지 않게 한다.
             var startedSummary = context.ToSummary();
@@ -334,6 +337,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.Phase = context.State == UpdateJobState.Paused ? "일시중지" : "재개 준비";
             context.Message = "중단된 업데이트 작업을 재개합니다.";
             await PersistAsync(context, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
 
             // StartRunLoop가 백그라운드에서 상태를 변경하기 전에 응답 스냅샷을 만든다.
             // 그렇지 않으면 재개 직후 반환 상태가 Pending/Scanning 사이에서 흔들린다.
@@ -369,6 +373,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 }
 
                 _activeContext.PauseReason = reason;
+                // 마감 시각을 즉시 기록해 둔다. 체크포인트 전에 서비스가 종료돼도
+                // 재시작 시 일시중지 기간이 처음부터 다시 늘어나지 않는다.
+                _activeContext.PauseUntil = PauseDeadline(_activeContext.Policy);
                 _activeContext.Message = reason == PauseReason.Manual
                     ? "교사가 작업을 일시중지했습니다."
                     : "일시중지 중입니다.";
@@ -574,6 +581,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.State = UpdateJobState.Paused;
             context.Phase = "일시중지";
             context.PauseReason = _pauseReason == PauseReason.None ? PauseReason.Manual : _pauseReason;
+            context.PauseUntil ??= PauseDeadline(context.Policy);
             context.Message = "서비스 종료로 중단되었습니다. 다시 시작하면 이어서 진행합니다.";
             return;
         }
@@ -637,14 +645,26 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 context.Message = "Windows Update에서 설치 가능한 업데이트를 검색합니다.";
                 await PersistAsync(context, cancellationToken);
 
-                WuaScanResult scan;
-                try
+                WuaScanResult scan = null!;
+                for (var scanAttempt = 0; ; scanAttempt++)
                 {
-                    scan = await _wua.ScanAsync(context.Policy.IncludeDrivers, cancellationToken);
-                }
-                catch (WuaException ex)
-                {
-                    throw new JobFailureException($"업데이트 검색 실패: {ex.Message}");
+                    try
+                    {
+                        scan = await _wua.ScanAsync(context.Policy.IncludeDrivers, cancellationToken);
+                        break;
+                    }
+                    catch (WuaException ex) when (scanAttempt < 2)
+                    {
+                        // 재부팅 직후처럼 WU가 아직 준비되지 않았을 때의 일시 오류는
+                        // 작업 전체를 실패로 만들지 않고 잠시 뒤 다시 검색한다.
+                        _logger.LogWarning(ex, "업데이트 검색 실패({Attempt}회차). 재시도합니다.", scanAttempt + 1);
+                        await WaitForResumeAsync(context, cancellationToken);
+                        await Task.Delay(TimeSpan.FromSeconds(scanAttempt == 0 ? 5 : 15), cancellationToken);
+                    }
+                    catch (WuaException ex)
+                    {
+                        throw new JobFailureException($"업데이트 검색 실패: {ex.Message}");
+                    }
                 }
 
                 var evaluation = UpdatePolicyEvaluator.Filter(scan.Updates, context.Policy);
@@ -770,7 +790,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     else
                     {
                         result = await InstallWithBusyRetryAsync(
-                            native, context.Policy, cancellationToken);
+                            context, native, context.Policy, cancellationToken);
                     }
 
                     if (result.Success)
@@ -887,6 +907,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     }
 
     private async Task<WuaInstallResult> InstallWithBusyRetryAsync(
+        JobContext context,
         WuaUpdate update,
         UpdatePolicy policy,
         CancellationToken cancellationToken)
@@ -900,12 +921,14 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
         while (true)
         {
+            await WaitForResumeAsync(context, cancellationToken);
             var result = await _wua.InstallAsync(update, cancellationToken);
             if (result.Success) return result;
 
+            // 설치기 자체가 바쁨을 알린 경우(-1 센티널/진행 중 메시지)만 재시도한다.
+            // CBS 서비스가 켜져 있다는 이유로 실제 실패를 재시도하면 시간만 낭비한다.
             var busy = result.ResultCode == -1
-                       || result.Message.Contains("진행 중", StringComparison.Ordinal)
-                       || await _wua.IsBusyAsync(cancellationToken);
+                       || result.Message.Contains("진행 중", StringComparison.Ordinal);
 
             if (!busy) return result;
 
@@ -1048,6 +1071,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
     private async Task RebootAndStopAsync(JobContext context, string reason, CancellationToken cancellationToken)
     {
+        var previousRebootCount = context.RebootCount;
+        var previousRestoreVerified = context.RestoreVerified;
         context.RebootCount++;
         context.RestoreVerified = false;
         context.State = UpdateJobState.PendingReboot;
@@ -1078,7 +1103,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         // 스케줄 직전에 다시 확인한다. 그 사이 교사 취소/일시중지가 도착했으면 예약하지 않는다.
         if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
         {
-            context.RebootCount = Math.Max(0, context.RebootCount - 1);
+            context.RebootCount = previousRebootCount;
+            context.RestoreVerified = previousRestoreVerified;
             if (_cancelRequested)
             {
                 MarkCancelled(context);
@@ -1111,6 +1137,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
         catch (Exception ex)
         {
+            // 예약에 실패했으면 횟수를 소비하지 않는다. 재개 시 다시 시도할 수 있다.
+            context.RebootCount = previousRebootCount;
+            context.RestoreVerified = previousRestoreVerified;
             _logger.LogWarning(ex, "재부팅 예약 실패로 일시중지합니다: {JobId}", context.JobId);
             _pauseReason = PauseReason.Manual;
             _manualPause = true;
@@ -1121,6 +1150,30 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.PauseUntil = PauseDeadline(context.Policy);
             context.Message = "재부팅 예약에 실패해 일시중지했습니다. 교사가 재개하면 다시 시도합니다.";
             await PersistAsync(context, CancellationToken.None);
+            return;
+        }
+
+        // 예약 직후에도 다시 확인한다. 그 사이 도착한 취소/일시중지가 있으면 예약을 취소한다.
+        if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
+        {
+            await CancelScheduledRebootAsync();
+            context.RebootCount = previousRebootCount;
+            context.RestoreVerified = previousRestoreVerified;
+            if (_cancelRequested)
+            {
+                MarkCancelled(context);
+            }
+            else
+            {
+                context.State = UpdateJobState.Paused;
+                context.Phase = "일시중지";
+                context.PauseReason = PauseReason.Manual;
+                context.PauseUntil = PauseDeadline(context.Policy);
+                context.Message = "재부팅 예약 후 일시중지되어 예약을 취소했습니다.";
+            }
+
+            await PersistAsync(context, CancellationToken.None);
+            return;
         }
 
         // shutdown.exe가 예약되면 서비스는 곧 종료된다. 상태는 이미 저장되어 있다.

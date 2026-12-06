@@ -140,7 +140,7 @@ public sealed class Release0147TokenAndIpTests
         Assert.Contains("must not contain userinfo", deployment);
 
         var installer = Read("docs/INSTALLER.md");
-        Assert.Contains("TCP 5080 헬스체크 응답을 자동 검색합니다", installer);
+        Assert.Contains("프리셋 포트(5080-5084) 헬스체크 응답을 자동 검색합니다", installer);
 
         var pilot = Read("docs/PILOT.md");
         Assert.Contains("IP를 직접 입력하거나 자동 검색해 각 패키지의 INI에 기록합니다", pilot);

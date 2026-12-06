@@ -57,20 +57,30 @@ public sealed class DesktopSettings
 
         var builder = new UriBuilder(uri) { Port = preset.Port };
         ServerUrl = builder.Uri.GetLeftPart(UriPartial.Authority) +
-                    (uri.AbsolutePath == "/" ? string.Empty : uri.AbsolutePath);
+                    (uri.AbsolutePath == "/" ? string.Empty : uri.AbsolutePath) +
+                    builder.Uri.Query + builder.Uri.Fragment;
         if (persist) Save();
         return true;
     }
 
-    /// <summary>현재 설정을 로컬 설정 파일에 원자적으로 저장한다.</summary>
-    public void Save()
+    /// <summary>현재 설정을 로컬 설정 파일에 원자적으로 저장한다. 실패하면 false를 돌려준다.</summary>
+    public bool Save()
     {
-        Directory.CreateDirectory(_directory);
-        var dto = new SettingsDto { ServerUrl = ServerUrl, Window = Window };
-        var json = JsonSerializer.Serialize(dto, JsonOptions);
-        var temp = _settingsPath + ".tmp";
-        File.WriteAllText(temp, json);
-        File.Move(temp, _settingsPath, true);
+        var temp = _settingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(_directory);
+            var dto = new SettingsDto { ServerUrl = ServerUrl, Window = Window };
+            var json = JsonSerializer.Serialize(dto, JsonOptions);
+            File.WriteAllText(temp, json);
+            File.Move(temp, _settingsPath, true);
+            return true;
+        }
+        catch
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            return false;
+        }
     }
 
     public bool IsLocalServer

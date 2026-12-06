@@ -27,14 +27,16 @@ public sealed class WakeOnLanService
     public async Task<IReadOnlyList<WakeResult>> WakeAsync(
         IEnumerable<string> macAddresses,
         string? ipAddress,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        CancellationToken deadlineToken = default)
     {
         var options = _options.CurrentValue;
         var repeatCount = Math.Clamp(options.WakeRepeatCount, 1, 10);
         var results = new List<WakeResult>();
 
         // 호출 전체에 제한시간을 둔다. 실패 반복이 요청을 오래 붙잡지 않는다.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        // deadlineToken(예: 명단 전체 제한)은 호출자 취소와 구분해 부분 결과를 돌려준다.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadlineToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         var sendToken = deadline.Token;
 

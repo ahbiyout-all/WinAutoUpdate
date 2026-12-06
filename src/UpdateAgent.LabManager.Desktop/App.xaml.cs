@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using UpdateAgent.Guards;
@@ -21,16 +22,29 @@ public partial class App : Application
             arg.Equals("--monitor", StringComparison.OrdinalIgnoreCase));
 
         var settings = new DesktopSettings();
+        var presetPersistPending = false;
 
-        if (TryParsePortPresetArg(e.Args, out var presetId))
+        if (TryParsePortPresetArg(e.Args, out var presetId, out var presetInvalid))
         {
-            if (!settings.TryApplyPortPreset(presetId))
+            if (presetInvalid || string.IsNullOrWhiteSpace(presetId))
+            {
+                ShowError("포트 프리셋 인자 값이 올바르지 않습니다.\n\n예: --preset=class-b");
+                Shutdown();
+                return;
+            }
+
+            if (!LabManagerPortPresets.TryGetById(presetId, out _))
             {
                 var available = string.Join(", ", LabManagerPortPresets.All.Select(p => $"{p.Id} ({p.Port})"));
                 ShowError($"알 수 없는 포트 프리셋입니다: {presetId}\n\n사용 가능: {available}");
                 Shutdown();
                 return;
             }
+
+            // 이 실행에만 적용하고, 서버가 실제로 그 포트에서 응답한 뒤에만 저장한다.
+            // (미리 저장하면 서버 설정과 어긋난 포트가 이후 실행까지 오염된다.)
+            settings.TryApplyPortPreset(presetId, persist: false);
+            presetPersistPending = true;
         }
 
         var server = new LabManagerServer(settings);
@@ -61,6 +75,12 @@ public partial class App : Application
             return;
         }
 
+        if (presetPersistPending && !settings.Save())
+        {
+            // 저장 실패가 이번 실행을 막지 않는다. 프리셋은 이번 실행에만 적용된다.
+            Debug.WriteLine("[UpdateAgent.LabManager.Desktop] 런처 설정 저장 실패(이번 실행에만 프리셋 적용)");
+        }
+
         var opened = monitorMode
             ? BrowserLauncher.OpenMonitor(settings.MonitorUrl, settings.Window.Width, settings.Window.Height)
             : BrowserLauncher.OpenDashboard(settings.DashboardUrl, settings.Window.Width, settings.Window.Height);
@@ -79,34 +99,69 @@ public partial class App : Application
     }
 
     /// <summary>--preset=class-b / --preset class-b / --port-preset=class-b 인수에서 프리셋 ID를 읽는다.</summary>
-    internal static bool TryParsePortPresetArg(string[] args, out string? presetId)
+    internal static bool TryParsePortPresetArg(string[] args, out string? presetId) =>
+        TryParsePortPresetArg(args, out presetId, out var invalid) && !invalid;
+
+    /// <summary>
+    /// 프리셋 인자가 있으면 true. 값이 없거나 다음 인자가 다른 옵션(--monitor 등)이거나
+    /// 서로 다른 프리셋이 반복되면 invalid=true로 구분한다(조용한 무시 방지).
+    /// </summary>
+    internal static bool TryParsePortPresetArg(string[] args, out string? presetId, out bool invalid)
     {
         presetId = null;
+        invalid = false;
+        var found = false;
+        string? accepted = null;
+        var invalidFlag = false;
+
+        void Accept(string? value)
+        {
+            found = true;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                invalidFlag = true;
+                return;
+            }
+
+            if (accepted is null)
+            {
+                accepted = value;
+            }
+            else if (!string.Equals(accepted, value, StringComparison.OrdinalIgnoreCase))
+            {
+                invalidFlag = true;
+            }
+        }
+
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
             if (arg.StartsWith("--preset=", StringComparison.OrdinalIgnoreCase))
             {
-                presetId = arg["--preset=".Length..];
-                return presetId.Length > 0;
+                Accept(arg["--preset=".Length..]);
             }
-
-            if (arg.StartsWith("--port-preset=", StringComparison.OrdinalIgnoreCase))
+            else if (arg.StartsWith("--port-preset=", StringComparison.OrdinalIgnoreCase))
             {
-                presetId = arg["--port-preset=".Length..];
-                return presetId.Length > 0;
+                Accept(arg["--port-preset=".Length..]);
             }
-
-            if ((arg.Equals("--preset", StringComparison.OrdinalIgnoreCase) ||
-                 arg.Equals("--port-preset", StringComparison.OrdinalIgnoreCase)) &&
-                i + 1 < args.Length)
+            else if (arg.Equals("--preset", StringComparison.OrdinalIgnoreCase) ||
+                     arg.Equals("--port-preset", StringComparison.OrdinalIgnoreCase))
             {
-                presetId = args[++i];
-                return presetId.Length > 0;
+                found = true;
+                if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    invalidFlag = true;
+                }
+                else
+                {
+                    Accept(args[++i]);
+                }
             }
         }
 
-        return false;
+        presetId = accepted;
+        invalid = invalidFlag;
+        return found;
     }
 
     private static void ShowError(string message) =>

@@ -395,6 +395,106 @@ public sealed class Audit25LabManagerTests
     }
 
     [Fact]
+    public async Task CleanupRetention_SweepsOrphanPendingJobWithoutCommand()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var old = DateTimeOffset.UtcNow.AddHours(-2);
+            await store.SaveJobSummaryAsync(new JobSummary
+            {
+                JobId = "job-orphan",
+                AgentId = "pc-1",
+                State = UpdateJobState.Pending,
+                StartedAt = old,
+                UpdatedAt = old,
+            }, "PC-01");
+            await store.SaveJobSummaryAsync(new JobSummary
+            {
+                JobId = "job-linked",
+                AgentId = "pc-1",
+                State = UpdateJobState.Pending,
+                StartedAt = old,
+                UpdatedAt = old,
+            }, "PC-01");
+            await store.AddCommandAsync(new AgentCommand
+            {
+                CommandId = "cmd-start",
+                AgentId = "pc-1",
+                Type = CommandType.StartJob,
+                Status = CommandStatus.Pending,
+                PayloadJson = """{"jobId":"job-linked"}""",
+                IssuedBy = "teacher",
+                CreatedAt = old,
+                ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+            });
+
+            await store.CleanupRetentionAsync();
+
+            Assert.Equal(UpdateJobState.Failed, (await store.GetJobAsync("job-orphan"))!.Summary.State);
+            Assert.Equal(UpdateJobState.Pending, (await store.GetJobAsync("job-linked"))!.Summary.State);
+        });
+    }
+
+    [Fact]
+    public async Task CheckIn_DuplicateStartJobResult_FirstSuccessWins()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            await store.SaveJobSummaryAsync(new JobSummary
+            {
+                JobId = "job-dup",
+                AgentId = "pc-1",
+                State = UpdateJobState.Pending,
+                StartedAt = now,
+                UpdatedAt = now,
+                ReportedAt = now,
+            }, "PC-01");
+            await store.AddCommandAsync(new AgentCommand
+            {
+                CommandId = "cmd-dup",
+                AgentId = "pc-1",
+                Type = CommandType.StartJob,
+                Status = CommandStatus.Pending,
+                PayloadJson = """{"jobId":"job-dup"}""",
+                IssuedBy = "teacher",
+                CreatedAt = now,
+                ExpiresAt = now.AddHours(1),
+            });
+
+            var request = new AgentCheckInRequest
+            {
+                Agent = new AgentInfo { AgentId = "pc-1", MachineName = "PC-01" },
+                Telemetry = new AgentTelemetry { AgentId = "pc-1" },
+                CommandResults =
+                [
+                    new CommandResult
+                    {
+                        CommandId = "cmd-dup",
+                        AgentId = "pc-1",
+                        Success = true,
+                        Message = "시작됨",
+                        CompletedAt = now,
+                    },
+                    new CommandResult
+                    {
+                        CommandId = "cmd-dup",
+                        AgentId = "pc-1",
+                        Success = false,
+                        Message = "늦은 실패 보고",
+                        CompletedAt = now,
+                    },
+                ],
+            };
+
+            var result = await ProcessAsync(request, store);
+
+            Assert.Equal(Ok, result.StatusCode);
+            Assert.Equal(UpdateJobState.Pending, (await store.GetJobAsync("job-dup"))!.Summary.State);
+        });
+    }
+
+    [Fact]
     public async Task CleanupRetention_PrunesTerminalJobsBeyondKeepLimit()
     {
         await WithStoreAsync(async (store, _) =>

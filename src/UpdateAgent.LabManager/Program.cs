@@ -281,7 +281,8 @@ app.MapGet("/api/admin/live", async (
         {
             // 신호를 먼저 캡처해야 스냅샷을 만드는 동안 온 변경을 놓치지 않는다.
             var version = liveEvents.Version;
-            var snapshot = await LiveSnapshotBuilder.BuildAsync(labStore, integrity, cancellationToken);
+            var snapshot = await LiveSnapshotBuilder.BuildAsync(
+                labStore, integrity, cancellationToken, busVersion: version);
             await context.Response.WriteAsync(
                 $"event: snapshot\ndata: {UpdateAgentJson.Serialize(snapshot)}\n\n",
                 cancellationToken);
@@ -488,22 +489,18 @@ app.MapPost("/api/admin/agents/{agentId}/commands", async (
     }
 
     // 일반 명령 API로 예약 전원을 보내도 전용 API와 같은 desired-state 규칙을 적용한다.
-    if (request.Type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule)
-    {
-        await labStore.SupersedePendingCommandsAsync(
-            agentId,
-            [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
-            cancellationToken);
-    }
-
+    var supersedeTypes = request.Type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule
+        ? new CommandType[] { CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule }
+        : null;
     var command = NewCommand(agentId, request.Type, payloadJson);
-    await labStore.AddCommandAsync(command, cancellationToken);
-    await labStore.AddAuditAsync(
+    await labStore.AddCommandWithAuditAsync(
+        command,
         "teacher",
         "command",
         $"{agent.Agent.MachineName}/{agentId}",
         $"{request.Type} 명령 발급",
-        cancellationToken);
+        cancellationToken,
+        supersedeTypes: supersedeTypes);
 
     return Results.Ok(command);
 });
@@ -560,15 +557,13 @@ app.MapPost("/api/admin/agents/{agentId}/power-schedule", async (
         Rules = rules,
     });
     // 같은 PC의 이전 Apply/Clear가 아직 전달되지 않았다면 새 명령으로 대체한다.
-    await labStore.SupersedePendingCommandsAsync(
-        agentId,
-        [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
-        cancellationToken);
     var command = NewCommand(agentId, CommandType.ApplyPowerSchedule, payload);
-    await labStore.AddCommandAsync(command, cancellationToken);
-    await labStore.AddAuditAsync(
+    await labStore.AddCommandWithAuditAsync(
+        command,
         "teacher", "power-schedule", agent.Agent.MachineName,
-        $"예약 전원 규칙 {rules.Count}건 배포", cancellationToken);
+        $"예약 전원 규칙 {rules.Count}건 배포",
+        cancellationToken,
+        supersedeTypes: [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule]);
     return Results.Ok(command);
 });
 
@@ -587,14 +582,12 @@ app.MapPost("/api/admin/agents/{agentId}/power-schedule/clear", async (
         });
     }
 
-    await labStore.SupersedePendingCommandsAsync(
-        agentId,
-        [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
-        cancellationToken);
     var command = NewCommand(agentId, CommandType.ClearPowerSchedule, "{}");
-    await labStore.AddCommandAsync(command, cancellationToken);
-    await labStore.AddAuditAsync(
-        "teacher", "power-schedule", agent.Agent.MachineName, "예약 전원 규칙 삭제", cancellationToken);
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "power-schedule", agent.Agent.MachineName, "예약 전원 규칙 삭제",
+        cancellationToken,
+        supersedeTypes: [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule]);
     return Results.Ok(command);
 });
 
@@ -657,15 +650,13 @@ app.MapPost("/api/admin/power/profiles/apply", async (
     {
         try
         {
-            await labStore.SupersedePendingCommandsAsync(
-                target.Agent.AgentId,
-                [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule],
-                cancellationToken);
             var command = NewCommand(target.Agent.AgentId, CommandType.ApplyPowerSchedule, payload);
-            await labStore.AddCommandAsync(command, cancellationToken);
-            await labStore.AddAuditAsync(
+            await labStore.AddCommandWithAuditAsync(
+                command,
                 "teacher", "power-profile", target.Agent.MachineName,
-                $"{request.Profile} 프리셋 적용 (규칙 {rules.Count}건)", cancellationToken);
+                $"{request.Profile} 프리셋 적용 (규칙 {rules.Count}건)",
+                cancellationToken,
+                supersedeTypes: [CommandType.ApplyPowerSchedule, CommandType.ClearPowerSchedule]);
             issued++;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -711,7 +702,8 @@ app.MapPost("/api/admin/power/wake-roster", async (
         foreach (var device in devices.Where(device =>
                      !string.IsNullOrWhiteSpace(device.Mac) && !string.IsNullOrWhiteSpace(device.Ip)))
         {
-            var sent = await wol.WakeAsync([device.Mac], device.Ip, rosterDeadline.Token);
+            if (rosterDeadline.IsCancellationRequested) break;
+            var sent = await wol.WakeAsync([device.Mac], device.Ip, cancellationToken, rosterDeadline.Token);
             results.AddRange(sent);
         }
     }
@@ -744,8 +736,8 @@ app.MapPost("/api/admin/agents/{agentId}/reboot", async (
     });
 
     var command = NewCommand(agentId, CommandType.Reboot, payload);
-    await labStore.AddCommandAsync(command, cancellationToken);
-    await labStore.AddAuditAsync(
+    await labStore.AddCommandWithAuditAsync(
+        command,
         "teacher", "reboot", agent.Agent.MachineName,
         $"{delaySeconds}초 후 재부팅 명령", cancellationToken);
 
@@ -769,8 +761,8 @@ app.MapPost("/api/admin/agents/{agentId}/shutdown", async (
     });
 
     var command = NewCommand(agentId, CommandType.Shutdown, payload);
-    await labStore.AddCommandAsync(command, cancellationToken);
-    await labStore.AddAuditAsync(
+    await labStore.AddCommandWithAuditAsync(
+        command,
         "teacher", "shutdown", agent.Agent.MachineName,
         $"{delaySeconds}초 후 종료 명령", cancellationToken);
 
@@ -786,8 +778,8 @@ app.MapPost("/api/admin/agents/{agentId}/unlock", async (
     if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
 
     var command = NewCommand(agentId, CommandType.UnlockInput, "{}");
-    await labStore.AddCommandAsync(command, cancellationToken);
-    await labStore.AddAuditAsync(
+    await labStore.AddCommandWithAuditAsync(
+        command,
         "teacher", "unlock", agent.Agent.MachineName, "입력 잠금 해제", cancellationToken);
 
     return Results.Ok(command);
@@ -900,16 +892,14 @@ app.MapPost("/api/admin/agents/update", async (
             continue;
         }
 
-        await labStore.RejectPendingCommandsAsync(
-            canonicalId,
-            [CommandType.UpdateAgent],
-            "새 에이전트 업데이트 명령으로 대체됨",
-            cancellationToken);
         var command = NewCommand(canonicalId, CommandType.UpdateAgent, payload);
-        await labStore.AddCommandAsync(command, cancellationToken);
-        await labStore.AddAuditAsync(
+        await labStore.AddCommandWithAuditAsync(
+            command,
             "teacher", "agent-update", agent.Agent.MachineName,
-            $"에이전트 업데이트 명령 발급 ({info.LatestVersion})", cancellationToken);
+            $"에이전트 업데이트 명령 발급 ({info.LatestVersion})",
+            cancellationToken,
+            supersedeTypes: [CommandType.UpdateAgent],
+            supersedeMessage: "새 에이전트 업데이트 명령으로 대체됨");
         results.Add(new AgentUpdateResult
         {
             AgentId = canonicalId,
@@ -1296,6 +1286,9 @@ static async Task<IResult> SendJobCommandAsync(
         if (cancelledSaved)
         {
             job = job with { Summary = cancelled };
+            // CAS 사이에 롤아웃이 새로 발급한 StartJob이 있으면 한 번 더 거부한다.
+            await store.RejectPendingStartJobCommandsAsync(
+                jobId, job.Summary.AgentId, cancellationToken);
         }
         else
         {

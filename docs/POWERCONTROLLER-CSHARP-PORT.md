@@ -162,7 +162,7 @@ Canonical JSON은 Python `json.dumps(sort_keys=True, ensure_ascii=False)`와 동
 | 예약 규칙 | `%ProgramData%\UpdateAgent\power-schedule.json` (손상 시 `.bad`로 격리) |
 | 인증 | 앱 토큰 인증 없음. LabManager URL은 `%ProgramData%\UpdateAgent\agent.json`, LabManager `appsettings.json`에 기록 |
 | 로그 | `%ProgramData%\UpdateAgent\logs` |
-| 통신 | 교사 PC TCP 5080 + 학생 PC 기존 체크인 명령. **새 포트/마스터 키 없음** |
+| 통신 | 교사 PC 프리셋 포트(기본 5080) + 학생 PC 기존 체크인 명령. **새 포트/마스터 키 없음** |
 
 ### 참조 도구 전용 — 제품 설치에서는 사용하지 않음
 

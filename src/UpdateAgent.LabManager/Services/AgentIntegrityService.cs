@@ -127,6 +127,22 @@ public sealed class AgentIntegrityService
         CancellationToken cancellationToken = default) =>
         Parse(await _store.GetSettingAsync(Key(AgentIdGuard.Canonical(agentId)), cancellationToken));
 
+    /// <summary>여러 에이전트의 상태를 한 번의 prefix 조회로 읽는다(스냅샷 반복 조회 방지).</summary>
+    public async Task<IReadOnlyDictionary<string, AgentIntegrityState?>> GetManyAsync(
+        IEnumerable<string> agentIds,
+        CancellationToken cancellationToken = default)
+    {
+        var settings = await _store.GetSettingsByPrefixAsync(SettingKeyPrefix, cancellationToken);
+        var result = new Dictionary<string, AgentIntegrityState?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var agentId in agentIds)
+        {
+            var canonicalId = AgentIdGuard.Canonical(agentId);
+            result[canonicalId] = settings.TryGetValue(Key(canonicalId), out var json) ? Parse(json) : null;
+        }
+
+        return result;
+    }
+
     /// <summary>
     /// 교사가 확인한 뒤 현재 지문을 새 기준선으로 삼는다. 현재 지문이 없으면
     /// 기준선을 지우고 확인 불가 상태로 되돌린다.

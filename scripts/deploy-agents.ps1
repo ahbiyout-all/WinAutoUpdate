@@ -66,7 +66,7 @@ explicit URL; DNS aliases are not substituted.
 .EXAMPLE
 .\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -LabManagerUrl http://192.168.0.10:5080 -ExecuteLocal -ComputerName STUDENT-01
 
-# Find the teacher PC by TCP 5080 health check and write its IP into agent-install.ini.
+# Find the teacher PC by preset-port (5080-5084) health checks and write its IP into agent-install.ini.
 .\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -DiscoverLabManager
 
 # Skip the remote health check for an offline staging run.
@@ -196,7 +196,7 @@ function Get-SafeLabManagerUrl {
 }
 
 function Get-LabManagerHealthPayload {
-    param([string]$Url, [int]$TimeoutSeconds = 5)
+    param([string]$Url, [int]$TimeoutSeconds = 5, [int]$ExpectedPort = 0)
 
     # Lab LAN traffic must bypass any system proxy. Invoke-WebRequest/Invoke-RestMethod
     # inherit proxy settings and can silently break an IP-based connection.
@@ -221,6 +221,10 @@ function Get-LabManagerHealthPayload {
         if ([string]$statusProperty.Value -ne 'ok') { return $null }
         if ([string]$productProperty.Value -ne 'UpdateAgent') { return $null }
         if ([string]::IsNullOrWhiteSpace([string]$versionProperty.Value)) { return $null }
+        if ($ExpectedPort -gt 0) {
+            $portProperty = $payload.PSObject.Properties['port']
+            if ($null -ne $portProperty -and [int]$portProperty.Value -ne $ExpectedPort) { return $null }
+        }
         return $payload
     }
     catch {
@@ -236,7 +240,8 @@ function Invoke-LabManagerHealthCheck {
     param([string]$BaseUrl)
 
     $healthUrl = "$BaseUrl/api/health"
-    $payload = Get-LabManagerHealthPayload -Url $healthUrl -TimeoutSeconds 5
+    $expectedPort = ([Uri]$BaseUrl).Port
+    $payload = Get-LabManagerHealthPayload -Url $healthUrl -TimeoutSeconds 5 -ExpectedPort $expectedPort
     if ($null -eq $payload) {
         throw "Preflight failed: LabManager health check at $healthUrl did not return a valid UpdateAgent response (status=ok, product=UpdateAgent, version non-empty). No packages were created."
     }
@@ -294,9 +299,12 @@ function Test-TcpPortOpen {
             }
             catch { $client.Close() }
         }
+        $batchStart = Get-Date
         foreach ($entry in $pending) {
             try {
-                if ($entry.Async.AsyncWaitHandle.WaitOne($TimeoutMs, $false) -and $entry.Client.Connected) {
+                $remainingMs = [int]($TimeoutMs - ((Get-Date) - $batchStart).TotalMilliseconds)
+                if ($remainingMs -lt 0) { $remainingMs = 0 }
+                if ($entry.Async.AsyncWaitHandle.WaitOne($remainingMs, $false) -and $entry.Client.Connected) {
                     $open += $entry.Address
                 }
             }
@@ -333,7 +341,7 @@ function Find-LabManagerAddresses {
     foreach ($port in @(Get-LabManagerDiscoveryPorts)) {
         $openPorts = @(Test-TcpPortOpen -Addresses $addresses -Port $port -TimeoutMs 400)
         foreach ($address in $openPorts) {
-            $health = Get-LabManagerHealthPayload -Url "http://${address}:$port/api/health" -TimeoutSeconds 3
+            $health = Get-LabManagerHealthPayload -Url "http://${address}:$port/api/health" -TimeoutSeconds 3 -ExpectedPort $port
             if ($null -ne $health) {
                 $matches += "${address}:$port"
             }
@@ -537,7 +545,14 @@ if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
 }
 if (-not [string]::IsNullOrWhiteSpace($PortPreset)) {
     $presetPort = Get-LabManagerPortPresetPort -Preset $PortPreset
-    if ($uri.IsDefaultPort) {
+    $authority = $uri.Authority
+    $hasExplicitPort = if ($authority.StartsWith('[')) {
+        $authority -match '^\[[^\]]+\]:\d+$'
+    }
+    else {
+        $authority -match ':\d+$'
+    }
+    if (-not $hasExplicitPort) {
         $uriBuilder = [UriBuilder]::new($uri)
         $uriBuilder.Port = $presetPort
         $LabManagerUrl = $uriBuilder.Uri.AbsoluteUri.TrimEnd('/')

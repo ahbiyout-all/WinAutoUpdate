@@ -143,7 +143,7 @@ C:\Program Files\UpdateAgent\LabManager\
    - `바로가기:` 작업에서 체크/해제할 수 있습니다(기본 체크).
 7. **서비스·방화벽·설정 적용**
    - Agent: 서비스 등록/갱신, 이전 버전 방화벽 규칙 정리, 선택적 `agent.json` 작성.
-   - LabManager: `UpdateAgentLabManager` 서비스 등록/갱신, TCP 5080 방화벽 규칙 적용, 서비스 시작까지 확인합니다.
+   - LabManager: `UpdateAgentLabManager` 서비스 등록/갱신, 설정 포트 방화벽 규칙 적용, 서비스 시작까지 확인합니다.
 8. **앱 실행**
    - Agent: 서비스를 시작한 뒤 `sc.exe query` 결과로 실제 `RUNNING` 상태를 확인합니다(v0.1.44).
      확인하지 못하면 설치를 중단합니다. 마지막 화면에서 `UpdateAgent 상태 확인` 데스크톱 앱을 실행할 수 있습니다.
@@ -197,7 +197,7 @@ C:\Program Files\UpdateAgent\LabManager\
 
 ## 6. 무인 설치
 
-> 아래 토큰 관련 하위 절(내장 토큰, 교체 선택, 토큰 파일)은 v0.1.53 이하의 기록이며 현재 버전(v0.1.54~) 설치에는 적용되지 않습니다. 현재 무인 설치는 LabManager URL/INI만 사용합니다.
+> 아래 토큰 관련 하위 절(내장 토큰, 교체 선택, 토큰 파일)과 교사 PC 절의 토큰 설명은 v0.1.53 이하의 기록이며 현재 버전(v0.1.54~) 설치에는 적용되지 않습니다. 현재 무인 설치는 LabManager URL/INI만 사용합니다.
 
 ### 학생 PC
 
@@ -227,7 +227,7 @@ C:\Program Files\UpdateAgent\LabManager\
   `/VERYSILENT` 무인 설치에서는 이 화면을 건너뛰므로 기존 규칙이 그대로 적용됩니다.
 - v0.1.47부터 `scripts\deploy-agents.ps1`이 만드는 기본 `agent-install.ini`는 **IP 주소**를 기록합니다.
   `-LabManagerUrl http://<교사-PC-IP>:5080`으로 명시하거나 `-DiscoverLabManager`로 같은 서브넷의
-  TCP 5080 헬스체크 응답을 자동 검색합니다. 둘 다 없으면 패키지를 만들지 않습니다. DNS 별칭은 기본값이 아니며
+  프리셋 포트(5080-5084) 헬스체크 응답을 자동 검색합니다. 둘 다 없으면 패키지를 만들지 않습니다. DNS 별칭은 기본값이 아니며
   `-LabManagerUrl`로 직접 지정해야 합니다. URL에 `user:password@` 형태의 자격증명은 사용할 수 없습니다(fail-closed).
 
 #### 설치 파일과 같은 폴더의 설정 파일 사용 (학생 PC 배포 권장)
@@ -341,7 +341,7 @@ PC를 변경하지 않고 설치가 중단됩니다(`/VERYSILENT`에서는 오�
 
 방화벽 규칙은 `netsh`가 지원하지 않는 그룹 정리를 PowerShell `Remove-NetFirewallRule`로 처리합니다.
 학생용 에이전트는 수신 대기 구성 요소가 없어 인바운드 규칙을 만들지 않고, `UpdateAgent` 그룹에 남아 있는
-이전 버전 규칙만 제거합니다. 교사 PC는 `UpdateAgent LabManager` 그룹에 TCP 5080 Domain/Private 규칙을
+이전 버전 규칙만 제거합니다. 교사 PC는 `UpdateAgent LabManager` 그룹에 설정 포트 Domain/Private 규칙을
 등록하며, 규칙 처리 실패 시 설치를 중단합니다.
 
 ### 교사 PC
@@ -395,12 +395,12 @@ UTC 시각, 이벤트(`changed`, `rolled-back`, `loaded`, `rejected`)와 토큰 
 | 제품 | 규칙 이름 | 대상 | 프로필 |
 |---|---|---|---|
 | Agent | (신규 규칙 없음) | `UpdateAgent` 그룹의 이전 버전 규칙만 제거 | 해당 없음 |
-| LabManager | `UpdateAgent LabManager` | 인바운드 TCP 5080(포트 규칙) | Domain/Private |
+| LabManager | `UpdateAgent LabManager` | 인바운드 TCP 설정 포트(기본 5080) | Domain/Private |
 | LabManager | `UpdateAgent LabManager <버전>` | 동일 | Domain/Private |
 
 - LabManager는 프로그램 경로가 아니라 **TCP 포트 규칙**으로 등록합니다. 인스톨러는
-  TCP 5080 규칙을 등록하고, `scripts\allow-labmanager.ps1`은 설치된 `appsettings.json`의
-  `Urls`/`ListenUrl`에서 포트를 읽어 규칙을 갱신합니다. Public 프로필은 차단 상태로 유지합니다.
+  복원된 설정의 포트로 규칙을 등록하고, `scripts\allow-labmanager.ps1`은 설치된 `appsettings.json`의
+  `Urls`에서 포트를 읽어 규칙을 갱신합니다. Public 프로필은 차단 상태로 유지합니다.
 - 설치 후 포트를 변경했다면 `scripts\allow-labmanager.ps1`을 다시 실행해 규칙을 갱신하세요.
 - 교사 PC에 새로 등록하는 규칙은 그룹(`UpdateAgent LabManager`)으로 묶습니다.
 - 설치/업그레이드 시 그룹 단위로 이전 규칙을 먼저 삭제하므로, 이전 버전의
@@ -492,7 +492,7 @@ v0.1.51 시점 빌드 기준 포함 파일(WPF 런타임/리소스 포함으로 
 - 크기는 빌드가 출력한 실측값만 사용합니다. 문서의 예시 숫자를 실제 용량으로
   신뢰하지 마세요.
 
-제한: 런타임을 포함하지 않고, 토큰·URL·설정 파일 처리와 방화벽 규칙(교사 PC TCP 5080
+제한: 런타임을 포함하지 않고, 토큰·URL·설정 파일 처리와 방화벽 규칙(교사 PC 설정 포트
 Domain/Private만 허용, 학생 PC 인바운드 없음)은 바뀌지 않습니다. 스위치 없이
 framework-dependent 게시물을 사용하면 오류가 나며, 설치된 런타임이 없으면 앱 실행이
 보장되지 않습니다.

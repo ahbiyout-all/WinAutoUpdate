@@ -37,14 +37,20 @@ internal static class AgentUpdateInstaller
         if (!Uri.TryCreate(payload.DownloadUrl, UriKind.Absolute, out var uri) ||
             uri is null ||
             !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Query) ||
+            !string.IsNullOrEmpty(uri.Fragment) ||
+            uri.AbsolutePath.Contains('\\'))
         {
             error = "다운로드 주소가 GitHub 릴리스 주소가 아닙니다.";
             return false;
         }
 
         var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length < 5 ||
+        if (segments.Length != 6 ||
+            segments.Any(segment => segment.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
+                                    segment.Contains("%5c", StringComparison.OrdinalIgnoreCase)) ||
             !string.Equals(segments[0], UpdateAgentConstants.GitHubOwner, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(segments[1], UpdateAgentConstants.GitHubRepositoryName, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(segments[2], "releases", StringComparison.OrdinalIgnoreCase) ||
@@ -97,6 +103,16 @@ internal static class AgentUpdateInstaller
                 .GetAsync(payload.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
+
+            // 리다이렉트를 따라간 최종 주소가 GitHub/CDN이 아니면 본문을 받지 않는다.
+            var finalUri = response.RequestMessage?.RequestUri;
+            if (finalUri is not null &&
+                (!string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+                 !(string.Equals(finalUri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(finalUri.Host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase))))
+            {
+                throw new InvalidOperationException("다운로드 리다이렉트 주소가 GitHub 주소가 아닙니다.");
+            }
             if (response.Content.Headers.ContentLength > MaxInstallerBytes)
             {
                 throw new InvalidOperationException("다운로드 크기가 상한을 초과했습니다.");

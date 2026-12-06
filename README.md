@@ -37,7 +37,7 @@ WinAutoUpdate.PowerController.Agent/Commander는 와이어 호환 검증용 독�
 제품 설치 경로에서는 사용하지 않으며, 포트 9988/9985/9986을 열 필요가 없습니다.
 
 런처(`UpdateAgent.LabManager.Desktop.exe`)는 창을 띄우지 않고 로컬 API 서버를 준비한 뒤
-Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을 엽니다.
+Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/`(기본 프리셋 class-a) 창을 엽니다.
 서버가 없으면 같은 폴더의 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
 앱 모드 창을 닫아도 서버는 계속 실행되어 학생 PC 체크인을 유지합니다.
 전용 브라우저 프로필(`%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`)을 사용하므로
@@ -98,7 +98,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/` 창을
 
 - .NET 10 ASP.NET Core Runtime + .NET 10 Desktop Runtime(WPF 런처) (프레임워크 종속 배포 시)
 - Microsoft Edge 또는 Google Chrome (앱 모드 창)
-- TCP 5080 인바운드 허용 (학생 PC → 교사 PC)
+- TCP 인바운드 허용 (학생 PC → 교사 PC, 기본 5080·프리셋 class-a~e 5080-5084)
 - `UpdateAgentLabManager` 서비스는 `LocalSystem`, 자동 시작으로 등록됩니다.
 - 학생 PC의 MAC 주소 사전 등록 (Wake-on-LAN 사용 시)
 
@@ -151,7 +151,7 @@ MSI 패키징 설계와 제약은 [`docs/MSI.md`](docs/MSI.md)에 있습니다.
 | `scripts/build-inno.ps1` | 개발 PC | 게시물 스테이징 → Inno Setup 설치 파일 2개 빌드/검증/해시 (`-AgentOnly` 지원, **권장**) |
 | `scripts/build-msi.ps1` | 개발 PC | 게시물 스테이징 → WiX MSI 빌드/ICE 검증/해시 (대안) |
 | `scripts/configure-labmanager.ps1` | 교사 PC | 수신 URL 설정 |
-| `scripts/allow-labmanager.ps1` | 교사 PC | TCP 5080 인바운드 방화벽 규칙 (Private/Domain) |
+| `scripts/allow-labmanager.ps1` | 교사 PC | TCP 프리셋 포트(기본 5080) 인바운드 방화벽 규칙 (Private/Domain) |
 | `scripts/setup-labmanager-lab.ps1` | 교사 PC | 50대 랩용 방화벽·헤드리스 자동 시작 구성/검증 |
 | `scripts/deploy-agents.ps1` | 개발 PC | 인벤토리 CSV로 학생 PC별 무인 설치 패키지 생성 |
 | `scripts/agents.sample.csv` | 개발 PC | 학생 PC 인벤토리 CSV 양식 |
@@ -381,7 +381,7 @@ LabManager 대시보드에 업데이트 팝업을 표시합니다. 설치 파일
 # 로컬 릴리스: 버전 올림 -> 빌드/테스트 -> 비밀값 검사 -> 커밋/태그/push
 .\scripts\github-push.ps1 -Bump patch
 
-# 태그(v*) push 시 GitHub Actions가 설치 파일을 빌드해 Release에 첨부
+# 태그(v*.*.*) push 시 GitHub Actions가 설치 파일을 빌드해 Release에 첨부
 ```
 
 - 릴리스 자산은 Inno Setup 설치 파일 2개(`*Setup*.exe`)와 MSI 1개, 총 3개만 허용합니다.
@@ -474,7 +474,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 - [ ] MSI 설치 로그에 비밀값이 없는지 확인
 - [ ] **작업 현황 모니터** 버튼으로 별도 창이 열리고 연결 상태가 '실시간 연결'로 표시되는지 확인
 - [ ] 모니터에서 대시보드와 동시에 작업 진행/체크인 변경이 즉시 반영되는지 확인 (`--monitor` 바로가기 포함)
-- [ ] 방화벽 5080 인바운드, 교사 PC 절전/종료 시 동작 정의
+- [ ] 방화벽 프리셋 포트(기본 5080) 인바운드, 교사 PC 절전/종료 시 동작 정의
 - [ ] 결과 기록 및 롤백 절차(서비스 중지/제거, Maestro 자동 복구 재설정) 문서화
 
 ## API 요약

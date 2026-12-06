@@ -112,6 +112,8 @@ function Test-Health {
         $statusProperty = $payload.PSObject.Properties['status']
         $productProperty = $payload.PSObject.Properties['product']
         $versionProperty = $payload.PSObject.Properties['version']
+        $portProperty = $payload.PSObject.Properties['port']
+        if ($null -ne $portProperty -and [int]$portProperty.Value -ne $Port) { return $false }
         return ($null -ne $statusProperty -and $null -ne $productProperty -and
             $null -ne $versionProperty -and
             [string]$statusProperty.Value -eq 'ok' -and
@@ -194,8 +196,8 @@ if (-not [string]::IsNullOrWhiteSpace($PortPreset)) {
     $Port = $presetPort
 }
 
-if ($Port -lt 1 -or $Port -gt 65535) {
-    throw "Port must be between 1 and 65535: $Port"
+if ($Port -lt 1025 -or $Port -gt 65535) {
+    throw "Port must be between 1025 and 65535: $Port"
 }
 
 $configPath = Resolve-ConfigPath -Explicit $ConfigPath
@@ -302,8 +304,16 @@ $healthy = Test-Health -Url $HealthUrl
 if (-not $healthy -and -not $SkipStart) {
     $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($null -ne $service) {
-        Write-Host "Starting Windows service '$ServiceName'..."
-        if ($service.Status -ne 'Running') { Start-Service -Name $ServiceName }
+        if ($service.Status -eq 'Running') {
+            # 설정(포트)이 바뀌었는데 낡은 프로세스가 계속 듣고 있을 수 있어 재시작한다.
+            Write-Host "Restarting Windows service '$ServiceName' to apply the new configuration..."
+            Restart-Service -Name $ServiceName -Force
+            $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+        }
+        else {
+            Write-Host "Starting Windows service '$ServiceName'..."
+            Start-Service -Name $ServiceName
+        }
     }
     elseif (Test-Path -LiteralPath $serverExe -PathType Leaf) {
         Write-Host 'Starting the headless LabManager server...'
@@ -324,7 +334,7 @@ if ($healthy) {
     Write-Host "Health check OK: $HealthUrl" -ForegroundColor Green
 }
 else {
-    Write-Warning "Health check failed: $HealthUrl. Check $dataDirectory\logs and the listen URL."
+    throw "Health check failed: $HealthUrl. Check $dataDirectory\logs and the listen URL. Setup is incomplete."
 }
 
 Write-Host ''

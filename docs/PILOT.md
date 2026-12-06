@@ -19,7 +19,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 
 - [ ] **설치 관리자 실행**: `UpdateAgent.LabManager-Setup-<버전>-x64.exe`를 관리자 권한으로 설치했다.
 - [ ] **참조 도구 미설치**: 설치 폴더에 `powercontroller` 폴더가 없고, 9988/9985/9986 방화벽 규칙도 없다.
-- [ ] **무인증 경계 확인**: LabManager 5080 인바운드가 랩 LAN에만 허용되는지 확인했다.
+- [ ] **무인증 경계 확인**: LabManager 프리셋 포트(기본 5080) 인바운드가 랩 LAN에만 허용되는지 확인했다.
 
   ```powershell
   .\scripts\configure-labmanager.ps1 -ListenUrl "http://0.0.0.0:5080"
@@ -58,7 +58,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 
 - [ ] **트레이 아이콘**: 로그온 후 알림 영역에 LabManager 아이콘이 표시되고, 상태 메뉴가 실행 중을 보여 주며 더블클릭/메뉴로 대시보드가 시스템 브라우저 앱 모드로 열린다. 서비스 시작/중지 메뉴는 없다.
 
-- [ ] **방화벽 그룹/규칙**: 교사 PC에 `UpdateAgent LabManager` 그룹 규칙이 있고 Domain/Private에서만 TCP 5080을 허용한다. 학생 PC에는 인바운드 규칙을 만들지 않는다.
+- [ ] **방화벽 그룹/규칙**: 교사 PC에 `UpdateAgent LabManager` 그룹 규칙이 있고 Domain/Private에서만 설정 포트(기본 5080)를 허용한다. 학생 PC에는 인바운드 규칙을 만들지 않는다.
 
   ```powershell
   Get-NetFirewallRule -Group 'UpdateAgent LabManager' |
@@ -66,7 +66,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
   Get-NetFirewallRule -Group 'UpdateAgent LabManager' |
     Get-NetFirewallPortFilter |
     Select-Object Protocol, LocalPort
-  # 기대 결과: 기본 규칙 + 버전 규칙, Inbound/Allow/TCP/5080, Domain/Private만
+  # 기대 결과: 기본 규칙 + 버전 규칙, Inbound/Allow/TCP/<설정 포트>, Domain/Private만
   ```
 
 - [ ] **헬스 체크**: 교사 PC 로컬과 학생 PC에서 각각 `/api/health`가 2xx를 반환한다.
@@ -100,7 +100,7 @@ DRY RUN으로 확인할 수 없는 **실제 설치, 재부팅/재개, 오버레�
 | 학생 PC 1대 | 실제 업데이트를 설치할 테스트 PC. 초기화/복구 가능한 PC 권장 |
 | 관리자 계정 | 학생 PC와 교사 PC 모두 로컬 관리자 |
 | Maestro Network 7 | 학생 PC에 설치되어 있고 보호가 동작 중 |
-| 네트워크 | 학생 PC → 교사 PC TCP 5080 |
+| 네트워크 | 학생 PC → 교사 PC TCP 프리셋 포트(기본 5080) |
 | 저장 매체 | publish 결과와 scripts 폴더를 학생 PC로 옮길 USB/공유 폴더 |
 | 복구 수단 | 학생 PC 스냅샷/복원 지점 또는 재설치 이미지 |
 
@@ -201,7 +201,7 @@ publish\cli
 .\scripts\allow-labmanager.ps1 -Port 5080
 ```
 
-Private/Domain 프로필에서만 TCP 5080 인바운드를 허용합니다.
+Private/Domain 프로필에서만 설정 포트 인바운드를 허용합니다. 프리셋 class-b면 `allow-labmanager.ps1 -PortPreset class-b`를 사용하세요.
 
 ### 3-3. 교사 PC IP 확인
 
@@ -288,7 +288,7 @@ Set-Location "<복사한 폴더>"
 v0.1.47 배포 스크립트를 쓰면 IP를 직접 입력하거나 자동 검색해 각 패키지의 INI에 기록합니다.
 
 ```powershell
-# 같은 서브넷에서 TCP 5080 헬스체크로 교사 PC 검색
+# 같은 서브넷에서 프리셋 포트(5080-5084) 헬스체크로 교사 PC 검색
 .\scripts\deploy-agents.ps1 -InventoryCsv .\inventory.csv -DiscoverLabManager
 
 # IP를 직접 지정
@@ -302,7 +302,7 @@ v0.1.47 배포 스크립트를 쓰면 IP를 직접 입력하거나 자동 검색
 - 기존 Inno 설치가 있으면 무인 설치에서는 자동으로 제거 후 설치합니다.
 - `%ProgramData%\UpdateAgent\agent.json`과 로그/데이터는 업그레이드 후에도 유지됩니다.
 - 방화벽 규칙은 학생 PC에 새로 등록되지 않고, `UpdateAgent` 그룹의 이전 규칙만 제거됩니다.
-  교사 PC의 TCP 5080 규칙은 LabManager 설치/설정에서 처리합니다.
+  교사 PC의 설정 포트 규칙은 LabManager 설치/설정에서 처리합니다.
 - 설치 후 서비스(`UpdateAgentService`)가 자동 시작됩니다.
 - 로그온한 모든 사용자에게 `Tray\UpdateAgent.Tray.exe --mode=agent`가 자동 실행되어 서비스 상태를 표시하고
   상태 창을 엽니다. Server Core/헤드리스 세션에서는 조용히 종료됩니다.
@@ -561,7 +561,7 @@ DRY RUN에서는 실제 다운로드/설치/재부팅 없이 작업 흐름만 �
 
 ### 보안/운영
 
-- [ ] 모든 API가 무인증임을 확인하고, 5080이 랩 LAN 밖에서 닿지 않는지 확인
+- [ ] 모든 API가 무인증임을 확인하고, 프리셋 포트(기본 5080)가 랩 LAN 밖에서 닿지 않는지 확인
 - [ ] 대시보드/모니터에 로그인·토큰 입력 없이 바로 열리는지 확인
 - [ ] (선택) 대시보드 **에이전트 업데이트**로 명령 발급 후 다음 체크인에서 설치 시작과 새 버전 보고 확인
 - [ ] (선택) 작업 일시중지 후 OS별 최대 기간 경과 시 자동 재개 확인 (기간을 짧게 둔 정책으로 축소 검증 가능)
@@ -589,7 +589,7 @@ DRY RUN에서는 실제 다운로드/설치/재부팅 없이 작업 흐름만 �
 | Maestro | 마커 검증 통과, 앱이 Maestro 설정을 변경하지 않음 |
 | 오버레이 | 표시/진행률/해제 정상, Ctrl+Alt+Del 제외 |
 | 관측성 | 작업 상세, 사전 점검, 감사 로그, 서비스 로그 확보 |
-| 보안 | 무인증 LAN 전제에서 5080이 랩 밖으로 노출되지 않음, 설정 파일 ACL 제한 |
+| 보안 | 무인증 LAN 전제에서 프리셋 포트(기본 5080)가 랩 밖으로 노출되지 않음, 설정 파일 ACL 제한 |
 
 ## 11. 실패 시 롤백
 

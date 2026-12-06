@@ -83,16 +83,59 @@ public sealed record LiveSnapshot(
 public static class LiveSnapshotBuilder
 {
     private const int MaxJobs = 100;
+    private static readonly TimeSpan SharedCacheLifetime = TimeSpan.FromSeconds(2);
+
+    private static readonly object CacheGate = new();
+    private static LabStore? _cachedStore;
+    private static long _cachedVersion;
+    private static DateTimeOffset _cachedBuiltAt;
+    private static Task<LiveSnapshot>? _cachedTask;
 
     public static async Task<LiveSnapshot> BuildAsync(
         LabStore store,
         AgentIntegrityService integrity,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? busVersion = null)
     {
+        if (busVersion is null)
+        {
+            return await BuildCoreAsync(store, integrity, cancellationToken).ConfigureAwait(false);
+        }
+
+        Task<LiveSnapshot> task;
+        lock (CacheGate)
+        {
+            if (ReferenceEquals(_cachedStore, store) &&
+                _cachedVersion == busVersion.Value &&
+                _cachedTask is not null &&
+                UtcTimestamps.Now - _cachedBuiltAt < SharedCacheLifetime)
+            {
+                task = _cachedTask;
+            }
+            else
+            {
+                task = BuildCoreAsync(store, integrity, CancellationToken.None);
+                _cachedStore = store;
+                _cachedVersion = busVersion.Value;
+                _cachedBuiltAt = UtcTimestamps.Now;
+                _cachedTask = task;
+            }
+        }
+
+        return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<LiveSnapshot> BuildCoreAsync(
+        LabStore store,
+        AgentIntegrityService integrity,
+        CancellationToken cancellationToken)
+    {
+        // 기준 시각을 읽기 전에 잡아 모든 오래됨 판정의 일관성을 보장한다.
+        var snapshotAt = UtcTimestamps.Now;
         var agents = await store.GetAgentsAsync(cancellationToken).ConfigureAwait(false);
-        var recentJobs = await store.GetJobsAsync(MaxJobs, cancellationToken).ConfigureAwait(false);
+        var recentJobs = await store.GetJobsAsync(MaxJobs, cancellationToken, includeDetails: false).ConfigureAwait(false);
         // 최근 목록에 밀려난 활성 작업도 모니터에 표시해야 한다.
-        var activeJobs = await store.GetActiveJobsAsync(cancellationToken).ConfigureAwait(false);
+        var activeJobs = await store.GetActiveJobsAsync(cancellationToken, includeDetails: false).ConfigureAwait(false);
         var recentIds = recentJobs
             .Select(job => job.Summary.JobId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -108,14 +151,15 @@ public static class LiveSnapshotBuilder
         var activeJobCount = await store.CountActiveJobsAsync(cancellationToken).ConfigureAwait(false);
         var attentionCount = await store.CountAttentionJobsAsync(cancellationToken).ConfigureAwait(false);
 
-        // 모든 판정에 동일한 기준 시각을 사용해야 스냅샷 안에서 오래됨 상태가 일관된다.
-        var snapshotAt = UtcTimestamps.Now;
         var staleThresholdSeconds = store.OnlineThresholdSeconds;
+        var integrityStates = await integrity.GetManyAsync(
+            agents.Select(agent => agent.Agent.AgentId).ToList(), cancellationToken).ConfigureAwait(false);
         var agentViews = new List<LiveAgentView>(agents.Count);
         foreach (var agent in agents)
         {
-            var state = await integrity.GetAsync(
-                agent.Agent.AgentId, cancellationToken).ConfigureAwait(false);
+            var state = integrityStates.TryGetValue(agent.Agent.AgentId, out var integrityState)
+                ? integrityState
+                : null;
             var flags = integrity.Evaluate(state, agent.Agent, snapshotAt, agent.LastSeen);
             var current = agent.Telemetry.CurrentJob;
             agentViews.Add(new LiveAgentView(

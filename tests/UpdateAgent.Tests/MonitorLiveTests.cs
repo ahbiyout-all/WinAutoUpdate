@@ -88,6 +88,16 @@ public sealed class MonitorLiveTests
         Assert.Equal("class-d", separateForm);
         Assert.False(App.TryParsePortPresetArg(["--monitor"], out _));
         Assert.False(App.TryParsePortPresetArg(["--preset="], out _));
+
+        // 값이 없거나 다음 옵션을 값으로 삼거나 서로 다른 프리셋이 반복되면 invalid로 구분한다.
+        Assert.True(App.TryParsePortPresetArg(["--preset="], out _, out var emptyInvalid) && emptyInvalid);
+        Assert.True(App.TryParsePortPresetArg(["--preset", "--monitor"], out _, out var missingInvalid) && missingInvalid);
+        Assert.True(App.TryParsePortPresetArg(
+            ["--preset=class-a", "--preset=class-b"], out _, out var conflictInvalid) && conflictInvalid);
+        Assert.True(App.TryParsePortPresetArg(
+            ["--preset=class-a", "--preset=class-a"], out var repeated, out var repeatedInvalid));
+        Assert.False(repeatedInvalid);
+        Assert.Equal("class-a", repeated);
     }
 
     [Fact]

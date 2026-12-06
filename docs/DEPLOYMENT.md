@@ -5,7 +5,7 @@
 > 토큰 설정 없이 동작하므로, 랩 LAN에서만 접근하도록 방화벽과 네트워크를 제한하세요.
 
 이 문서는 설계한 **허브-스포크 연결 방식**을 실제로 배포하는 절차입니다.
-학생 PC는 교사 PC를 향해서만 폴링하고, 교사 PC만 TCP 5080 인바운드를 엽니다.
+학생 PC는 교사 PC를 향해서만 폴링하고, 교사 PC만 프리셋 포트(기본 TCP 5080) 인바운드를 엽니다.
 학생 PC에는 인바운드 방화벽 규칙이 필요하지 않습니다.
 
 - 개발자: AhBiYout / GitHub: <https://github.com/ahbiyout-all> / 블로그: <https://ahbiyoutvibe.blogspot.com/>
@@ -57,7 +57,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 |---|---|
 | `generatedAtUtc`, `version` | UTC 생성 시각, 제품 버전(`Directory.Build.props`)과 스크립트 버전 |
 | `parameters` | URL/대수/기간/간격/동시성. **비밀값 없음** (앱 토큰 인증 없음) |
-| `preflight` | `/api/health` 결과(2xx 여부) 또는 `skipped` |
+| `preflight` | `/api/health` 검증 결과(status=ok, product=UpdateAgent, version 비어 있지 않음, port 일치) 또는 `skipped` |
 | `counts` | `completedRequests`, `success`, `httpFailure`, `transportFailure`, `serverError5xx`, `unauthorized`, `throttled`, 비율 |
 | `statusDistribution` | HTTP 상태 코드별 건수(전송 실패는 `transport`) |
 | `latencyMs` | `minMs`/`avgMs`/`p95Ms`/`maxMs`, `sampleCount`(완료된 모든 시도) |
@@ -87,7 +87,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 ## 0. 토폴로지
 
 ```text
-학생 PC 01..50  ──(아웃바운드 GET/POST, 30초 간격)──>  교사 PC :5080
+학생 PC 01..50  ──(아웃바운드 GET/POST, 30초 간격)──>  교사 PC :<프리셋 포트>
      │                                                   │
      └─ UpdateAgentService (LocalSystem)                  ├─ UpdateAgentLabManager (LocalSystem, 자동 시작)
         ├─ SessionHelper → 소프트 입력 잠금 오버레이       ├─ 대시보드 + 전용 모니터
@@ -95,7 +95,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
                                                           └─ %PROGRAMDATA%\UpdateAgent\LabManager (DB/로그)
 
 학생 → 학생 통신 없음. 학생 PC 인바운드 규칙 없음.
-방화벽: 교사 PC Domain/Private 프로필에서만 TCP 5080 허용.
+방화벽: 교사 PC Domain/Private 프로필에서만 프리셋 포트(기본 5080) 허용.
 ```
 
 > 교사용 콘솔은 시스템 Edge/Chrome의 `--app=` 단독 창만 사용합니다. 과거 독립 실험용
@@ -135,21 +135,24 @@ IP가 바뀌거나 PC를 교체해도 포트가 교실을 구분합니다.
 | `class-e` | 5084 | 다섯 번째 교실 |
 
 - 교사 PC: `setup-labmanager-lab.ps1 -PortPreset class-b`를 실행하면 수신 URL 포트와 방화벽 규칙이 함께 바뀝니다.
-  Inno 설치 파일도 복원된 설정의 포트를 따라 방화벽을 등록하므로, 업그레이드 후에도 프리셋이 유지됩니다.
+  실행 중인 서비스는 새 설정을 적용하기 위해 재시작되고, 최종 헬스 확인에 실패하면 중단합니다.
+  Inno 설치 파일도 복원된 설정의 첫 `Urls` 항목 포트를 따라 방화벽을 등록하므로, 업그레이드 후에도 프리셋이 유지됩니다.
   프리셋이 아닌 포트(1025-65535)도 `-Port`/`-ListenUrl`로 직접 지정할 수 있습니다.
-- 교사 런처 바로가기: 대상에 `--preset=class-b`를 붙이면 런처 설정의 서버 포트가 그 프리셋으로 바뀝니다.
+- 교사 런처 바로가기: 대상에 `--preset=class-b`를 붙이면 이번 실행의 서버 포트가 그 프리셋으로 바뀝니다.
+  서버가 실제로 그 포트에서 정상 응답한 뒤에만 런처 설정 파일에 저장됩니다.
   모니터 전용 바로가기는 `--monitor --preset=class-b`처럼 함께 쓸 수 있습니다.
 - 학생 배포: `-DiscoverLabManager`는 프리셋 포트(5080-5084)를 모두 스캔합니다.
   후보가 둘 이상이면 IP:포트 목록을 보여 주고 중단하므로, `-PortPreset class-b`로 해당 교실 포트만 스캔하세요.
   `-LabManagerUrl http://<IP>`처럼 포트를 생략하면 프리셋 포트가 적용되고, 명시한 포트와 프리셋이 다르면 중단합니다.
-- 대시보드 버전 배지에 현재 서버의 프리셋 이름이 표시되고, 학생용 상태 앱과 트레이에도 연결 프리셋이 표시됩니다.
+- 대시보드 버전 배지에 현재 서버의 프리셋 이름이 표시되고, 학생용 상태 앱에는 연결 프리셋 이름이,
+  트레이에는 연결됨일 때 프리셋 라벨이 표시됩니다.
 - 한 대의 교사 PC에 서버를 여러 개 띄우는 것은 지원하지 않습니다(서비스/데이터가 한 인스턴스 기준입니다).
   프리셋은 교사 PC 여러 대를 구분하는 용도입니다.
 
 ## 1. 사전 확인
 
 - [ ] 교사 PC에 UpdateAgent LabManager 설치 완료 (또는 `publish\labmanager` 준비)
-- [ ] 학생 PC 50대가 같은 LAN에 있고 교사 PC IP로 TCP 5080 접근 가능
+- [ ] 학생 PC 50대가 같은 LAN에 있고 교사 PC IP의 프리셋 포트(기본 5080)로 접근 가능
 - [ ] 교사 PC 네트워크 프로필이 **Domain 또는 Private** (Public이면 방화벽 규칙이 적용되지 않음)
 - [ ] 학생 PC는 로컬 관리자 권한으로 설치 가능
 - [ ] 학생 로그인 계정에 암호가 있어도 됩니다. **암호는 수집하지 않습니다.** 서비스는 LocalSystem으로
@@ -176,7 +179,7 @@ Set-Location "<복사한 저장소 폴더>"
 
 1. 설치된 `C:\Program Files\UpdateAgent\LabManager\appsettings.json`
    (없으면 `publish\labmanager\appsettings.json`)에 `Urls=http://0.0.0.0:5080` 기록
-2. `UpdateAgent LabManager` / `UpdateAgent LabManager <버전>` 방화벽 규칙(Domain/Private, TCP 5080) 정리
+2. `UpdateAgent LabManager` / `UpdateAgent LabManager <버전>` 방화벽 규칙(Domain/Private, 설정 포트) 정리
 3. `UpdateAgentLabManager` Windows 서비스를 자동 시작으로 등록
    (구버전이 만든 `UpdateAgent LabManager (headless)` 예약 작업은 제거)
 4. 서버가 없으면 지금 즉시 서비스를 시작하고 `GET /api/health` 확인
@@ -244,7 +247,8 @@ Runtime(win-x64)이 설치되어 있다는 전제에서만 경량 패키지를 �
 URL을 지정하지 않으면 기존 URL을 유지합니다.
 
 기본적으로 패키지를 만들기 **전에** 사전 점검을 합니다. LabManager
-`http://주소:5080/api/health`에 5초 제한으로 요청해 2xx 응답을 요구합니다.
+`http://주소:<포트>/api/health`에 5초 제한으로 요청해 상태 코드뿐 아니라
+`status=ok`, `product=UpdateAgent`, 비어 있지 않은 `version`, 응답 포트 일치를 요구합니다.
 실패하면 패키지와 리포트를 만들지 않고 중단합니다. 네트워크 점검만 생략하려면
 `-SkipPreflight`를 사용하세요.
 
@@ -806,7 +810,7 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 
 ## 9. 보안 주의
 
-- 앱에는 토큰 인증이 없습니다. 배포 폴더와 USB를 보호하고 LabManager 5080은 랩 LAN에서만 노출하세요.
+- 앱에는 토큰 인증이 없습니다. 배포 폴더와 USB를 보호하고 LabManager 프리셋 포트(기본 5080)는 랩 LAN에서만 노출하세요.
 - 설치 exe와 같은 폴더의 `agent-install.ini`에는 LabManager URL만 둡니다.
 - 학생이 로컬 관리자이므로 `agent.json`과 서비스 설정을 직접 볼 수 있습니다.
   ACL은 관리자/SYSTEM으로 제한되어 있지만, 관리자 권한 자체는 막을 수 없습니다.
@@ -818,8 +822,8 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 
 | 위험 | 현재 동작 | 운영 완화 |
 |---|---|---|
-| 평문 HTTP | 기본 배포는 `http://<교사-PC>:5080`이며 명령·작업 상태가 LAN에 노출됩니다. 서버는 시작 시 경고를 기록합니다. | 신뢰된 교실 VLAN에서만 TCP 5080을 허용하고, 가능하면 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용합니다. 인터넷에 직접 노출하지 않습니다. |
-| 무인증 API | 모든 학생 PC와 브라우저가 토큰 없이 체크인/관리자 API를 호출할 수 있으며, LAN 내부에서는 다른 `agentId`를 사칭할 수 있습니다. 명령 결과 소유자·ID 형식·상한 검증으로 피해를 줄이지만 사칭 자체는 막지 못합니다. | 5080을 신뢰된 교실 VLAN으로 제한합니다. 학생 PC를 신뢰할 수 없으면 per-agent 인증서/토큰 도입 전까지 원격 명령을 최소화합니다. |
+| 평문 HTTP | 기본 배포는 `http://<교사-PC>:<프리셋 포트>`이며 명령·작업 상태가 LAN에 노출됩니다. 서버는 시작 시 경고를 기록합니다. | 신뢰된 교실 VLAN에서만 프리셋 포트를 허용하고, 가능하면 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용합니다. 인터넷에 직접 노출하지 않습니다. |
+| 무인증 API | 모든 학생 PC와 브라우저가 토큰 없이 체크인/관리자 API를 호출할 수 있으며, LAN 내부에서는 다른 `agentId`를 사칭할 수 있습니다. 명령 결과 소유자·ID 형식·상한 검증으로 피해를 줄이지만 사칭 자체는 막지 못합니다. | 프리셋 포트를 신뢰된 교실 VLAN으로 제한합니다. 학생 PC를 신뢰할 수 없으면 per-agent 인증서/토큰 도입 전까지 원격 명령을 최소화합니다. |
 | `MachineGuid` 복제 | `agentId`는 `MachineGuid`에서 파생됩니다. sysprep 없이 이미지를 복제하면 여러 PC가 같은 ID로 체크인합니다. 서버는 컴퓨터 이름 변경을 감사 로그에 남깁니다. | 이미지 배포 전 `sysprep /generalize`를 실행하거나 복제 후 `MachineGuid`를 새로 생성합니다. 동일 ID가 보이면 감사 로그의 `agent-name-changed`를 확인합니다. |
 | 온라인 판정 90초 vs 재시도 300초 | 서버/대시보드는 90초 동안 체크인이 없으면 오프라인으로 표시하지만, 에이전트 재시도 백오프는 최대 300초입니다. 일시적 네트워크 오류에도 오프라인으로 보일 수 있습니다. | 90초는 “최신” 표시 기준이며 PC 고장으로 단정하지 않습니다. 장시간 오프라인이면 네트워크/서비스 로그를 확인합니다. |
 | 명령 TTL | 즉시 전원 명령 10분, `StartJob` 12시간, 예약 전원은 영속입니다. 장기 오프라인 PC는 즉시성 명령을 놓칠 수 있습니다. | 예약 전원은 desired-state로 다시 발급되고, 즉시 재부팅/종료가 필요하면 PC가 온라인일 때 실행합니다. |

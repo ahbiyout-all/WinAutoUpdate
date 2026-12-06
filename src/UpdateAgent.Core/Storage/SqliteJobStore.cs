@@ -31,7 +31,8 @@ public sealed class SqliteJobStore : IJobStore
         {
             DataSource = path,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared,
+            // 비공유 캐시는 같은 프로세스의 연결이 테이블 잠금으로 즉시 실패하는 것을 막는다(WAL 전제).
+            Cache = SqliteCacheMode.Private,
             Pooling = true,
         }.ToString();
     }
@@ -66,23 +67,26 @@ public sealed class SqliteJobStore : IJobStore
 
     public async Task SaveJobAsync(JobDetail detail, CancellationToken cancellationToken = default)
     {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO jobs(job_id, agent_id, state, updated_at, job_json)
-            VALUES($id, $agent, $state, $updated, $json)
-            ON CONFLICT(job_id) DO UPDATE SET
-                agent_id = excluded.agent_id,
-                state = excluded.state,
-                updated_at = excluded.updated_at,
-                job_json = excluded.job_json;
-            """;
-        command.Parameters.AddWithValue("$id", detail.Summary.JobId);
-        command.Parameters.AddWithValue("$agent", detail.Summary.AgentId);
-        command.Parameters.AddWithValue("$state", (int)detail.Summary.State);
-        command.Parameters.AddWithValue("$updated", UtcClock.Format(detail.Summary.UpdatedAt));
-        command.Parameters.AddWithValue("$json", UpdateAgentJson.Serialize(detail));
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await ExecuteWithBusyRetryAsync(async () =>
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO jobs(job_id, agent_id, state, updated_at, job_json)
+                VALUES($id, $agent, $state, $updated, $json)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    agent_id = excluded.agent_id,
+                    state = excluded.state,
+                    updated_at = excluded.updated_at,
+                    job_json = excluded.job_json;
+                """;
+            command.Parameters.AddWithValue("$id", detail.Summary.JobId);
+            command.Parameters.AddWithValue("$agent", detail.Summary.AgentId);
+            command.Parameters.AddWithValue("$state", (int)detail.Summary.State);
+            command.Parameters.AddWithValue("$updated", UtcClock.Format(detail.Summary.UpdatedAt));
+            command.Parameters.AddWithValue("$json", UpdateAgentJson.Serialize(detail));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
     }
 
     public async Task<JobDetail?> GetJobAsync(string jobId, CancellationToken cancellationToken = default)
@@ -146,26 +150,57 @@ public sealed class SqliteJobStore : IJobStore
 
     public async Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default)
     {
-        await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO settings(key, value, updated_at) VALUES($key, $value, $ts)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
-            """;
-        command.Parameters.AddWithValue("$key", key);
-        command.Parameters.AddWithValue("$value", value);
-        command.Parameters.AddWithValue("$ts", UtcClock.FormatNow());
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        await ExecuteWithBusyRetryAsync(async () =>
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO settings(key, value, updated_at) VALUES($key, $value, $ts)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;
+                """;
+            command.Parameters.AddWithValue("$key", key);
+            command.Parameters.AddWithValue("$value", value);
+            command.Parameters.AddWithValue("$ts", UtcClock.FormatNow());
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+    }
+
+    /// <summary>SQLite BUSY/LOCKED에 짧은 백오프로 재시도한다. 그 외 예외는 그대로 전파한다.</summary>
+    private static async Task ExecuteWithBusyRetryAsync(
+        Func<Task> action,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await action();
+                return;
+            }
+            catch (SqliteException ex) when (attempt < 3 && ex.SqliteErrorCode is 5 or 6)
+            {
+                var delayMs = attempt switch { 0 => 100, 1 => 300, _ => 900 };
+                await Task.Delay(delayMs, cancellationToken);
+            }
+        }
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
-        // busy_timeout은 연결별 설정이라 매 연결마다 적용한다(데스크톱/CLI 동시 접속 대비).
-        await using var pragma = connection.CreateCommand();
-        pragma.CommandText = "PRAGMA busy_timeout=5000;";
-        await pragma.ExecuteNonQueryAsync(cancellationToken);
-        return connection;
+        try
+        {
+            // busy_timeout은 연결별 설정이라 매 연결마다 적용한다(데스크톱/CLI 동시 접속 대비).
+            await using var pragma = connection.CreateCommand();
+            pragma.CommandText = "PRAGMA busy_timeout=5000;";
+            await pragma.ExecuteNonQueryAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 }

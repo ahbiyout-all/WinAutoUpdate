@@ -63,7 +63,11 @@ function Get-ProductVersion {
     if ($text -notmatch '<Version>\s*([^<]+?)\s*</Version>') {
         throw "No <Version> element found in $propsPath."
     }
-    return $Matches[1].Trim()
+    $raw = $Matches[1].Trim()
+    if ($raw -notmatch '^\d+\.\d+\.\d+$') {
+        throw "Version must look like Major.Minor.Build (digits only): $raw"
+    }
+    return $raw
 }
 
 function Get-ConfiguredLabManagerPort {
@@ -111,13 +115,13 @@ if (-not [string]::IsNullOrWhiteSpace($PortPreset)) {
     $Port = $presetPort
 }
 
-if ($Port -lt 1 -or $Port -gt 65535) {
-    throw "Port must be between 1 and 65535: $Port"
-}
-
 # Only an explicit -Port overrides the configured value.
 if ([string]::IsNullOrWhiteSpace($PortPreset) -and -not $PSBoundParameters.ContainsKey('Port')) {
     $Port = Get-ConfiguredLabManagerPort
+}
+
+if ($Port -lt 1025 -or $Port -gt 65535) {
+    throw "Port must be between 1025 and 65535: $Port"
 }
 
 if ([string]::IsNullOrWhiteSpace($ProductVersion)) {
