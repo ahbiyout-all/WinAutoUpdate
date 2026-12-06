@@ -21,10 +21,13 @@ public partial class MainWindow : Window
     private readonly LocalUpdateClient _updateClient = new();
     private readonly DispatcherTimer _autoRefresh = new() { Interval = TimeSpan.FromSeconds(10) };
     private CancellationTokenSource? _startCts;
+    private CancellationTokenSource? _controlCts;
     private int _refreshGeneration;
     private bool _refreshInFlight;
     private bool _refreshPending;
     private bool _startRequestInFlight;
+    private bool _controlInFlight;
+    private UpdateJobState? _activeJobState;
     private bool _closing;
 
     public MainWindow()
@@ -49,6 +52,7 @@ public partial class MainWindow : Window
         _closing = true;
         _autoRefresh.Stop();
         _startCts?.Cancel();
+        _controlCts?.Cancel();
     }
 
     private static Brush CreateBrush(byte r, byte g, byte b)
@@ -119,6 +123,7 @@ public partial class MainWindow : Window
 
             if (status.ActiveJob is { } active)
             {
+                _activeJobState = active.State;
                 ActiveCard.Visibility = Visibility.Visible;
                 ActiveStateText.Text = active.StateLabel + " · " + active.Phase;
                 ActiveMessageText.Text = string.IsNullOrWhiteSpace(active.Message)
@@ -127,10 +132,17 @@ public partial class MainWindow : Window
                 ActiveProgress.Value = active.ProgressPercent;
                 ActiveProgressText.Text =
                     $"{active.ProgressPercent}% ({active.CompletedItems}/{active.TotalItems})";
+                PauseResumeButton.Content = active.State == UpdateJobState.Paused ? "재개" : "일시중지";
+                var canControl = !active.IsTerminal && !_controlInFlight;
+                PauseResumeButton.IsEnabled = canControl;
+                CancelJobButton.IsEnabled = canControl;
             }
             else
             {
+                _activeJobState = null;
                 ActiveCard.Visibility = Visibility.Collapsed;
+                PauseResumeButton.IsEnabled = false;
+                CancelJobButton.IsEnabled = false;
             }
 
             var canStart = !_startRequestInFlight &&
@@ -318,6 +330,81 @@ public partial class MainWindow : Window
         var overlay = options.OverlayEnabled ? "오버레이 사용" : "오버레이 사용 안 함";
         return $"범위 {string.Join(", ", categories)} · {reboot} · {overlay}";
     }
+
+    /// <summary>서버가 시작한 작업을 포함해 현재 작업을 이 PC에서 취소/일시중지/재개한다.</summary>
+    private async Task ControlJobAsync(bool cancel)
+    {
+        if (_controlInFlight || _closing) return;
+
+        if (cancel)
+        {
+            var answer = MessageBox.Show(
+                "진행 중인 업데이트 작업을 취소할까요?\n" +
+                "서버에서 시작한 작업도 이 PC에서 취소할 수 있습니다.\n" +
+                "취소한 업데이트는 다시 시작해야 설치됩니다.",
+                "업데이트 취소",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes || _closing) return;
+        }
+
+        _controlInFlight = true;
+        PauseResumeButton.IsEnabled = false;
+        CancelJobButton.IsEnabled = false;
+        _controlCts = new CancellationTokenSource();
+        try
+        {
+            var response = cancel
+                ? await _updateClient.CancelAsync(_controlCts.Token).ConfigureAwait(true)
+                : _activeJobState == UpdateJobState.Paused
+                    ? await _updateClient.ResumeAsync(_controlCts.Token).ConfigureAwait(true)
+                    : await _updateClient.PauseAsync(_controlCts.Token).ConfigureAwait(true);
+            if (_closing) return;
+
+            if (!response.Success)
+            {
+                MessageBox.Show(
+                    response.Message,
+                    cancel ? "업데이트 취소 실패" : "작업 제어 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            else if (cancel)
+            {
+                MessageBox.Show(
+                    "업데이트 작업을 취소했습니다.\n남은 업데이트는 설치되지 않습니다.",
+                    "업데이트 취소",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+            // 창을 닫으면서 취소한 요청이므로 결과 창을 띄우지 않는다.
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                MessageBox.Show(
+                    "작업을 제어하지 못했습니다.\n\n" + ex.Message,
+                    "작업 제어 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            _controlCts?.Dispose();
+            _controlCts = null;
+            _controlInFlight = false;
+            if (!_closing) await RefreshAsync().ConfigureAwait(true);
+        }
+    }
+
+    private void PauseResumeButton_Click(object sender, RoutedEventArgs e) => _ = ControlJobAsync(cancel: false);
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e) => _ = ControlJobAsync(cancel: true);
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 

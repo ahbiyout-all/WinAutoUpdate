@@ -193,6 +193,18 @@ public sealed class SelfUpdateConfirmationTests
         var tray = Read("src/UpdateAgent.Tray/TrayApplication.cs");
         Assert.Contains("SelfUpdateConfirmation", tray);
         Assert.Contains("AnswerSelfUpdate", tray);
+        // 에이전트 로컬에서 서버 명령 작업을 취소/일시중지/재개하는 경로가 화면에 연결돼 있다.
+        Assert.Contains("업데이트 취소", tray);
+        Assert.Contains("RequestCancel", tray);
+        Assert.Contains("ResumeUpdate", tray);
+
+        var desktopXaml = Read("src/UpdateAgent.Agent.Desktop/MainWindow.xaml");
+        Assert.Contains("CancelJobButton", desktopXaml);
+        Assert.Contains("PauseResumeButton", desktopXaml);
+        var desktopCode = Read("src/UpdateAgent.Agent.Desktop/MainWindow.xaml.cs");
+        Assert.Contains("CancelAsync", desktopCode);
+        Assert.Contains("PauseAsync", desktopCode);
+        Assert.Contains("ResumeAsync", desktopCode);
     }
 
     [Theory]

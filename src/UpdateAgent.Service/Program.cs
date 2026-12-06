@@ -132,17 +132,21 @@ try
             (notice, jobId, ct) => overlay.HideAsync(notice, jobId, ct),
             null,
             (reason, ct) => runner.PauseAsync(reason, ct),
-            selfUpdateConfirmation);
+            selfUpdateConfirmation,
+            ct => runner.ResumeFromPauseAsync(ct));
         return new LocalControlPipeServer((request, ct) =>
         {
             if (string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase))
             {
+                var currentSummary = runner.Current?.Summary;
                 return Task.FromResult(new LocalControlResponse
                 {
                     Success = true,
                     Message = "서버 연결 상태",
                     Connection = sp.GetRequiredService<LabManagerClient>().GetConnectionStatus(),
                     SelfUpdateConfirmation = selfUpdateConfirmation.GetPendingInfo(),
+                    JobId = currentSummary?.JobId,
+                    ActiveJobState = currentSummary?.State.ToString(),
                 });
             }
 

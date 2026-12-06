@@ -770,6 +770,45 @@ public sealed class LocalControlTests
         IsServerCore = true,
     };
 
+    [Fact]
+    public async Task ResumeAction_CallsResumeDelegateAndReturnsSummary()
+    {
+        var policies = new ServerPolicyProvider((_, _) => Task.FromResult<string?>(null));
+        var trigger = new LocalUpdateTrigger(
+            (_, _, _, _) => throw new NotImplementedException(),
+            policies,
+            NullLogger<LocalUpdateTrigger>.Instance,
+            resumeJob: _ => Task.FromResult<JobSummary?>(new JobSummary { JobId = "job-9" }));
+
+        var response = await trigger.HandleAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.ResumeUpdate,
+        });
+
+        Assert.True(response.Success);
+        Assert.Equal("job-9", response.JobId);
+        Assert.False(LocalControlActions.IsReadOnly(LocalControlActions.ResumeUpdate));
+    }
+
+    [Fact]
+    public async Task ResumeAction_WithoutResumableJob_Fails()
+    {
+        var policies = new ServerPolicyProvider((_, _) => Task.FromResult<string?>(null));
+        var trigger = new LocalUpdateTrigger(
+            (_, _, _, _) => throw new NotImplementedException(),
+            policies,
+            NullLogger<LocalUpdateTrigger>.Instance,
+            resumeJob: _ => Task.FromResult<JobSummary?>(null));
+
+        var response = await trigger.HandleAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.ResumeUpdate,
+        });
+
+        Assert.False(response.Success);
+        Assert.Contains("재개할 작업이 없습니다", response.Message);
+    }
+
     private static LocalUpdateTrigger CreateTrigger(
         StartJobDelegate start,
         UpdatePolicy? policy = null,

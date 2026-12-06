@@ -14,6 +14,9 @@ public static class LocalControlActions
     /// <summary>CLI가 서비스 러너에 수동 일시중지를 요청할 때 사용하는 액션.</summary>
     public const string PauseUpdate = "pause-update";
 
+    /// <summary>학생용 앱/트레이가 서비스 러너에 수동 재개를 요청할 때 사용하는 액션.</summary>
+    public const string ResumeUpdate = "resume-update";
+
     /// <summary>상태 앱/트레이가 LabManager 연결 상태를 조회하는 읽기 전용 요청.</summary>
     public const string GetStatus = "get-status";
 
@@ -110,6 +113,9 @@ public sealed record LocalControlResponse
     /// 트레이가 이를 보고 사용자에게 확인을 묻는다.
     /// </summary>
     public SelfUpdateConfirmationInfo? SelfUpdateConfirmation { get; init; }
+
+    /// <summary>GetStatus 응답에서만 채워지는 현재 작업 상태 이름. 작업이 없으면 null이다.</summary>
+    public string? ActiveJobState { get; init; }
 
     /// <summary>
     /// 클라이언트 파이프 연결 자체가 실패했음을 나타낸다. 서버 응답 시간 초과와 구분해

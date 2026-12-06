@@ -23,6 +23,10 @@ public delegate Task<JobSummary?> PauseJobDelegate(
     PauseReason reason,
     CancellationToken cancellationToken);
 
+/// <summary>작업 재개 대리자.</summary>
+public delegate Task<JobSummary?> ResumeJobDelegate(
+    CancellationToken cancellationToken);
+
 /// <summary>
 /// 학생용 상태 앱/오버레이의 로컬 시작·중단 요청을 검증한 뒤 서비스의 작업 러너를 실행한다.
 /// 확인 주체는 서버에서 "student"로 고정해 교사 확인으로 위조되지 않게 한다.
@@ -34,6 +38,7 @@ public sealed class LocalUpdateTrigger
     private readonly StartJobDelegate _startJob;
     private readonly CancelJobDelegate? _cancelJob;
     private readonly PauseJobDelegate? _pauseJob;
+    private readonly ResumeJobDelegate? _resumeJob;
     private readonly Func<string, string, CancellationToken, Task>? _hideOverlay;
     private readonly ServerPolicyProvider _policies;
     private readonly Func<OsInfo> _getOs;
@@ -48,7 +53,8 @@ public sealed class LocalUpdateTrigger
         Func<string, string, CancellationToken, Task>? hideOverlay = null,
         Func<OsInfo>? osProvider = null,
         PauseJobDelegate? pauseJob = null,
-        SelfUpdateConfirmationService? selfUpdateConfirmation = null)
+        SelfUpdateConfirmationService? selfUpdateConfirmation = null,
+        ResumeJobDelegate? resumeJob = null)
     {
         _startJob = startJob;
         _policies = policies;
@@ -58,6 +64,7 @@ public sealed class LocalUpdateTrigger
         _hideOverlay = hideOverlay;
         _getOs = osProvider ?? WindowsOsInfoProvider.GetCurrent;
         _selfUpdateConfirmation = selfUpdateConfirmation;
+        _resumeJob = resumeJob;
     }
 
     public async Task<LocalControlResponse> HandleAsync(
@@ -82,6 +89,11 @@ public sealed class LocalUpdateTrigger
         if (string.Equals(request.Action, LocalControlActions.AnswerSelfUpdate, StringComparison.OrdinalIgnoreCase))
         {
             return HandleSelfUpdateAnswer(request);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.ResumeUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            return await HandleResumeAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -234,6 +246,36 @@ public sealed class LocalUpdateTrigger
             var errorId = Guid.NewGuid().ToString("N")[..8];
             _logger.LogError(ex, "로컬 일시중지 처리 실패: {ErrorId}", errorId);
             return Fail("작업을 일시중지하지 못했습니다.");
+        }
+    }
+
+    /// <summary>로컬 재개 요청을 서비스 러너로 전달한다.</summary>
+    private async Task<LocalControlResponse> HandleResumeAsync(CancellationToken cancellationToken)
+    {
+        if (_resumeJob is null)
+        {
+            return Fail("이 에이전트에서는 로컬 재개를 사용할 수 없습니다.");
+        }
+
+        try
+        {
+            var summary = await _resumeJob(cancellationToken).ConfigureAwait(false);
+            return new LocalControlResponse
+            {
+                Success = summary is not null,
+                Message = summary is null ? "재개할 작업이 없습니다." : "작업을 재개했습니다.",
+                JobId = summary?.JobId,
+            };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "학생 요청 작업 재개 실패: {ErrorId}", errorId);
+            return Fail("작업을 재개하지 못했습니다.");
         }
     }
 

@@ -25,9 +25,13 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _connectionItem;
     private readonly ToolStripMenuItem _openItem;
+    private readonly ToolStripMenuItem? _pauseResumeItem;
+    private readonly ToolStripMenuItem? _cancelItem;
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
     private bool _connectionRefreshInFlight;
+    private bool _controlInFlight;
+    private bool _jobPaused;
     private bool _disposed;
     private int _statusGeneration;
     private readonly HashSet<string> _promptedSelfUpdateIds = new(StringComparer.OrdinalIgnoreCase);
@@ -51,7 +55,16 @@ internal sealed class TrayApplication : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         // LabManager 트레이는 서버 자신이므로 서버 연결 항목을 표시하지 않는다.
-        if (mode == TrayMode.Agent) menu.Items.Add(_connectionItem);
+        if (mode == TrayMode.Agent)
+        {
+            menu.Items.Add(_connectionItem);
+            _pauseResumeItem = new ToolStripMenuItem("업데이트 일시중지") { Enabled = false };
+            _pauseResumeItem.Click += (_, _) => _ = ControlJobAsync(cancel: false);
+            _cancelItem = new ToolStripMenuItem("업데이트 취소") { Enabled = false };
+            _cancelItem.Click += (_, _) => _ = ControlJobAsync(cancel: true);
+            menu.Items.Add(_pauseResumeItem);
+            menu.Items.Add(_cancelItem);
+        }
         menu.Items.Add(_openItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("새로고침", null, (_, _) => RefreshStatus()));
@@ -172,6 +185,7 @@ internal sealed class TrayApplication : ApplicationContext
                 _connectionLabel += $" ({connectionPreset.Label})";
             }
             RefreshConnectionText();
+            UpdateJobMenuItems(response);
 
             // 셀프 업데이트 확인이 대기 중이면 사용자에게 묻는다. 이 메서드는 UI 스레드에서 이어진다.
             if (response.SelfUpdateConfirmation is { } pending)
@@ -241,6 +255,75 @@ internal sealed class TrayApplication : ApplicationContext
         catch
         {
             // 답변 전송 실패 시 서비스 제한 시간이 지나면 보류로 처리된다.
+        }
+    }
+
+    /// <summary>현재 작업 상태로 트레이의 일시중지/재개·취소 메뉴를 맞춘다.</summary>
+    private void UpdateJobMenuItems(LocalControlResponse response)
+    {
+        if (_pauseResumeItem is null || _cancelItem is null) return;
+
+        var state = response.ActiveJobState;
+        var hasActive = response.Success &&
+                        !string.IsNullOrWhiteSpace(state) &&
+                        !JobStateRules.IsTerminal(state);
+        _jobPaused = string.Equals(state, nameof(UpdateJobState.Paused), StringComparison.OrdinalIgnoreCase);
+        _pauseResumeItem.Enabled = hasActive && !_controlInFlight;
+        _cancelItem.Enabled = hasActive && !_controlInFlight;
+        _pauseResumeItem.Text = _jobPaused ? "업데이트 재개" : "업데이트 일시중지";
+    }
+
+    /// <summary>서버가 시작한 작업을 포함해 현재 작업을 이 PC에서 취소/일시중지/재개한다.</summary>
+    private async Task ControlJobAsync(bool cancel)
+    {
+        if (_disposed || _controlInFlight) return;
+
+        if (cancel)
+        {
+            var answer = MessageBox.Show(
+                "진행 중인 업데이트 작업을 취소할까요?\n" +
+                "서버에서 시작한 작업도 이 PC에서 취소할 수 있습니다.",
+                _title,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes || _disposed) return;
+        }
+
+        _controlInFlight = true;
+        if (_pauseResumeItem is not null) _pauseResumeItem.Enabled = false;
+        if (_cancelItem is not null) _cancelItem.Enabled = false;
+        try
+        {
+            var action = cancel
+                ? LocalControlActions.RequestCancel
+                : _jobPaused ? LocalControlActions.ResumeUpdate : LocalControlActions.PauseUpdate;
+            var response = await new LocalControlPipeClient().SendAsync(
+                new LocalControlRequest { Action = action }).ConfigureAwait(true);
+            if (_disposed) return;
+
+            if (response.Success)
+            {
+                _icon.ShowBalloonTip(3000, _title,
+                    cancel ? "업데이트 작업을 취소했습니다."
+                        : _jobPaused ? "작업을 재개했습니다." : "작업을 일시중지했습니다.",
+                    ToolTipIcon.Info);
+            }
+            else
+            {
+                MessageBox.Show(response.Message, _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch
+        {
+            if (!_disposed)
+            {
+                MessageBox.Show("서비스에 연결할 수 없습니다.", _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _controlInFlight = false;
+            if (!_disposed) RefreshStatus();
         }
     }
 
