@@ -286,6 +286,7 @@ public partial class MainWindow : Window
             MessageBox.Show(
                 "수동 업데이트 옵션을 적용했습니다.\n\n" +
                 $"옵션: {DescribeOptions(_manualOptions)}\n\n" +
+                "교사 정책에서 제한된 항목은 실제 시작 시 자동으로 제외됩니다.\n" +
                 "다음 '업데이트 시작'에서 이 옵션을 미리 채웁니다. " +
                 "실제 시작 시 Maestro 복원 보호 해제 확인은 다시 필요합니다.",
                 "수동 업데이트 옵션",
@@ -338,7 +339,8 @@ public partial class MainWindow : Window
 
             var options = optionsWindow.Options;
             var maestroConfirmed = optionsWindow.MaestroConfirmed;
-            _manualOptions = options;
+            // 다음 창에는 정책으로 잘리기 전의 선택을 복원해 프리셋 체크 상태를 유지한다.
+            _manualOptions = optionsWindow.SelectedOptions;
 
             var response = await _updateClient
                 .StartAsync(maestroConfirmed, options, _startCts.Token)

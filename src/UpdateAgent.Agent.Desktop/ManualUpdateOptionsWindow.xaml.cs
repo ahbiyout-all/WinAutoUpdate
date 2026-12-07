@@ -14,6 +14,9 @@ public partial class ManualUpdateOptionsWindow : Window
 
     public ManualUpdateOptions Options { get; private set; } = new();
 
+    /// <summary>정책 제한을 적용하기 전, 화면에서 사용자가 고른 값.</summary>
+    public ManualUpdateOptions SelectedOptions { get; private set; } = new();
+
     public bool MaestroConfirmed => MaestroCheck.IsChecked == true;
 
     private readonly bool _configureOnly;
@@ -106,6 +109,7 @@ public partial class ManualUpdateOptionsWindow : Window
         if (_applyingPreset) return;
         ValidationText.Text = "";
         SelectPreset(UpdatePolicyPresets.Custom, applyValues: false);
+        RefreshPolicyLimitNote();
     }
 
     private void SelectPreset(string presetId, bool applyValues = true)
@@ -142,10 +146,12 @@ public partial class ManualUpdateOptionsWindow : Window
         ApplyOptions(ManualUpdateOptions.FromPreset(presetId, _os));
     }
 
-    /// <summary>기존 선택값을 UI에 반영한다(교사 정책 범위 내로만).</summary>
-    private void ApplyOptions(ManualUpdateOptions source)
+    /// <summary>
+    /// 기존 선택값을 UI에 반영한다. 교사 정책 제한은 여기서 잘라내지 않고,
+    /// 실제 작업을 시작할 때만 적용한다(프리셋을 골랐을 때 체크 상태가 그대로 보이도록).
+    /// </summary>
+    private void ApplyOptions(ManualUpdateOptions options)
     {
-        var options = source.LimitTo(_teacherPolicy, _os);
         _applyingPreset = true;
         try
         {
@@ -168,6 +174,50 @@ public partial class ManualUpdateOptionsWindow : Window
         }
 
         SelectPreset(options.PresetId ?? UpdatePolicyPresets.Custom, applyValues: false);
+        RefreshPolicyLimitNote();
+    }
+
+    /// <summary>현재 화면에서 선택한 값을 그대로 모은다(교사 정책 제한 전).</summary>
+    private ManualUpdateOptions BuildSelection() =>
+        new()
+        {
+            PresetId = (PresetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? UpdatePolicyPresets.Custom,
+            IncludeSecurity = SecurityCheck.IsChecked == true,
+            IncludeCritical = CriticalCheck.IsChecked == true,
+            IncludeImportant = ImportantCheck.IsChecked == true,
+            IncludeOptional = OptionalCheck.IsChecked == true,
+            IncludeDrivers = DriversCheck.IsChecked == true,
+            IncludeDefinitionUpdates = DefinitionsCheck.IsChecked == true,
+            IncludeFeatureUpdates = FeatureCheck.IsChecked == true,
+            GetLatestUpdatesImmediately = LatestUpdatesCheck.IsChecked == true,
+            ReceiveOtherMicrosoftProductUpdates = MicrosoftProductsCheck.IsChecked == true,
+            OverlayEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay,
+            PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
+            MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,
+        };
+
+    /// <summary>선택한 항목 중 교사 정책 때문에 실제 작업에서 빠지는 항목을 알려준다.</summary>
+    private void RefreshPolicyLimitNote()
+    {
+        var selection = BuildSelection();
+        var blocked = new List<string>();
+        if (selection.IncludeOptional && !_teacherPolicy.IncludeOptional) blocked.Add("선택적 업데이트");
+        if (selection.IncludeDrivers && !_teacherPolicy.IncludeDrivers) blocked.Add("드라이버");
+        if (selection.IncludeDefinitionUpdates && !_teacherPolicy.IncludeDefinitionUpdates)
+            blocked.Add("Defender 정의 업데이트");
+        if (!selection.PreventAutomaticReboot && selection.MaxRebootCount > _teacherPolicy.MaxRebootCount)
+            blocked.Add($"최대 재부팅 {_teacherPolicy.MaxRebootCount}회");
+
+        if (blocked.Count == 0)
+        {
+            PolicyLimitText.Text = "";
+            PolicyLimitText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PolicyLimitText.Text =
+            $"교사 정책 제한: {string.Join(", ", blocked)} 항목은 선택해도 실제 작업에서 제외됩니다.";
+        PolicyLimitText.Visibility = Visibility.Visible;
     }
 
     private void UpdatePresetHint(string presetId)
@@ -185,30 +235,21 @@ public partial class ManualUpdateOptionsWindow : Window
             return;
         }
 
-        var selected = new ManualUpdateOptions
-        {
-            PresetId = (PresetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? UpdatePolicyPresets.Custom,
-            IncludeSecurity = SecurityCheck.IsChecked == true,
-            IncludeCritical = CriticalCheck.IsChecked == true,
-            IncludeImportant = ImportantCheck.IsChecked == true,
-            IncludeOptional = OptionalCheck.IsChecked == true,
-            IncludeDrivers = DriversCheck.IsChecked == true,
-            IncludeDefinitionUpdates = DefinitionsCheck.IsChecked == true,
-            IncludeFeatureUpdates = FeatureCheck.IsChecked == true,
-            GetLatestUpdatesImmediately = LatestUpdatesCheck.IsChecked == true,
-            ReceiveOtherMicrosoftProductUpdates = MicrosoftProductsCheck.IsChecked == true,
-            OverlayEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay,
-            PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
-            MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,
-        }.LimitTo(_teacherPolicy, _os);
+        var raw = BuildSelection();
+        var selected = raw.LimitTo(_teacherPolicy, _os);
 
         if (!selected.HasAnyUpdateCategory)
         {
-            ValidationText.Text = "업데이트 범위를 하나 이상 선택해야 합니다.";
+            ValidationText.Text = raw.HasAnyUpdateCategory
+                ? "교사 정책상 이번 작업에 적용할 수 있는 업데이트 범위가 없습니다. 교사에게 정책 변경을 요청하세요."
+                : "업데이트 범위를 하나 이상 선택해야 합니다.";
             return;
         }
 
-        Options = selected;
+        // 옵션 적용 모드에서는 사용자가 고른 값을 그대로 저장해 다음 시작 창에 미리 채운다.
+        // 실제 '업데이트 시작'에서는 교사 정책 상한을 적용한 값만 서비스로 보낸다.
+        SelectedOptions = raw;
+        Options = _configureOnly ? raw : selected;
         DialogResult = true;
         Close();
     }

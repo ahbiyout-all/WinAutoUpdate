@@ -27,12 +27,28 @@ public sealed class AgentDesktopManualOptionsTests
     public void OptionsWindow_ConfigureOnlySkipsMaestroGate()
     {
         var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
+        var xaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml");
 
         Assert.Contains("private readonly bool _configureOnly;", window);
         Assert.Contains("if (!_configureOnly && !MaestroConfirmed)", window);
         Assert.Contains("MaestroGroup.Visibility = Visibility.Collapsed", window);
         // 적용 모드에서도 선택한 범주가 없으면 저장하지 않는다.
         Assert.Contains("HasAnyUpdateCategory", window);
+        Assert.Contains("x:Name=\"PolicyLimitText\"", xaml);
+    }
+
+    [Fact]
+    public void OptionsWindow_PresetsApplyBeforeTeacherPolicyLimit()
+    {
+        var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
+
+        // 프리셋을 고르면 체크 상태가 그대로 바뀌어야 한다(적용 단계에서 미리 잘라내지 않음).
+        Assert.DoesNotContain("var options = source.LimitTo", window);
+        Assert.Contains("RefreshPolicyLimitNote();", window);
+        // 실제 시작에만 교사 정책 상한을 적용한다.
+        Assert.Contains("var selected = raw.LimitTo(_teacherPolicy, _os);", window);
+        Assert.Contains("SelectedOptions = raw;", window);
+        Assert.Contains("Options = _configureOnly ? raw : selected;", window);
     }
 
     [Fact]

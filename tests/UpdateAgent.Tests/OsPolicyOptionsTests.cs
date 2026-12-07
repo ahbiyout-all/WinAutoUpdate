@@ -171,4 +171,22 @@ public sealed class OsPolicyOptionsTests
         Assert.False(preset!.OverlayEnabled);
         Assert.False(preset.IncludeFeatureUpdates);
     }
+
+    [Fact]
+    public void FullPreset_IsClampedOnlyAtStart()
+    {
+        var full = ManualUpdateOptions.FromPreset(UpdatePolicyPresets.Full);
+
+        // 옵션 화면에서는 프리셋 값을 그대로 보여준다.
+        Assert.True(full.IncludeOptional);
+        Assert.True(full.IncludeDrivers);
+        Assert.True(full.IncludeDefinitionUpdates);
+
+        // 기본 교사 정책(선택/드라이버/정의 제외)은 실제 시작 단계에서만 적용된다.
+        var limited = full.LimitTo(UpdatePolicy.Default);
+        Assert.False(limited.IncludeOptional);
+        Assert.False(limited.IncludeDrivers);
+        Assert.False(limited.IncludeDefinitionUpdates);
+        Assert.True(limited.HasAnyUpdateCategory);
+    }
 }

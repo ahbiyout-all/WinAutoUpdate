@@ -29,6 +29,8 @@
                         <ComboBox x:Name="PresetCombo" Height="28" />
                         <TextBlock x:Name="PresetHintText" Text="" Foreground="#666666"
                                    TextWrapping="Wrap" Margin="0,6,0,0" />
+                        <TextBlock x:Name="PolicyLimitText" Text="" Foreground="#9A6700"
+                                   TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
                     </StackPanel>
                 </GroupBox>
 
