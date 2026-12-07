@@ -575,6 +575,62 @@ app.MapPost("/api/admin/agents/{agentId}/installed-updates/remove", async (
     return Results.Ok(command);
 });
 
+// Windows 자체 업데이트 일시중지/재개. 우리 작업 일시중지와 달리 기기의 Windows Update 오퍼를 멈춘다.
+// 실제 최대 일수는 에이전트가 읽은 숨은 상한(FlightSettingsMaxPauseDays)을 쓴다.
+app.MapPost("/api/admin/agents/{agentId}/windows-update/pause", async (
+    string agentId,
+    PauseWindowsUpdateCommandPayload request,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.PauseWindowsUpdate))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 Windows 업데이트 일시중지를 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    var days = Math.Max(0, request?.Days ?? 0);
+    var payload = UpdateAgentJson.Serialize(new PauseWindowsUpdateCommandPayload { Days = days });
+    var command = NewCommand(agentId, CommandType.PauseWindowsUpdate, payload);
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "windows-update-pause", agent.Agent.MachineName,
+        days <= 0
+            ? "Windows 업데이트 일시중지 요청(OS별 숨은 최대 일수)"
+            : $"Windows 업데이트 일시중지 요청({days}일)",
+        cancellationToken);
+    return Results.Ok(command);
+});
+
+app.MapPost("/api/admin/agents/{agentId}/windows-update/resume", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.ResumeWindowsUpdate))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 Windows 업데이트 일시중지 해제를 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    var command = NewCommand(agentId, CommandType.ResumeWindowsUpdate, "{}");
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "windows-update-resume", agent.Agent.MachineName,
+        "Windows 업데이트 일시중지 해제 요청", cancellationToken);
+    return Results.Ok(command);
+});
+
 app.MapGet("/api/admin/agents/{agentId}", async (
     string agentId,
     LabStore labStore,

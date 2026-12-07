@@ -4,6 +4,7 @@ using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Guards;
 using UpdateAgent.Service.Comms;
 using UpdateAgent.Service.Configuration;
@@ -353,6 +354,7 @@ public sealed class CommandExecutor
         CommandType.UpdateAgent => TimeSpan.FromMinutes(30),
         CommandType.ListInstalledUpdates => TimeSpan.FromMinutes(5),
         CommandType.RemoveInstalledUpdates => TimeSpan.FromMinutes(30),
+        CommandType.PauseWindowsUpdate or CommandType.ResumeWindowsUpdate => TimeSpan.FromMinutes(2),
         CommandType.PauseJob or CommandType.ResumeJob or CommandType.CancelJob or CommandType.UnlockInput
             => TimeSpan.FromMinutes(2),
         _ => TimeSpan.FromMinutes(5),
@@ -686,6 +688,39 @@ public sealed class CommandExecutor
                     _logger.LogWarning(ex, "설치 업데이트 제거 실패");
                     return Fail(command, $"설치 업데이트 제거 실패: {ex.Message}");
                 }
+            }
+
+            case CommandType.PauseWindowsUpdate:
+            {
+                if (!TryDeserialize(command.PayloadJson, out PauseWindowsUpdateCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                var os = WindowsOsInfoProvider.GetCurrent();
+                if (_options?.CurrentValue.DryRun == true)
+                {
+                    var planned = payload is { Days: > 0 } ? payload.Days : WindowsUpdatePause.GetMaxPauseDays(os);
+                    return Ok(command, $"DRY RUN: Windows 업데이트를 최대 {planned}일 일시중지하도록 설정하지 않았습니다.");
+                }
+
+                if (!WindowsUpdatePause.TryPause(
+                        os, payload?.Days ?? 0, out var appliedDays, out var pausedUntil, out var pauseError))
+                {
+                    return Fail(command, $"Windows 업데이트 일시중지 실패: {pauseError}");
+                }
+
+                return Ok(command,
+                    $"Windows 업데이트를 {appliedDays}일 일시중지했습니다. " +
+                    $"재개 예정: {pausedUntil?.ToLocalTime():yyyy-MM-dd HH:mm}");
+            }
+
+            case CommandType.ResumeWindowsUpdate:
+            {
+                if (_options?.CurrentValue.DryRun == true)
+                    return Ok(command, "DRY RUN: Windows 업데이트 일시중지를 해제하지 않았습니다.");
+
+                if (!WindowsUpdatePause.TryResume(out var resumeError))
+                    return Fail(command, $"Windows 업데이트 일시중지 해제 실패: {resumeError}");
+
+                return Ok(command, "Windows 업데이트 일시중지를 해제했습니다.");
             }
 
             default:

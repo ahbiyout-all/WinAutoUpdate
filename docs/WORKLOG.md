@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-07 v0.1.81 — Windows 자체 업데이트 일시중지/재개 제어 추가
+
+### 변경 내용
+
+- 교사 대시보드에 PC별 **WU 일시중지/재개** 버튼과 선택 PC 일괄 **Windows 일시중지/재개** 버튼을 추가했습니다. Windows 자체 업데이트가 일시중지 중이면 상태 칸에 종료 예정 시각을 표시합니다.
+- 학생 PC 트레이 메뉴와 **UpdateAgent 상태** 창에 Windows 업데이트 일시중지/재개 버튼을 추가했습니다. 버튼은 현재 일시중지 상태에 따라 자동으로 바뀝니다.
+- 새 명령 `PauseWindowsUpdate`(17)·`ResumeWindowsUpdate`(18)를 추가했습니다. 두 명령은 지원 목록을 보고하는 에이전트에만 발급되며(구버전 에이전트는 업데이트 필요), 기존 체크인 명령/로컬 제어 파이프 구조를 그대로 사용합니다.
+- 일시중지 기간은 그 PC의 Windows가 허용하는 **숨은 최대 일수**를 사용합니다. `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings\FlightSettingsMaxPauseDays`가 있으면 그 값을, 없으면 OS 버전별 기본 상한(클라이언트 35일, LTSC/Server 30일)을 씁니다. 값은 안전 상한(3650일)으로 자릅니다.
+- 일시중지는 Windows 설정의 "업데이트 일시중지"와 같은 UX 설정 값(`PauseFeatureUpdatesStartTime/EndTime`, `PauseQualityUpdatesStartTime/EndTime`, `PauseUpdatesStartTime`, `PauseUpdatesExpiryTime`)을 UTC ISO 문자열로 기록하고, 재개는 그 값들을 지웁니다. Windows의 다른 일시중지 설정을 임의로 덮어쓰지 않습니다.
+- UpdateAgent 작업 일시중지와 Windows 업데이트 일시중지는 서로 별개이며, 확인 대화상자에서 이를 안내합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test UpdateAgent.sln -c Release`: **723개 통과**, 실패 0, 건너뜀 0.
+- 임시 LabManager에서 체크인한 에이전트에 일시중지/재개 명령을 발급해 다음 체크인에 `pauseWindowsUpdate`·`resumeWindowsUpdate`가 배달되는 것을 확인했습니다.
+- 관리자 권한으로 실제 이 PC(Windows 11 Education 25H2, 숨은 상한 365일)에서 일시중지→조회→재개를 실행해 레지스트리 값이 기록되고 재개 후 제거되는 것을 확인했습니다. 확인 전 상태는 일시중지 아님(none)이었습니다.
+
+---
+
 ## 2026-12-06 v0.1.80 — 다른 Microsoft 제품 업데이트 받기 옵션 추가
 
 ### 변경 내용

@@ -27,12 +27,15 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem? _pauseResumeItem;
     private readonly ToolStripMenuItem? _cancelItem;
+    private readonly ToolStripMenuItem? _windowsUpdatePauseItem;
     private readonly MonitorLaunchPipeServer? _monitorPipe;
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
     private bool _connectionRefreshInFlight;
     private bool _controlInFlight;
     private bool _jobPaused;
+    private bool _windowsUpdatePaused;
+    private int _windowsUpdateMaxPauseDays = 35;
     private bool _disposed;
     private int _statusGeneration;
     private readonly HashSet<string> _promptedSelfUpdateIds = new(StringComparer.OrdinalIgnoreCase);
@@ -63,8 +66,11 @@ internal sealed class TrayApplication : ApplicationContext
             _pauseResumeItem.Click += (_, _) => _ = ControlJobAsync(cancel: false);
             _cancelItem = new ToolStripMenuItem("업데이트 취소") { Enabled = false };
             _cancelItem.Click += (_, _) => _ = ControlJobAsync(cancel: true);
+            _windowsUpdatePauseItem = new ToolStripMenuItem("Windows 업데이트 일시중지") { Enabled = false };
+            _windowsUpdatePauseItem.Click += (_, _) => _ = ToggleWindowsUpdatePauseAsync();
             menu.Items.Add(_pauseResumeItem);
             menu.Items.Add(_cancelItem);
+            menu.Items.Add(_windowsUpdatePauseItem);
         }
 
         if (mode == TrayMode.LabManager)
@@ -302,6 +308,19 @@ internal sealed class TrayApplication : ApplicationContext
         _pauseResumeItem.Enabled = hasActive && !_controlInFlight;
         _cancelItem.Enabled = hasActive && !_controlInFlight;
         _pauseResumeItem.Text = _jobPaused ? "업데이트 재개" : "업데이트 일시중지";
+
+        if (_windowsUpdatePauseItem is not null)
+        {
+            _windowsUpdatePaused = response.WindowsUpdatePausedUntil is { } until &&
+                                   until > DateTimeOffset.Now;
+            _windowsUpdateMaxPauseDays = response.WindowsUpdateMaxPauseDays is int max && max > 0
+                ? max
+                : _windowsUpdateMaxPauseDays;
+            _windowsUpdatePauseItem.Enabled = response.Success && !_controlInFlight;
+            _windowsUpdatePauseItem.Text = _windowsUpdatePaused
+                ? "Windows 업데이트 재개"
+                : $"Windows 업데이트 일시중지 (최대 {_windowsUpdateMaxPauseDays}일)";
+        }
     }
 
     /// <summary>서버가 시작한 작업을 포함해 현재 작업을 이 PC에서 취소/일시중지/재개한다.</summary>
@@ -338,6 +357,59 @@ internal sealed class TrayApplication : ApplicationContext
                     cancel ? "업데이트 작업을 취소했습니다."
                         : _jobPaused ? "작업을 재개했습니다." : "작업을 일시중지했습니다.",
                     ToolTipIcon.Info);
+            }
+            else
+            {
+                MessageBox.Show(response.Message, _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch
+        {
+            if (!_disposed)
+            {
+                MessageBox.Show("서비스에 연결할 수 없습니다.", _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _controlInFlight = false;
+            if (!_disposed) RefreshStatus();
+        }
+    }
+
+    /// <summary>Windows 자체 업데이트를 OS별 숨은 최대 일수까지 일시중지하거나 해제한다.</summary>
+    private async Task ToggleWindowsUpdatePauseAsync()
+    {
+        if (_disposed || _controlInFlight) return;
+
+        var resume = _windowsUpdatePaused;
+        if (!resume)
+        {
+            var answer = MessageBox.Show(
+                $"Windows 업데이트를 이 PC의 숨은 최대 기간인 {_windowsUpdateMaxPauseDays}일까지 일시중지할까요?\n\n" +
+                "Windows 설정의 \"업데이트 일시중지\"와 같은 장치 설정을 바꿉니다.\n" +
+                "진행 중인 UpdateAgent 작업 일시중지와는 별개입니다.",
+                _title,
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes || _disposed) return;
+        }
+
+        _controlInFlight = true;
+        if (_windowsUpdatePauseItem is not null) _windowsUpdatePauseItem.Enabled = false;
+        try
+        {
+            var response = await new LocalControlPipeClient().SendAsync(new LocalControlRequest
+            {
+                Action = resume
+                    ? LocalControlActions.ResumeWindowsUpdate
+                    : LocalControlActions.PauseWindowsUpdate,
+            }).ConfigureAwait(true);
+            if (_disposed) return;
+
+            if (response.Success)
+            {
+                _icon.ShowBalloonTip(3000, _title, response.Message, ToolTipIcon.Info);
             }
             else
             {

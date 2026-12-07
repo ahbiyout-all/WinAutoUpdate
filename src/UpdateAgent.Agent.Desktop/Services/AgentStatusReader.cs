@@ -18,7 +18,9 @@ public sealed record AgentStatusSnapshot(
     string MachineName,
     JobSummary? ActiveJob,
     IReadOnlyList<JobSummary> RecentJobs,
-    string? Error);
+    string? Error,
+    DateTimeOffset? WindowsUpdatePausedUntil = null,
+    int? WindowsUpdateMaxPauseDays = null);
 
 /// <summary>
 /// 로컬 작업 저장소와 서비스 상태를 읽는다. 관리자 권한이 필요 없는 읽기 전용 조회만 수행한다.
@@ -41,8 +43,8 @@ public sealed class AgentStatusReader
         var agentId = "unknown";
         var serviceStatus = await ReadServiceStatusAsync(cancellationToken).ConfigureAwait(false);
         // 서비스가 멈춰 있으면 파이프 연결을 시도하지 않는다(불필요한 3초 대기 방지).
-        var connection = serviceStatus == RunningLabel
-            ? await ReadConnectionAsync(cancellationToken).ConfigureAwait(false)
+        var localStatus = serviceStatus == RunningLabel
+            ? await ReadLocalStatusAsync(cancellationToken).ConfigureAwait(false)
             : null;
 
         try
@@ -63,19 +65,21 @@ public sealed class AgentStatusReader
         return new AgentStatusSnapshot(
             serviceStatus,
             ReadLabManagerUrl(),
-            connection,
+            localStatus?.Connection,
             agentId,
             Environment.MachineName,
             active,
             recent,
-            error);
+            error,
+            localStatus?.WindowsUpdatePausedUntil,
+            localStatus?.WindowsUpdateMaxPauseDays);
     }
 
     /// <summary>
     /// 서비스의 로컬 제어 파이프에서 실시간 연결 상태를 읽는다. 서비스가 중지됐거나
     /// 응답이 없으면 예외를 올리지 않고 null을 반환해 화면이 "확인 불가"로 표시하게 한다.
     /// </summary>
-    private static async Task<LabManagerConnectionStatus?> ReadConnectionAsync(
+    private static async Task<LocalControlResponse?> ReadLocalStatusAsync(
         CancellationToken cancellationToken)
     {
         try
@@ -83,7 +87,7 @@ public sealed class AgentStatusReader
             var response = await new LocalControlPipeClient().SendAsync(
                 new LocalControlRequest { Action = LocalControlActions.GetStatus },
                 cancellationToken).ConfigureAwait(false);
-            return response.Success ? response.Connection : null;
+            return response.Success ? response : null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

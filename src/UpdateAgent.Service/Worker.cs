@@ -434,6 +434,7 @@ public sealed class Worker : BackgroundService
             ServiceAlive = true,
         };
 
+        var osForPause = WindowsOsInfoProvider.GetCurrent();
         var telemetry = new AgentTelemetry
         {
             AgentId = agent.AgentId,
@@ -448,6 +449,8 @@ public sealed class Worker : BackgroundService
             WuBusyProbeFailed = wuBusyProbeFailed,
             RebootPending = rebootProbe.Pending ?? false,
             RebootPendingProbeFailed = rebootProbe.ProbeFailed,
+            WindowsUpdatePausedUntil = WindowsUpdatePause.GetPausedUntil(),
+            WindowsUpdateMaxPauseDays = WindowsUpdatePause.GetMaxPauseDays(osForPause),
             Maestro = maestro,
             InstalledUpdates = installedSnapshot is null
                 ? null

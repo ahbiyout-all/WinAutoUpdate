@@ -22,11 +22,15 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _autoRefresh = new() { Interval = TimeSpan.FromSeconds(10) };
     private CancellationTokenSource? _startCts;
     private CancellationTokenSource? _controlCts;
+    private CancellationTokenSource? _windowsPauseCts;
     private int _refreshGeneration;
     private bool _refreshInFlight;
     private bool _refreshPending;
     private bool _startRequestInFlight;
     private bool _controlInFlight;
+    private bool _windowsPauseInFlight;
+    private int _windowsUpdateMaxPauseDays = 35;
+    private bool _windowsUpdatePaused;
     private UpdateJobState? _activeJobState;
     private bool _closing;
 
@@ -53,6 +57,7 @@ public partial class MainWindow : Window
         _autoRefresh.Stop();
         _startCts?.Cancel();
         _controlCts?.Cancel();
+        _windowsPauseCts?.Cancel();
     }
 
     private static Brush CreateBrush(byte r, byte g, byte b)
@@ -116,6 +121,24 @@ public partial class MainWindow : Window
             }
             UrlText.Text = displayedUrl + presetSuffix;
             ApplyConnection(status.ServiceStatus, status.Connection);
+
+            _windowsUpdateMaxPauseDays = status.WindowsUpdateMaxPauseDays is int maxDays && maxDays > 0
+                ? maxDays
+                : _windowsUpdateMaxPauseDays;
+            _windowsUpdatePaused = status.WindowsUpdatePausedUntil is { } pausedUntil &&
+                                   pausedUntil > DateTimeOffset.Now;
+            var windowsPauseAvailable = status.WindowsUpdateMaxPauseDays.HasValue;
+            WindowsPauseStatusText.Text = _windowsUpdatePaused
+                ? $"일시중지됨 · {status.WindowsUpdatePausedUntil!.Value.ToLocalTime():yyyy-MM-dd HH:mm} 까지"
+                : "일시중지 아님";
+            WindowsPauseHintText.Text = windowsPauseAvailable
+                ? $"이 PC의 Windows 버전이 허용하는 숨은 최대 일시중지 기간은 {_windowsUpdateMaxPauseDays}일입니다. " +
+                  "Windows 설정의 일시중지와 같은 장치 설정을 바꾸며, 진행 중인 UpdateAgent 작업과는 별개입니다."
+                : "서비스가 실행 중일 때 Windows 업데이트 일시중지를 제어할 수 있습니다.";
+            WindowsPauseButton.IsEnabled =
+                windowsPauseAvailable && !_windowsUpdatePaused && !_windowsPauseInFlight;
+            WindowsResumeButton.IsEnabled =
+                windowsPauseAvailable && _windowsUpdatePaused && !_windowsPauseInFlight;
 
             var hasError = !string.IsNullOrWhiteSpace(status.Error);
             ErrorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
@@ -401,6 +424,81 @@ public partial class MainWindow : Window
             if (!_closing) await RefreshAsync().ConfigureAwait(true);
         }
     }
+
+    /// <summary>Windows 자체 업데이트 일시중지/재개. UpdateAgent 작업 제어와 별개다.</summary>
+    private async Task ControlWindowsUpdateAsync(bool resume)
+    {
+        if (_windowsPauseInFlight || _closing) return;
+
+        if (!resume)
+        {
+            var answer = MessageBox.Show(
+                $"Windows 업데이트를 이 PC의 숨은 최대 기간인 {_windowsUpdateMaxPauseDays}일까지 일시중지할까요?\n\n" +
+                "Windows 설정의 \"업데이트 일시중지\"와 같은 장치 설정을 바꿉니다.\n" +
+                "진행 중인 UpdateAgent 작업 일시중지와는 별개입니다.",
+                "Windows 업데이트 일시중지",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (answer != MessageBoxResult.Yes || _closing) return;
+        }
+
+        _windowsPauseInFlight = true;
+        WindowsPauseButton.IsEnabled = false;
+        WindowsResumeButton.IsEnabled = false;
+        _windowsPauseCts = new CancellationTokenSource();
+        try
+        {
+            var response = resume
+                ? await _updateClient.ResumeWindowsUpdateAsync(_windowsPauseCts.Token).ConfigureAwait(true)
+                : await _updateClient.PauseWindowsUpdateAsync(_windowsPauseCts.Token).ConfigureAwait(true);
+            if (_closing) return;
+
+            if (!response.Success)
+            {
+                MessageBox.Show(
+                    response.Message,
+                    "Windows 업데이트 제어 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+            else
+            {
+                MessageBox.Show(
+                    response.Message,
+                    "Windows 업데이트 일시중지",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+            // 창을 닫으면서 취소한 요청은 결과 창을 띄우지 않는다.
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                MessageBox.Show(
+                    "Windows 업데이트를 제어하지 못했습니다.\n\n" + ex.Message,
+                    "Windows 업데이트 제어 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            _windowsPauseCts?.Dispose();
+            _windowsPauseCts = null;
+            _windowsPauseInFlight = false;
+            if (!_closing) await RefreshAsync().ConfigureAwait(true);
+        }
+    }
+
+    private void WindowsPauseButton_Click(object sender, RoutedEventArgs e) =>
+        _ = ControlWindowsUpdateAsync(resume: false);
+
+    private void WindowsResumeButton_Click(object sender, RoutedEventArgs e) =>
+        _ = ControlWindowsUpdateAsync(resume: true);
 
     private void PauseResumeButton_Click(object sender, RoutedEventArgs e) => _ = ControlJobAsync(cancel: false);
 

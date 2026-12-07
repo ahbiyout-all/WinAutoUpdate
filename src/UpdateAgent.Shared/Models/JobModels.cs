@@ -156,6 +156,12 @@ public sealed record AgentTelemetry
     /// <summary>재부팅 대기 여부를 확인하지 못했는지. false를 "대기 아님"으로 단정하지 않는다.</summary>
     public bool RebootPendingProbeFailed { get; init; }
 
+    /// <summary>Windows 자체 업데이트 일시중지 종료 시각. 일시중지가 아니면 null이다.</summary>
+    public DateTimeOffset? WindowsUpdatePausedUntil { get; init; }
+
+    /// <summary>이 PC의 Windows가 허용하는 숨은 최대 일시중지 일수.</summary>
+    public int? WindowsUpdateMaxPauseDays { get; init; }
+
     public MaestroDetectionResult? Maestro { get; init; }
 
     /// <summary>

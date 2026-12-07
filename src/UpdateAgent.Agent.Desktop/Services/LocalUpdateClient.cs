@@ -37,4 +37,18 @@ public sealed class LocalUpdateClient
         {
             Action = LocalControlActions.ResumeUpdate,
         }, cancellationToken);
+
+    /// <summary>Windows 자체 업데이트를 OS별 숨은 최대 일수까지 일시중지한다.</summary>
+    public Task<LocalControlResponse> PauseWindowsUpdateAsync(CancellationToken cancellationToken = default) =>
+        _pipe.SendAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.PauseWindowsUpdate,
+        }, cancellationToken);
+
+    /// <summary>Windows 자체 업데이트 일시중지를 해제한다.</summary>
+    public Task<LocalControlResponse> ResumeWindowsUpdateAsync(CancellationToken cancellationToken = default) =>
+        _pipe.SendAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.ResumeWindowsUpdate,
+        }, cancellationToken);
 }

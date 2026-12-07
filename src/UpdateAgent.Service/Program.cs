@@ -8,6 +8,7 @@ using UpdateAgent.Core.Preflight;
 using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Sessions;
 using UpdateAgent.Core.Storage;
+using UpdateAgent.Core.Windows;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Service;
 using UpdateAgent.Service.Commands;
@@ -147,6 +148,9 @@ try
                     SelfUpdateConfirmation = selfUpdateConfirmation.GetPendingInfo(),
                     JobId = currentSummary?.JobId,
                     ActiveJobState = currentSummary?.State.ToString(),
+                    WindowsUpdatePausedUntil = WindowsUpdatePause.GetPausedUntil(),
+                    WindowsUpdateMaxPauseDays = WindowsUpdatePause.GetMaxPauseDays(
+                        WindowsOsInfoProvider.GetCurrent()),
                 });
             }
 

@@ -67,6 +67,9 @@ public enum CommandType
     // 설치된 업데이트 목록 확인/제거. 구버전 에이전트는 지원 목록으로 게이트한다.
     ListInstalledUpdates = 15,
     RemoveInstalledUpdates = 16,
+    // Windows 자체 업데이트 일시중지/재개. 작업 일시중지와는 별개로 기기 설정을 바꾼다.
+    PauseWindowsUpdate = 17,
+    ResumeWindowsUpdate = 18,
 }
 
 public enum CommandStatus

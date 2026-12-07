@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Shared.Models;
 
@@ -94,6 +95,16 @@ public sealed class LocalUpdateTrigger
         if (string.Equals(request.Action, LocalControlActions.ResumeUpdate, StringComparison.OrdinalIgnoreCase))
         {
             return await HandleResumeAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.PauseWindowsUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            return HandlePauseWindowsUpdate();
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.ResumeWindowsUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            return HandleResumeWindowsUpdate();
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -276,6 +287,63 @@ public sealed class LocalUpdateTrigger
             var errorId = Guid.NewGuid().ToString("N")[..8];
             _logger.LogError(ex, "학생 요청 작업 재개 실패: {ErrorId}", errorId);
             return Fail("작업을 재개하지 못했습니다.");
+        }
+    }
+
+    /// <summary>Windows 자체 업데이트를 이 PC의 숨은 최대 일수까지 일시중지한다.</summary>
+    private LocalControlResponse HandlePauseWindowsUpdate()
+    {
+        try
+        {
+            var os = _getOs();
+            if (!WindowsUpdatePause.TryPause(
+                    os, 0, out var appliedDays, out var pausedUntil, out var error))
+            {
+                _logger.LogWarning("Windows 업데이트 일시중지 실패: {Error}", error);
+                return Fail($"Windows 업데이트를 일시중지하지 못했습니다: {error}");
+            }
+
+            return new LocalControlResponse
+            {
+                Success = true,
+                Message =
+                    $"Windows 업데이트를 {appliedDays}일 일시중지했습니다. " +
+                    $"재개 예정: {pausedUntil?.ToLocalTime():yyyy-MM-dd HH:mm}",
+                WindowsUpdatePausedUntil = pausedUntil,
+                WindowsUpdateMaxPauseDays = appliedDays,
+            };
+        }
+        catch (Exception ex)
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Windows 업데이트 일시중지 실패: {ErrorId}", errorId);
+            return Fail("Windows 업데이트를 일시중지하지 못했습니다.");
+        }
+    }
+
+    /// <summary>Windows 자체 업데이트 일시중지를 해제한다.</summary>
+    private LocalControlResponse HandleResumeWindowsUpdate()
+    {
+        try
+        {
+            if (!WindowsUpdatePause.TryResume(out var error))
+            {
+                _logger.LogWarning("Windows 업데이트 일시중지 해제 실패: {Error}", error);
+                return Fail($"Windows 업데이트 일시중지를 해제하지 못했습니다: {error}");
+            }
+
+            return new LocalControlResponse
+            {
+                Success = true,
+                Message = "Windows 업데이트 일시중지를 해제했습니다.",
+                WindowsUpdateMaxPauseDays = WindowsUpdatePause.GetMaxPauseDays(_getOs()),
+            };
+        }
+        catch (Exception ex)
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "Windows 업데이트 일시중지 해제 실패: {ErrorId}", errorId);
+            return Fail("Windows 업데이트 일시중지를 해제하지 못했습니다.");
         }
     }
 

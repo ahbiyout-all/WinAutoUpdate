@@ -11,6 +11,7 @@
 - 기능 업데이트(OS 업그레이드)는 기본 꺼짐이며, 관리자/학생이 명시적으로 선택할 때만 Windows Update 항목으로 설치합니다.
 - 교사 대시보드에서 선택한 학생 PC의 에이전트를 최신 GitHub 릴리스 설치 파일로 원격 업데이트할 수 있습니다(지원 목록을 보고하는 에이전트만). 기본값은 학생 PC에 로그온한 사용자의 확인을 받은 뒤에 설치하며, 사용자가 없으면 바로 설치하고 응답이 없으면 보류합니다.
 - 교사 대시보드에서 학생 PC에 이미 설치된 업데이트 목록을 확인하고, 제거 가능한 항목만 선택해 제거할 수 있습니다. 제거할 수 없는 항목은 이유와 함께 구분해 표시합니다(드라이버·기능 업데이트·서비스 스택은 제거하지 않습니다).
+- 교사 대시보드와 학생 PC 트레이·상태 창에서 Windows 자체 업데이트를 일시중지/재개할 수 있습니다. 일시중지 기간은 그 PC의 Windows 버전이 허용하는 숨은 최대 일수(`FlightSettingsMaxPauseDays`, 없으면 클라이언트 35일·LTSC/Server 30일)를 사용하며, Windows 설정의 일시중지와 같은 장치 설정을 바꿉니다. UpdateAgent 작업 일시중지와는 별개입니다.
 
 ## 아키텍처
 
@@ -497,6 +498,8 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/admin/agents/{id}/reboot` | 재부팅 |
 | POST | `/api/admin/agents/{id}/shutdown` | 종료 |
 | POST | `/api/admin/agents/{id}/unlock` | 오버레이 해제 |
+| POST | `/api/admin/agents/{id}/windows-update/pause` | Windows 자체 업데이트를 OS별 숨은 최대 일수까지 일시중지(`days`=0) |
+| POST | `/api/admin/agents/{id}/windows-update/resume` | Windows 자체 업데이트 일시중지 해제 |
 | GET | `/api/admin/jobs` | 작업 목록 |
 | GET | `/api/admin/jobs/{jobId}` | 작업 상세 (항목/사전점검 포함) |
 | POST | `/api/admin/jobs/start` | 작업 시작 |

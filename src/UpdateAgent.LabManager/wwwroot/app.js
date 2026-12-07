@@ -621,8 +621,13 @@ function renderAgents() {
       ? ` ${chip(UNKNOWN, 'gray')}`
       : probeFailed ? ` ${chip('WU 확인 실패', 'red')}`
         : telemetry.wuBusy ? ` ${chip('WU 사용 중', 'red')}` : '';
+    const pausedUntil = telemetry.windowsUpdatePausedUntil;
+    const wuPaused = windowsPauseActive(record);
+    const wuPauseChip = wuPaused
+      ? ` ${chip(`WU 일시중지 ~${formatDate(pausedUntil)}`, 'purple')}`
+      : '';
     stateCell.innerHTML = chip(label, tone) +
-      (telemetry.userLoggedOn ? ` ${chip('사용자 로그온', 'amber')}` : '') + wuChip +
+      (telemetry.userLoggedOn ? ` ${chip('사용자 로그온', 'amber')}` : '') + wuChip + wuPauseChip +
       `<div class="small">${integrityChips(record)}</div>`;
     tr.appendChild(stateCell);
 
@@ -678,6 +683,9 @@ function renderAgents() {
     actionCell.appendChild(actionButton('WoL', () => wakeAgent(agent), !online));
     actionCell.appendChild(actionButton('옵션', () => openAgentPolicyDialog(agent)));
     actionCell.appendChild(actionButton('설치 내역', () => openInstalledUpdates(agent)));
+    actionCell.appendChild(actionButton(
+      wuPaused ? 'WU 재개' : 'WU 일시중지',
+      () => wuPaused ? resumeWindowsUpdate(record) : pauseWindowsUpdate(record)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
     actionCell.appendChild(actionButton('해제', () => unlockAgent(agent)));
@@ -904,6 +912,44 @@ async function unlockAgent(agent) {
   toast(`${agent.machineName}: 입력 잠금 해제 명령을 보냈습니다.`, 'success');
 }
 
+function windowsPauseActive(record) {
+  const until = record?.telemetry?.windowsUpdatePausedUntil;
+  if (!until) return false;
+  const time = new Date(until).getTime();
+  return Number.isFinite(time) && time > Date.now();
+}
+
+function windowsMaxPauseDays(record) {
+  const max = Number(record?.telemetry?.windowsUpdateMaxPauseDays);
+  return Number.isFinite(max) && max > 0 ? max : 35;
+}
+
+async function pauseWindowsUpdate(record) {
+  const agent = record.agent;
+  const maxDays = windowsMaxPauseDays(record);
+  if (!confirm(
+    `${agent.machineName} PC의 Windows 업데이트를 일시중지할까요?\n\n` +
+    `· 이 PC의 숨은 최대 기간인 ${maxDays}일까지 설정합니다.\n` +
+    '· Windows 설정의 "업데이트 일시중지"와 같은 장치 설정을 바꿉니다.\n' +
+    '· 진행 중인 UpdateAgent 작업 일시중지와는 별개입니다.')) return;
+  await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/windows-update/pause`, {
+    method: 'POST',
+    body: JSON.stringify({ days: 0 }),
+  });
+  toast(`${agent.machineName}: Windows 업데이트 일시중지 명령을 보냈습니다.`, 'success');
+  await refresh();
+}
+
+async function resumeWindowsUpdate(record) {
+  const agent = record.agent;
+  if (!confirm(`${agent.machineName} PC의 Windows 업데이트 일시중지를 해제할까요?`)) return;
+  await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/windows-update/resume`, {
+    method: 'POST',
+  });
+  toast(`${agent.machineName}: Windows 업데이트 재개 명령을 보냈습니다.`, 'success');
+  await refresh();
+}
+
 async function rebootAgent(agent) {
   if (!confirm(`${agent.machineName} PC를 60초 후 재부팅할까요?\n저장하지 않은 학생 작업이 사라질 수 있습니다.`)) return;
   await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/reboot`, {
@@ -964,6 +1010,23 @@ async function bulkWake() {
 
 async function bulkScanInstalled() {
   await bulkAgentCommand('설치 내역 확인 요청', 'installed-updates/scan');
+}
+
+async function bulkWindowsPause() {
+  await bulkAgentCommand(
+    'Windows 업데이트 일시중지',
+    'windows-update/pause',
+    { days: 0 },
+    `선택한 ${selected.size}대의 Windows 업데이트를 각 PC의 숨은 최대 일수까지 일시중지할까요?\n` +
+    'Windows 설정의 일시중지와 같은 장치 설정을 바꿉니다.');
+}
+
+async function bulkWindowsResume() {
+  await bulkAgentCommand(
+    'Windows 업데이트 재개',
+    'windows-update/resume',
+    null,
+    `선택한 ${selected.size}대의 Windows 업데이트 일시중지를 해제할까요?`);
 }
 
 async function bulkUnlock() {
@@ -1714,6 +1777,8 @@ function wireEvents() {
   const bulkHandlers = [
     ['#bulk-wake', bulkWake, 'WoL 깨우기'],
     ['#bulk-scan', bulkScanInstalled, '설치 내역 확인 요청'],
+    ['#bulk-windows-pause', bulkWindowsPause, 'Windows 업데이트 일시중지'],
+    ['#bulk-windows-resume', bulkWindowsResume, 'Windows 업데이트 재개'],
     ['#bulk-unlock', bulkUnlock, '잠금 해제'],
     ['#bulk-reboot', bulkReboot, '재부팅'],
     ['#bulk-shutdown', bulkShutdown, '종료'],

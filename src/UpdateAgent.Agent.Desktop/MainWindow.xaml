@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="UpdateAgent 상태"
-        Height="600" Width="760"
-        MinHeight="460" MinWidth="640"
+        Height="700" Width="760"
+        MinHeight="540" MinWidth="640"
         WindowStartupLocation="CenterScreen">
 
     <Grid Margin="20">
@@ -12,6 +12,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -79,7 +80,25 @@
             </StackPanel>
         </GroupBox>
 
-        <GroupBox Grid.Row="3" Header="최근 작업" Padding="12">
+        <GroupBox Grid.Row="3" Header="Windows 업데이트 일시중지" Padding="12" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock x:Name="WindowsPauseStatusText" Text="일시중지 아님" FontWeight="SemiBold" />
+                <TextBlock x:Name="WindowsPauseHintText" Text="" Foreground="#666666"
+                           TextWrapping="Wrap" Margin="0,4,0,8" />
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="WindowsPauseButton" Content="Windows 업데이트 일시중지"
+                            Width="210" Height="30" Margin="0,0,8,0"
+                            ToolTip="이 PC의 Windows 버전이 허용하는 숨은 최대 기간까지 Windows 업데이트를 일시중지합니다."
+                            Click="WindowsPauseButton_Click" />
+                    <Button x:Name="WindowsResumeButton" Content="Windows 업데이트 재개"
+                            Width="170" Height="30"
+                            ToolTip="Windows 업데이트 일시중지를 해제합니다."
+                            Click="WindowsResumeButton_Click" />
+                </StackPanel>
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox Grid.Row="4" Header="최근 작업" Padding="12">
             <Grid>
                 <TextBlock x:Name="EmptyText" Text="기록된 작업이 없습니다." Foreground="#666666"
                            HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -105,10 +124,10 @@
             </Grid>
         </GroupBox>
 
-        <TextBlock x:Name="ErrorText" Grid.Row="4" Margin="0,8,0,0" Foreground="#C00000"
+        <TextBlock x:Name="ErrorText" Grid.Row="5" Margin="0,8,0,0" Foreground="#C00000"
                    TextWrapping="Wrap" Visibility="Collapsed" />
 
-        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+        <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
             <TextBlock x:Name="UpdatedText" Text="마지막 새로고침: -" VerticalAlignment="Center"
                        Foreground="#666666" Margin="0,0,16,0" />
             <Button x:Name="OptionsButton" Content="수동 업데이트 옵션" Width="140" Height="32" Margin="0,0,8,0"
