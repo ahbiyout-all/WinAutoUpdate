@@ -61,7 +61,7 @@
                     </StackPanel>
                 </GroupBox>
 
-                <GroupBox Header="Maestro 복원 보호 해제 확인" Padding="10">
+                <GroupBox x:Name="MaestroGroup" Header="Maestro 복원 보호 해제 확인" Padding="10">
                     <StackPanel>
                         <TextBlock TextWrapping="Wrap"
                                    Text="1. Maestro Network 7에서 '매 부팅 자동 복구'를 '수동 복구/해제'로 전환합니다.&#x0a;2. 이 단계를 건너뛰면 재부팅 후 설치된 업데이트가 사라집니다.&#x0a;3. 작업 중 Maestro의 Windows Update 기능은 수동으로 실행하지 마세요." />

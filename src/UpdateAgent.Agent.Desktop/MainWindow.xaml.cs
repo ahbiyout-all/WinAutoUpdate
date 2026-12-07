@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private int _windowsUpdateMaxPauseDays = 35;
     private bool _windowsUpdatePaused;
     private UpdateJobState? _activeJobState;
+    private ManualUpdateOptions? _manualOptions;
     private bool _closing;
 
     public MainWindow()
@@ -263,9 +264,9 @@ public partial class MainWindow : Window
         return string.Join(" · ", parts);
     }
 
-    private async Task StartUpdateAsync()
+    /// <summary>옵션 버튼: 업데이트를 시작하지 않고 다음 시작에 쓸 옵션만 저장한다.</summary>
+    private async Task ConfigureManualOptionsAsync()
     {
-        // 두 버튼에서 같은 흐름을 호출하므로 정책 로딩/대화상자 표시 전에 재진입을 막는다.
         if (_startRequestInFlight) return;
 
         _startRequestInFlight = true;
@@ -277,11 +278,67 @@ public partial class MainWindow : Window
         {
             var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
             if (_closing) return;
-            var optionsWindow = new ManualUpdateOptionsWindow(teacherPolicy) { Owner = this };
+            var optionsWindow = new ManualUpdateOptionsWindow(
+                teacherPolicy, configureOnly: true, initial: _manualOptions) { Owner = this };
+            if (optionsWindow.ShowDialog() != true) return;
+
+            _manualOptions = optionsWindow.Options;
+            MessageBox.Show(
+                "수동 업데이트 옵션을 적용했습니다.\n\n" +
+                $"옵션: {DescribeOptions(_manualOptions)}\n\n" +
+                "다음 '업데이트 시작'에서 이 옵션을 미리 채웁니다. " +
+                "실제 시작 시 Maestro 복원 보호 해제 확인은 다시 필요합니다.",
+                "수동 업데이트 옵션",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+            // 창을 닫으면서 취소한 요청이므로 결과 창을 띄우지 않는다.
+        }
+        catch (Exception ex)
+        {
+            if (_closing) return;
+            MessageBox.Show(
+                "수동 업데이트 옵션을 적용하지 못했습니다.\n\n" + ex.Message,
+                "수동 업데이트 옵션",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            _startCts?.Dispose();
+            _startCts = null;
+            _startRequestInFlight = false;
+            if (!_closing)
+            {
+                RefreshButton.IsEnabled = true;
+                await RefreshAsync().ConfigureAwait(true);
+            }
+        }
+    }
+
+    private async Task StartUpdateAsync()
+    {
+        // 정책 로딩/대화상자 표시 전에 재진입을 막는다.
+        if (_startRequestInFlight) return;
+
+        _startRequestInFlight = true;
+        StartButton.IsEnabled = false;
+        OptionsButton.IsEnabled = false;
+        RefreshButton.IsEnabled = false;
+        _startCts = new CancellationTokenSource();
+        try
+        {
+            var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
+            if (_closing) return;
+            var optionsWindow = new ManualUpdateOptionsWindow(
+                teacherPolicy, initial: _manualOptions) { Owner = this };
             if (optionsWindow.ShowDialog() != true) return;
 
             var options = optionsWindow.Options;
             var maestroConfirmed = optionsWindow.MaestroConfirmed;
+            _manualOptions = options;
 
             var response = await _updateClient
                 .StartAsync(maestroConfirmed, options, _startCts.Token)
@@ -506,7 +563,7 @@ public partial class MainWindow : Window
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
-    private void OptionsButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();
+    private void OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureManualOptionsAsync();
 
     private void StartButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();
 

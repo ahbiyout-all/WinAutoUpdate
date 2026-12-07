@@ -16,9 +16,21 @@ public partial class ManualUpdateOptionsWindow : Window
 
     public bool MaestroConfirmed => MaestroCheck.IsChecked == true;
 
-    public ManualUpdateOptionsWindow(UpdatePolicy teacherPolicy)
+    private readonly bool _configureOnly;
+
+    public ManualUpdateOptionsWindow(UpdatePolicy teacherPolicy, bool configureOnly = false, ManualUpdateOptions? initial = null)
     {
         InitializeComponent();
+        _configureOnly = configureOnly;
+        if (_configureOnly)
+        {
+            StartButton.Content = "적용";
+            MaestroGroup.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            Title = "수동 업데이트 시작";
+        }
 
         _os = WindowsOsInfoProvider.GetCurrent();
         _teacherPolicy = teacherPolicy.SanitizeFor(_os);
@@ -59,7 +71,14 @@ public partial class ManualUpdateOptionsWindow : Window
         }
         MaestroCheck.Checked += (_, _) => ValidationText.Text = "";
 
-        SelectPreset(UpdatePolicyPresets.Standard);
+        if (initial is not null)
+        {
+            ApplyOptions(initial);
+        }
+        else
+        {
+            SelectPreset(UpdatePolicyPresets.Standard);
+        }
     }
 
     private void PresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -120,20 +139,35 @@ public partial class ManualUpdateOptionsWindow : Window
 
     private void ApplyPresetValues(string presetId)
     {
-        var options = ManualUpdateOptions.FromPreset(presetId, _os).LimitTo(_teacherPolicy, _os);
-        SecurityCheck.IsChecked = options.IncludeSecurity;
-        CriticalCheck.IsChecked = options.IncludeCritical;
-        ImportantCheck.IsChecked = options.IncludeImportant;
-        OptionalCheck.IsChecked = options.IncludeOptional;
-        DriversCheck.IsChecked = options.IncludeDrivers;
-        DefinitionsCheck.IsChecked = options.IncludeDefinitionUpdates;
-        FeatureCheck.IsChecked = options.IncludeFeatureUpdates;
-        LatestUpdatesCheck.IsChecked = options.GetLatestUpdatesImmediately;
-        MicrosoftProductsCheck.IsChecked = options.ReceiveOtherMicrosoftProductUpdates;
-        OverlayCheck.IsChecked = options.OverlayEnabled && _os.SupportsOverlay;
-        NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
-        MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
-        UpdatePresetHint(presetId);
+        ApplyOptions(ManualUpdateOptions.FromPreset(presetId, _os));
+    }
+
+    /// <summary>기존 선택값을 UI에 반영한다(교사 정책 범위 내로만).</summary>
+    private void ApplyOptions(ManualUpdateOptions source)
+    {
+        var options = source.LimitTo(_teacherPolicy, _os);
+        _applyingPreset = true;
+        try
+        {
+            SecurityCheck.IsChecked = options.IncludeSecurity;
+            CriticalCheck.IsChecked = options.IncludeCritical;
+            ImportantCheck.IsChecked = options.IncludeImportant;
+            OptionalCheck.IsChecked = options.IncludeOptional;
+            DriversCheck.IsChecked = options.IncludeDrivers;
+            DefinitionsCheck.IsChecked = options.IncludeDefinitionUpdates;
+            FeatureCheck.IsChecked = options.IncludeFeatureUpdates;
+            LatestUpdatesCheck.IsChecked = options.GetLatestUpdatesImmediately;
+            MicrosoftProductsCheck.IsChecked = options.ReceiveOtherMicrosoftProductUpdates;
+            OverlayCheck.IsChecked = options.OverlayEnabled && _os.SupportsOverlay;
+            NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
+            MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
+        }
+        finally
+        {
+            _applyingPreset = false;
+        }
+
+        SelectPreset(options.PresetId ?? UpdatePolicyPresets.Custom, applyValues: false);
     }
 
     private void UpdatePresetHint(string presetId)
@@ -145,7 +179,7 @@ public partial class ManualUpdateOptionsWindow : Window
 
     private void StartButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!MaestroConfirmed)
+        if (!_configureOnly && !MaestroConfirmed)
         {
             ValidationText.Text = "Maestro 복원 보호를 수동 복구/해제로 전환하고 확인해야 합니다.";
             return;

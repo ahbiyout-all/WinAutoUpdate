@@ -131,9 +131,10 @@
             <TextBlock x:Name="UpdatedText" Text="마지막 새로고침: -" VerticalAlignment="Center"
                        Foreground="#666666" Margin="0,0,16,0" />
             <Button x:Name="OptionsButton" Content="수동 업데이트 옵션" Width="140" Height="32" Margin="0,0,8,0"
-                    ToolTip="업데이트 범위와 재부팅/오버레이 옵션을 선택합니다."
+                    ToolTip="업데이트를 시작하지 않고 다음 시작에 쓸 옵션만 미리 적용합니다."
                     Click="OptionsButton_Click" />
             <Button x:Name="StartButton" Content="업데이트 시작" Width="110" Height="32" Margin="0,0,8,0"
+                    ToolTip="적용한 옵션을 채운 창에서 확인한 뒤 업데이트를 시작합니다."
                     Click="StartButton_Click" />
             <Button x:Name="RefreshButton" Content="새로고침" Width="90" Height="32" Margin="0,0,8,0"
                     Click="RefreshButton_Click" />
