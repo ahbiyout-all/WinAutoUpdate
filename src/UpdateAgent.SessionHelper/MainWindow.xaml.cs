@@ -10,18 +10,25 @@ using UpdateAgent.Shared.Models;
 namespace UpdateAgent.SessionHelper;
 
 /// <summary>
-/// 전체화면 검은 오버레이. 소프트 입력 잠금만 수행한다.
-/// BlockInput/키보드 필터/HID 비활성화는 사용하지 않으며 Ctrl+Alt+Del은 항상 허용된다.
+/// 업데이트 진행 오버레이. 전체화면 모드에서는 마우스/키보드를 차단하고
+/// 긴급 중단(Ctrl+Shift+U 두 번)만 통과시킨다. 알림판 모드에서는 화면을 잠그지 않고
+/// 오른쪽 위에 큰 진행판만 표시한다. Ctrl+Alt+Del은 소프트 오버레이로 차단할 수 없다.
 /// </summary>
 public partial class MainWindow : Window
 {
     private const int GwlExStyle = -20;
+    private const int WsExTransparent = 0x00000020;
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
     private static readonly IntPtr HwndTopmost = new(-1);
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoActivate = 0x0010;
+
+    // 알림판 모드 크기/여백(장치 독립 단위). 화면을 잠그지 않을 만큼만 차지한다.
+    private const double PanelWidth = 480;
+    private const double PanelHeight = 330;
+    private const double PanelMargin = 24;
 
     private readonly OverlayViewModel _viewModel = new();
     private readonly LocalControlPipeClient _localControl = new();
@@ -30,8 +37,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _cursorTimer;
     private DispatcherTimer? _noticeTimer;
     private KeyboardBlocker? _keyboardBlocker;
+    private MouseBlocker? _mouseBlocker;
     private bool _allowClose;
     private bool _emergencyNoticeActive;
+    private bool _isPanelMode;
 
     public MainWindow(int sessionId)
     {
@@ -56,12 +65,18 @@ public partial class MainWindow : Window
         {
             case OverlayMessageKind.Show:
             case OverlayMessageKind.Update:
+                if (message.Mode == OverlayMode.Hidden)
+                {
+                    HideOverlay();
+                    return;
+                }
+
                 if (message.Summary is { } summary)
                 {
                     _viewModel.Apply(summary);
                 }
 
-                ShowOverlay();
+                ShowOverlay(message.Mode);
                 break;
 
             case OverlayMessageKind.Hide:
@@ -75,30 +90,76 @@ public partial class MainWindow : Window
         base.OnSourceInitialized(e);
 
         // 작업 표시줄/Alt+Tab 목록에 나타나지 않게 한다.
-        var handle = new WindowInteropHelper(this).Handle;
-        var style = NativeMethods.GetWindowLongPtr(handle, GwlExStyle).ToInt64();
-        NativeMethods.SetWindowLongPtr(handle, GwlExStyle,
-            new IntPtr(style | WsExToolWindow | WsExNoActivate));
+        ApplyWindowMode(panelMode: false);
     }
 
-    private void ShowOverlay()
+    private void ShowOverlay(OverlayMode mode)
     {
+        var panelMode = mode == OverlayMode.NotificationPanel;
+        ApplyWindowMode(panelMode);
+
         // 긴급 중단 안내는 진행률 갱신으로 지우지 않는다. 일반 숨김 안내는 새 표시 때 정리한다.
         if (!_emergencyNoticeActive)
         {
             _noticeTimer?.Stop();
             _viewModel.ClearNotice();
         }
+
         if (!IsVisible)
         {
-            PositionWindow();
             Show();
         }
 
         Topmost = true;
         ReassertTopmost();
-        HideCursor();
 
+        if (panelMode)
+        {
+            // 알림판 모드는 화면을 잠그지 않는다. 훅을 확실히 해제하고 커서를 복원한다.
+            StopFullScreenGuards();
+            Mouse.OverrideCursor = null;
+            return;
+        }
+
+        HideCursor();
+        if (!StartFullScreenGuards())
+        {
+            HideOverlay("입력 잠금을 시작하지 못했습니다. 서비스 로그를 확인하세요.");
+            return;
+        }
+    }
+
+    private void ApplyWindowMode(bool panelMode)
+    {
+        _isPanelMode = panelMode;
+        FullRoot.Visibility = panelMode ? Visibility.Collapsed : Visibility.Visible;
+        PanelRoot.Visibility = panelMode ? Visibility.Visible : Visibility.Collapsed;
+        ApplyWindowModeStyles(panelMode);
+
+        if (panelMode)
+        {
+            PositionPanel();
+        }
+        else
+        {
+            PositionFullScreen();
+        }
+    }
+
+    private void ApplyWindowModeStyles(bool panelMode)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+
+        var style = NativeMethods.GetWindowLongPtr(handle, GwlExStyle).ToInt64();
+        style |= WsExToolWindow | WsExNoActivate;
+        // 알림판 모드는 클릭이 아래 창으로 통과하게 해 일반 화면 사용을 방해하지 않는다.
+        style = panelMode ? style | WsExTransparent : style & ~WsExTransparent;
+        NativeMethods.SetWindowLongPtr(handle, GwlExStyle, new IntPtr(style));
+    }
+
+    private bool StartFullScreenGuards()
+    {
         if (_keyboardBlocker is null)
         {
             try
@@ -109,18 +170,33 @@ public partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                // 훅 설치 실패는 소프트 입력 잠금이 없다는 뜻이므로 조용히 성공으로 보고하지 않는다.
+                // 훅 설치 실패는 소프트 입력 잠금이 없다는 뜻이다. 잠긴 척하지 않는다.
                 System.Diagnostics.Debug.WriteLine(
                     $"[UpdateAgent.SessionHelper] 키보드 훅 설치 실패: {ex.GetType().Name}");
-                HideOverlay("입력 잠금을 시작하지 못했습니다. 서비스 로그를 확인하세요.");
-                return;
+                return false;
             }
         }
+
+        if (_mouseBlocker is null)
+        {
+            try
+            {
+                _mouseBlocker = new MouseBlocker();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[UpdateAgent.SessionHelper] 마우스 훅 설치 실패: {ex.GetType().Name}");
+                return false;
+            }
+        }
+
         _topmostTimer.Start();
         _cursorTimer.Start();
+        return true;
     }
 
-    internal void HideOverlay(string? notice = null)
+    private void StopFullScreenGuards()
     {
         _topmostTimer.Stop();
         _cursorTimer.Stop();
@@ -132,17 +208,27 @@ public partial class MainWindow : Window
             _keyboardBlocker = null;
         }
 
+        if (_mouseBlocker is not null)
+        {
+            _mouseBlocker.Dispose();
+            _mouseBlocker = null;
+        }
+    }
+
+    internal void HideOverlay(string? notice = null)
+    {
         // 입력 잠금은 즉시 해제한다.
+        StopFullScreenGuards();
         Mouse.OverrideCursor = null;
 
         // 안내가 있으면 짧게 보여준 뒤 숨긴다. 안내가 없으면(자동 숨김/재동기화) 즉시 숨긴다.
         if (ApplyHideNotice(_viewModel, notice))
         {
             _emergencyNoticeActive = false;
-            // 창이 이미 숨겨져 있어도 안내를 잃지 않고 잠깐 표시한다.
+            // 잠금이 끝나면 데스크톱을 즉시 돌려주고, 안내는 오른쪽 위 알림판으로 보여준다.
+            ApplyWindowMode(panelMode: true);
             if (!IsVisible)
             {
-                PositionWindow();
                 Show();
             }
 
@@ -207,7 +293,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PositionWindow()
+    private void PositionPanel()
+    {
+        Width = PanelWidth;
+        Height = PanelHeight;
+        var work = SystemParameters.WorkArea;
+        Left = Math.Max(work.Left, work.Right - PanelWidth - PanelMargin);
+        Top = work.Top + PanelMargin;
+    }
+
+    private void PositionFullScreen()
     {
         Left = SystemParameters.VirtualScreenLeft;
         Top = SystemParameters.VirtualScreenTop;
@@ -223,7 +318,7 @@ public partial class MainWindow : Window
         var bottom = SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight
                      - SystemParameters.PrimaryScreenHeight;
 
-        RootGrid.Margin = new Thickness(
+        FullContentHost.Margin = new Thickness(
             Math.Max(0, left),
             Math.Max(0, top),
             Math.Max(0, right),
@@ -246,7 +341,7 @@ public partial class MainWindow : Window
 
     private void HideCursor()
     {
-        if (!IsVisible) return;
+        if (!IsVisible || _isPanelMode) return;
         Mouse.OverrideCursor = Cursors.None;
     }
 
@@ -263,17 +358,22 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _allowClose = true;
-        _keyboardBlocker?.Dispose();
+        StopFullScreenGuards();
         base.OnClosed(e);
     }
 }
 
-/// <summary>Win/Alt 조합 등 일부 단축키만 차단하는 저수준 키보드 훅.</summary>
+/// <summary>
+/// 전체화면 잠금 중 모든 키 입력을 삼키는 저수준 키보드 훅.
+/// 긴급 중단 조합(Ctrl+Shift+U)은 훅이 직접 감지하므로 키를 통과시키지 않아도 동작한다.
+/// </summary>
 internal sealed class KeyboardBlocker : IDisposable
 {
     private const int WhKeyboardLl = 13;
     private const int WmKeyDown = 0x0100;
+    private const int WmKeyUp = 0x0101;
     private const int WmSysKeyDown = 0x0104;
+    private const int WmSysKeyUp = 0x0105;
 
     internal const int VkTab = 0x09;
     internal const int VkEscape = 0x1B;
@@ -281,8 +381,14 @@ internal sealed class KeyboardBlocker : IDisposable
     internal const int VkLWin = 0x5B;
     internal const int VkRWin = 0x5C;
     internal const int VkShift = 0x10;
+    internal const int VkLShift = 0xA0;
+    internal const int VkRShift = 0xA1;
     internal const int VkControl = 0x11;
+    internal const int VkLControl = 0xA2;
+    internal const int VkRControl = 0xA3;
     internal const int VkMenu = 0x12;
+    internal const int VkLMenu = 0xA4;
+    internal const int VkRMenu = 0xA5;
     internal const int VkD = 0x44;
     internal const int VkM = 0x4D;
     internal const int VkU = 0x55;
@@ -292,6 +398,10 @@ internal sealed class KeyboardBlocker : IDisposable
     private readonly NativeMethods.LowLevelKeyboardProc _proc;
     private readonly EmergencyStopDetector _emergency = new();
     private IntPtr _hook;
+    private bool _ctrlDown;
+    private bool _shiftDown;
+    private bool _altDown;
+    private bool _winDown;
 
     /// <summary>Ctrl+Shift+U 첫 입력. 두 번째 입력 전까지 안내를 표시한다.</summary>
     internal event Action? EmergencyArmed;
@@ -314,25 +424,25 @@ internal sealed class KeyboardBlocker : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && (wParam == WmKeyDown || wParam == WmSysKeyDown))
+        if (nCode >= 0)
         {
-            var info = Marshal.PtrToStructure<NativeMethods.KbdLlHookStruct>(lParam);
-
-            // 키를 누른 채 반복되는 자동 반복 입력은 중단 카운트로 세지 않는다.
-            if ((info.flags & KfRepeat) == 0 &&
-                EmergencyStopDetector.IsCombo(
-                    info.vkCode,
-                    IsDown(VkControl),
-                    IsDown(VkShift),
-                    IsDown(VkMenu),
-                    IsDown(VkLWin) || IsDown(VkRWin)))
+            var isDown = wParam == WmKeyDown || wParam == WmSysKeyDown;
+            var isUp = wParam == WmKeyUp || wParam == WmSysKeyUp;
+            if (isDown || isUp)
             {
-                _emergency.RegisterPress(Environment.TickCount64);
-            }
+                var info = Marshal.PtrToStructure<NativeMethods.KbdLlHookStruct>(lParam);
 
-            if (ShouldBlock(info.vkCode))
-            {
-                // 반환값 1: 메시지를 삼킨다(저수준 훅만 사용하며 BlockInput은 하지 않는다).
+                // 키를 누른 채 반복되는 자동 반복 입력은 중단 카운트로 세지 않는다.
+                if (isDown && (info.flags & KfRepeat) == 0 &&
+                    EmergencyStopDetector.IsCombo(
+                        info.vkCode, _ctrlDown, _shiftDown, _altDown, _winDown))
+                {
+                    _emergency.RegisterPress(Environment.TickCount64);
+                }
+
+                UpdateModifierState(info.vkCode, isDown);
+
+                // 전체화면 잠금이므로 모든 키 입력을 삼킨다(BlockInput은 사용하지 않는다).
                 return new IntPtr(1);
             }
         }
@@ -340,34 +450,54 @@ internal sealed class KeyboardBlocker : IDisposable
         return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
-    private static bool ShouldBlock(int vk) =>
-        ShouldBlockKey(
-            vk,
-            IsDown(VkMenu),
-            IsDown(VkControl),
-            IsDown(VkShift),
-            IsDown(VkLWin) || IsDown(VkRWin));
-
-    /// <summary>키와 보조키 상태만으로 차단 여부를 판단한다(훅 콜백과 테스트가 공유).</summary>
-    internal static bool ShouldBlockKey(int vk, bool alt, bool ctrl, bool shift, bool win)
+    private void UpdateModifierState(int vk, bool down)
     {
-        // Windows 키 자체를 막아 시작 메뉴/단축키를 차단한다.
-        if (vk is VkLWin or VkRWin) return true;
-
-        // Alt+F4, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc
-        if (vk == VkF4 && alt) return true;
-        if (vk == VkTab && alt) return true;
-        if (vk == VkEscape && alt) return true;
-        if (vk == VkEscape && ctrl && !shift) return true;
-        if (vk == VkEscape && ctrl && shift) return true;
-
-        // Win+D(바탕 화면), Win+M(최소화)
-        if (win && vk is VkD or VkM) return true;
-
-        return false;
+        switch (vk)
+        {
+            case VkControl or VkLControl or VkRControl:
+                _ctrlDown = down;
+                break;
+            case VkShift or VkLShift or VkRShift:
+                _shiftDown = down;
+                break;
+            case VkMenu or VkLMenu or VkRMenu:
+                _altDown = down;
+                break;
+            case VkLWin or VkRWin:
+                _winDown = down;
+                break;
+        }
     }
 
-    private static bool IsDown(int vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
+    public void Dispose()
+    {
+        if (_hook == IntPtr.Zero) return;
+        NativeMethods.UnhookWindowsHookEx(_hook);
+        _hook = IntPtr.Zero;
+    }
+}
+
+/// <summary>전체화면 잠금 중 모든 마우스 입력을 삼키는 저수준 마우스 훅.</summary>
+internal sealed class MouseBlocker : IDisposable
+{
+    private const int WhMouseLl = 14;
+
+    private readonly NativeMethods.LowLevelMouseProc _proc;
+    private IntPtr _hook;
+
+    public MouseBlocker()
+    {
+        _proc = HookCallback;
+        _hook = NativeMethods.SetWindowsHookEx(WhMouseLl, _proc,
+            NativeMethods.GetModuleHandle(null), 0);
+        if (_hook == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("저수준 마우스 훅을 설치하지 못했습니다.");
+        }
+    }
+
+    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) =>
+        nCode >= 0 ? new IntPtr(1) : NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
 
     public void Dispose()
     {
@@ -387,7 +517,7 @@ internal sealed class EmergencyStopDetector
     private readonly long _windowMs;
     private long _firstPressAt = NoPress;
 
-    public EmergencyStopDetector(long windowMs = 3000) => _windowMs = windowMs;
+    public EmergencyStopDetector(long windowMs = 2000) => _windowMs = windowMs;
 
     internal event Action? Armed;
     internal event Action? Triggered;
@@ -416,6 +546,7 @@ internal sealed class EmergencyStopDetector
 internal static partial class NativeMethods
 {
     internal delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+    internal delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct KbdLlHookStruct
@@ -432,6 +563,10 @@ internal static partial class NativeMethods
         int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
 
     [DllImport("user32.dll", SetLastError = true)]
+    internal static extern IntPtr SetWindowsHookEx(
+        int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool UnhookWindowsHookEx(IntPtr hhk);
 
@@ -440,9 +575,6 @@ internal static partial class NativeMethods
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     internal static extern IntPtr GetModuleHandle(string? lpModuleName);
-
-    [DllImport("user32.dll")]
-    internal static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

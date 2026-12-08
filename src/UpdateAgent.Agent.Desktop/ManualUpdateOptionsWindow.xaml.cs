@@ -39,10 +39,23 @@ public partial class ManualUpdateOptionsWindow : Window
         _teacherPolicy = teacherPolicy.SanitizeFor(_os);
         OsText.Text = $"이 PC: {_os.SupportSummary}";
 
+        OverlayModeCombo.Items.Add(new ComboBoxItem
+        {
+            Content = "전체 화면 잠금 (마우스·키보드 차단)",
+            Tag = OverlayMode.FullOverlay,
+        });
+        OverlayModeCombo.Items.Add(new ComboBoxItem
+        {
+            Content = "오른쪽 위 알림판 (입력 사용 가능)",
+            Tag = OverlayMode.NotificationPanel,
+        });
+        OverlayModeCombo.SelectedIndex = 0;
+
         if (!_os.SupportsOverlay)
         {
             OverlayCheck.IsEnabled = false;
-            OverlayCheck.ToolTip = "Server Core에는 전체화면 오버레이를 표시할 수 없습니다.";
+            OverlayCheck.ToolTip = "Server Core에는 업데이트 화면을 표시할 수 없습니다.";
+            OverlayModeCombo.IsEnabled = false;
         }
 
         PresetCombo.Items.Add(new ComboBoxItem
@@ -72,6 +85,8 @@ public partial class ManualUpdateOptionsWindow : Window
             check.Checked += DetailChanged;
             check.Unchecked += DetailChanged;
         }
+        OverlayCheck.Checked += OverlayCheck_Changed;
+        OverlayCheck.Unchecked += OverlayCheck_Changed;
         MaestroCheck.Checked += (_, _) => ValidationText.Text = "";
 
         if (initial is not null)
@@ -165,6 +180,7 @@ public partial class ManualUpdateOptionsWindow : Window
             LatestUpdatesCheck.IsChecked = options.GetLatestUpdatesImmediately;
             MicrosoftProductsCheck.IsChecked = options.ReceiveOtherMicrosoftProductUpdates;
             OverlayCheck.IsChecked = options.OverlayEnabled && _os.SupportsOverlay;
+            SelectOverlayMode(options.OverlayMode);
             NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
             MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
         }
@@ -192,9 +208,38 @@ public partial class ManualUpdateOptionsWindow : Window
             GetLatestUpdatesImmediately = LatestUpdatesCheck.IsChecked == true,
             ReceiveOtherMicrosoftProductUpdates = MicrosoftProductsCheck.IsChecked == true,
             OverlayEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay,
+            OverlayMode = OverlayCheck.IsChecked == true ? SelectedOverlayMode : OverlayMode.Hidden,
             PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
             MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,
         };
+
+    private OverlayMode SelectedOverlayMode =>
+        (OverlayModeCombo.SelectedItem as ComboBoxItem)?.Tag is OverlayMode mode
+            ? mode
+            : OverlayMode.FullOverlay;
+
+    private void SelectOverlayMode(OverlayMode mode)
+    {
+        for (var i = 0; i < OverlayModeCombo.Items.Count; i++)
+        {
+            if (OverlayModeCombo.Items[i] is ComboBoxItem { Tag: OverlayMode candidate } &&
+                candidate == mode)
+            {
+                OverlayModeCombo.SelectedIndex = i;
+                return;
+            }
+        }
+
+        OverlayModeCombo.SelectedIndex = 0;
+    }
+
+    private void OverlayCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        // 화면 표시를 끄면 표시 방식 선택도 함께 비활성화한다.
+        OverlayModeCombo.IsEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay;
+        if (_applyingPreset) return;
+        RefreshPolicyLimitNote();
+    }
 
     /// <summary>선택한 항목 중 교사 정책 때문에 실제 작업에서 빠지는 항목을 알려준다.</summary>
     private void RefreshPolicyLimitNote()
@@ -205,6 +250,8 @@ public partial class ManualUpdateOptionsWindow : Window
         if (selection.IncludeDrivers && !_teacherPolicy.IncludeDrivers) blocked.Add("드라이버");
         if (selection.IncludeDefinitionUpdates && !_teacherPolicy.IncludeDefinitionUpdates)
             blocked.Add("Defender 정의 업데이트");
+        if (selection.OverlayEnabled && !_teacherPolicy.OverlayEnabled)
+            blocked.Add("업데이트 중 화면 표시");
         if (!selection.PreventAutomaticReboot && selection.MaxRebootCount > _teacherPolicy.MaxRebootCount)
             blocked.Add($"최대 재부팅 {_teacherPolicy.MaxRebootCount}회");
 

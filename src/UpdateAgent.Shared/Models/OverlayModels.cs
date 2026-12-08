@@ -7,16 +7,21 @@ public sealed record OverlayMessage
     public JobSummary? Summary { get; init; }
     public string? Notice { get; init; }
 
-    public static OverlayMessage Show(JobSummary summary) => new()
+    /// <summary>표시 방식. 이전 서비스와의 호환을 위해 기본값은 전체화면이다.</summary>
+    public OverlayMode Mode { get; init; } = OverlayMode.FullOverlay;
+
+    public static OverlayMessage Show(JobSummary summary, OverlayMode mode = OverlayMode.FullOverlay) => new()
     {
         Kind = OverlayMessageKind.Show,
         Summary = summary,
+        Mode = mode,
     };
 
-    public static OverlayMessage Update(JobSummary summary) => new()
+    public static OverlayMessage Update(JobSummary summary, OverlayMode mode = OverlayMode.FullOverlay) => new()
     {
         Kind = OverlayMessageKind.Update,
         Summary = summary,
+        Mode = mode,
     };
 
     public static OverlayMessage Hide(string? notice = null) => new()

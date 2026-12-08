@@ -46,9 +46,10 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
         }
 
         var options = _options.CurrentValue;
+        var mode = detail.Policy.OverlayMode;
         if (!options.OverlayEnabled ||
             !detail.Policy.OverlayEnabled ||
-            detail.Policy.OverlayMode != OverlayMode.FullOverlay)
+            mode == OverlayMode.Hidden)
         {
             return;
         }
@@ -63,13 +64,13 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
         if (summary.IsTerminal)
         {
             // 완료/실패 직후에는 결과를 보여주고 나서 숨긴다.
-            await ShowAsync(OverlayMessage.Update(summary), cancellationToken);
+            await ShowAsync(OverlayMessage.Update(summary, mode), cancellationToken);
             ScheduleHide(options.OverlayCompletionHoldSeconds, summary);
         }
         else
         {
             CancelHide();
-            await ShowAsync(OverlayMessage.Update(summary), cancellationToken);
+            await ShowAsync(OverlayMessage.Update(summary, mode), cancellationToken);
         }
     }
 
@@ -138,7 +139,7 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
         if (!options.OverlayEnabled ||
             policy is null ||
             !policy.OverlayEnabled ||
-            policy.OverlayMode != OverlayMode.FullOverlay)
+            policy.OverlayMode == OverlayMode.Hidden)
         {
             return;
         }
@@ -149,7 +150,7 @@ public sealed class OverlayJobProgressSink : IJobProgressSink, IDisposable
         }
         else
         {
-            await ShowAsync(OverlayMessage.Show(summary), cancellationToken);
+            await ShowAsync(OverlayMessage.Show(summary, policy.OverlayMode), cancellationToken);
         }
     }
 

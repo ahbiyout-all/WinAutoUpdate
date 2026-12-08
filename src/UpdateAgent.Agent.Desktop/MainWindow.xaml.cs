@@ -342,6 +342,11 @@ public partial class MainWindow : Window
             // 다음 창에는 정책으로 잘리기 전의 선택을 복원해 프리셋 체크 상태를 유지한다.
             _manualOptions = optionsWindow.SelectedOptions;
 
+            // 실제 작업을 시작하기 전에 사용자에게 안내(30초)를 제공한다.
+            // "지금 시작"을 누르면 기다리지 않고 바로 시작한다.
+            var countdown = new StartCountdownWindow(options) { Owner = this };
+            if (countdown.ShowDialog() != true) return;
+
             var response = await _updateClient
                 .StartAsync(maestroConfirmed, options, _startCts.Token)
                 .ConfigureAwait(true);
@@ -409,7 +414,11 @@ public partial class MainWindow : Window
         var reboot = options.PreventAutomaticReboot
             ? "자동 재부팅 끔"
             : $"자동 재부팅 최대 {options.MaxRebootCount}회";
-        var overlay = options.OverlayEnabled ? "오버레이 사용" : "오버레이 사용 안 함";
+        var overlay = !options.OverlayEnabled
+            ? "화면 표시 안 함"
+            : options.OverlayMode == OverlayMode.NotificationPanel
+                ? "오른쪽 위 알림판"
+                : "전체 화면 잠금";
         return $"범위 {string.Join(", ", categories)} · {reboot} · {overlay}";
     }
 

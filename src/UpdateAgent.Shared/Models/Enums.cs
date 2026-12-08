@@ -131,9 +131,12 @@ public enum RebootPolicy
 
 public enum OverlayMode
 {
-    /// <summary>전체화면 검은 오버레이 + 중앙 진행바 (기본).</summary>
+    /// <summary>전체화면 검은 오버레이 + 중앙 진행바 (기본). 마우스/키보드를 차단한다.</summary>
     FullOverlay = 0,
 
     /// <summary>오버레이 없이 트레이/원격으로만 진행 표시.</summary>
     Hidden = 1,
+
+    /// <summary>화면을 잠그지 않고 오른쪽 위에 큰 진행 알림판만 표시. 입력은 막지 않는다.</summary>
+    NotificationPanel = 2,
 }

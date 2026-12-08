@@ -6,121 +6,191 @@
         ResizeMode="NoResize"
         ShowInTaskbar="False"
         Topmost="True"
-        Background="Black"
+        Background="Transparent"
+        AllowsTransparency="True"
         Foreground="#F5F8FF"
         WindowStartupLocation="Manual"
         FontFamily="Segoe UI, Malgun Gothic"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
-    <Grid x:Name="RootGrid" Background="Black">
-        <StackPanel HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Width="620"
-                    TextOptions.TextFormattingMode="Display">
+    <Grid x:Name="RootGrid">
+        <!-- 전체화면 잠금 모드: 화면 전체를 검게 덮고 마우스/키보드를 차단한다. -->
+        <Grid x:Name="FullRoot" Background="Black">
+            <Grid x:Name="FullContentHost">
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Width="620"
+                            TextOptions.TextFormattingMode="Display">
 
-            <TextBlock Text="WINDOWS UPDATE"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       Foreground="#5F7FA6"
-                       HorizontalAlignment="Center"
-                       Margin="0,0,0,14" />
-
-            <TextBlock Text="{Binding Phase}"
-                       FontSize="26"
-                       FontWeight="SemiBold"
-                       HorizontalAlignment="Center"
-                       TextAlignment="Center"
-                       TextWrapping="Wrap"
-                       Margin="0,0,0,6" />
-
-            <TextBlock Text="{Binding PercentText}"
-                       FontSize="64"
-                       FontWeight="Bold"
-                       HorizontalAlignment="Center"
-                       Foreground="{Binding Accent}"
-                       Margin="0,0,0,4" />
-
-            <ProgressBar Style="{StaticResource OverlayProgress}"
-                         Minimum="0"
-                         Maximum="100"
-                         Value="{Binding ProgressValue, Mode=OneWay}"
-                         Margin="0,0,0,18" />
-
-            <TextBlock Text="{Binding KbLabel}"
-                       FontSize="15"
-                       FontWeight="SemiBold"
-                       Foreground="#BFD3EE"
-                       HorizontalAlignment="Center"
-                       TextWrapping="Wrap"
-                       TextAlignment="Center"
-                       Margin="0,0,0,6" />
-
-            <TextBlock Text="{Binding Message}"
-                       FontSize="14"
-                       Foreground="#8195AD"
-                       HorizontalAlignment="Center"
-                       TextAlignment="Center"
-                       TextWrapping="Wrap"
-                       MaxWidth="560"
-                       Margin="0,0,0,22" />
-
-            <Border Background="#121A26"
-                    BorderBrush="#23324A"
-                    BorderThickness="1"
-                    CornerRadius="12"
-                    Padding="18,12">
-                <StackPanel>
-                    <TextBlock Text="{Binding DetailText}"
+                    <TextBlock Text="WINDOWS UPDATE"
                                FontSize="13"
-                               Foreground="#9FB2C9"
+                               FontWeight="SemiBold"
+                               Foreground="#5F7FA6"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,14" />
+
+                    <TextBlock Text="{Binding Phase}"
+                               FontSize="26"
+                               FontWeight="SemiBold"
                                HorizontalAlignment="Center"
                                TextAlignment="Center"
-                               TextWrapping="Wrap" />
-                    <TextBlock Text="{Binding RebootText}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,6" />
+
+                    <TextBlock Text="{Binding PercentText}"
+                               FontSize="64"
+                               FontWeight="Bold"
+                               HorizontalAlignment="Center"
+                               Foreground="{Binding Accent}"
+                               Margin="0,0,0,4" />
+
+                    <ProgressBar Style="{StaticResource OverlayProgress}"
+                                 Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding ProgressValue, Mode=OneWay}"
+                                 Margin="0,0,0,18" />
+
+                    <TextBlock Text="{Binding KbLabel}"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Foreground="#BFD3EE"
+                               HorizontalAlignment="Center"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center"
+                               Margin="0,0,0,6" />
+
+                    <TextBlock Text="{Binding Message}"
+                               FontSize="14"
+                               Foreground="#8195AD"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               MaxWidth="560"
+                               Margin="0,0,0,22" />
+
+                    <Border Background="#121A26"
+                            BorderBrush="#23324A"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="18,12">
+                        <StackPanel>
+                            <TextBlock Text="{Binding DetailText}"
+                                       FontSize="13"
+                                       Foreground="#9FB2C9"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding RebootText}"
+                                       FontSize="13"
+                                       Foreground="#F0B75A"
+                                       HorizontalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0"
+                                       Visibility="{Binding RebootVisibility}" />
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="PC 전원을 끄거나 전원 케이블을 분리하지 마세요. 업데이트 중 자동으로 재부팅될 수 있습니다."
+                               FontSize="12"
+                               Foreground="#51637A"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               MaxWidth="560"
+                               Margin="0,20,0,0" />
+
+                    <TextBlock Text="{Binding NoticeText}"
                                FontSize="13"
+                               FontWeight="SemiBold"
                                Foreground="#F0B75A"
                                HorizontalAlignment="Center"
                                TextAlignment="Center"
                                TextWrapping="Wrap"
-                               Margin="0,6,0,0"
-                               Visibility="{Binding RebootVisibility}" />
+                               MaxWidth="560"
+                               Margin="0,12,0,0"
+                               Visibility="{Binding NoticeVisibility}" />
+
+                    <TextBlock Text="긴급 중단이 필요하면 Ctrl+Shift+U를 2초 안에 두 번 누르세요."
+                               FontSize="11"
+                               Foreground="#41546C"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               MaxWidth="560"
+                               Margin="0,8,0,0" />
+
+                    <TextBlock x:Name="SessionText"
+                               FontSize="10"
+                               Foreground="#2C3A4C"
+                               HorizontalAlignment="Center"
+                               Margin="0,10,0,0" />
                 </StackPanel>
-            </Border>
+            </Grid>
+        </Grid>
 
-            <TextBlock Text="PC 전원을 끄거나 전원 케이블을 분리하지 마세요. 업데이트 중 자동으로 재부팅될 수 있습니다."
-                       FontSize="12"
-                       Foreground="#51637A"
-                       HorizontalAlignment="Center"
-                       TextAlignment="Center"
-                       TextWrapping="Wrap"
-                       MaxWidth="560"
-                       Margin="0,20,0,0" />
+        <!-- 일반화면 알림판 모드: 화면을 잠그지 않고 오른쪽 위에 큰 진행판만 표시한다. -->
+        <Border x:Name="PanelRoot"
+                Visibility="Collapsed"
+                Background="#0E1724"
+                BorderBrush="#2B4363"
+                BorderThickness="1"
+                CornerRadius="16"
+                Padding="26,22">
+            <StackPanel TextOptions.TextFormattingMode="Display">
+                <TextBlock Text="업데이트 중"
+                           FontSize="30"
+                           FontWeight="Bold"
+                           Foreground="#F5F8FF" />
 
-            <TextBlock Text="{Binding NoticeText}"
-                       FontSize="13"
-                       FontWeight="SemiBold"
-                       Foreground="#F0B75A"
-                       HorizontalAlignment="Center"
-                       TextAlignment="Center"
-                       TextWrapping="Wrap"
-                       MaxWidth="560"
-                       Margin="0,12,0,0"
-                       Visibility="{Binding NoticeVisibility}" />
+                <TextBlock Text="{Binding Phase}"
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="#BFD3EE"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0" />
 
-            <TextBlock Text="긴급 중단이 필요하면 Ctrl+Shift+U를 2초 안에 두 번 누르세요."
-                       FontSize="11"
-                       Foreground="#41546C"
-                       HorizontalAlignment="Center"
-                       TextAlignment="Center"
-                       TextWrapping="Wrap"
-                       MaxWidth="560"
-                       Margin="0,8,0,0" />
+                <TextBlock Text="{Binding PercentText}"
+                           FontSize="46"
+                           FontWeight="Bold"
+                           Foreground="{Binding Accent}"
+                           Margin="0,6,0,0" />
 
-            <TextBlock x:Name="SessionText"
-                       FontSize="10"
-                       Foreground="#2C3A4C"
-                       HorizontalAlignment="Center"
-                       Margin="0,10,0,0" />
-        </StackPanel>
+                <ProgressBar Style="{StaticResource OverlayProgress}"
+                             Minimum="0"
+                             Maximum="100"
+                             Value="{Binding ProgressValue, Mode=OneWay}"
+                             Height="12"
+                             Margin="0,0,0,10" />
+
+                <TextBlock Text="{Binding KbLabel}"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Foreground="#BFD3EE"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,4" />
+
+                <TextBlock Text="{Binding Message}"
+                           FontSize="12"
+                           Foreground="#8195AD"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,4" />
+
+                <TextBlock Text="{Binding RebootText}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="#F0B75A"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding RebootVisibility}" />
+
+                <TextBlock Text="{Binding NoticeText}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           Foreground="#F0B75A"
+                           TextWrapping="Wrap"
+                           Visibility="{Binding NoticeVisibility}"
+                           Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

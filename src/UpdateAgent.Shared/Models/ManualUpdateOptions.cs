@@ -29,6 +29,12 @@ public sealed record ManualUpdateOptions
     /// <summary>전체화면 진행 오버레이 사용 여부. Server Core에서는 강제로 꺼진다.</summary>
     public bool OverlayEnabled { get; init; } = true;
 
+    /// <summary>
+    /// 업데이트 중 화면 표시 방식. <see cref="OverlayEnabled"/>가 false거나 교사 정책이
+    /// 허용하지 않으면 <see cref="OverlayMode.Hidden"/>으로 정규화된다.
+    /// </summary>
+    public OverlayMode OverlayMode { get; init; } = OverlayMode.FullOverlay;
+
     /// <summary>true면 자동 재부팅을 하지 않는다.</summary>
     public bool PreventAutomaticReboot { get; init; }
 
@@ -68,6 +74,10 @@ public sealed record ManualUpdateOptions
             GetLatestUpdatesImmediately = sanitized.GetLatestUpdatesImmediately,
             ReceiveOtherMicrosoftProductUpdates = sanitized.ReceiveOtherMicrosoftProductUpdates,
             OverlayEnabled = sanitized.OverlayEnabled,
+            OverlayMode = sanitized.OverlayEnabled &&
+                          sanitized.OverlayMode != global::UpdateAgent.Shared.Models.OverlayMode.Hidden
+                ? sanitized.OverlayMode
+                : global::UpdateAgent.Shared.Models.OverlayMode.Hidden,
             PreventAutomaticReboot = sanitized.RebootPolicy == RebootPolicy.Never,
             MaxRebootCount = Clamp(sanitized.MaxRebootCount),
         };
@@ -96,6 +106,9 @@ public sealed record ManualUpdateOptions
             RebootPolicy = limited.PreventAutomaticReboot ? RebootPolicy.Never : RebootPolicy.Auto,
             MaxRebootCount = limited.MaxRebootCount,
             OverlayEnabled = limited.OverlayEnabled,
+            OverlayMode = limited.OverlayEnabled
+                ? limited.OverlayMode
+                : global::UpdateAgent.Shared.Models.OverlayMode.Hidden,
         };
     }
 
@@ -103,6 +116,8 @@ public sealed record ManualUpdateOptions
     public ManualUpdateOptions LimitTo(UpdatePolicy policy, OsInfo? os = null)
     {
         var allowed = policy.SanitizeFor(os);
+        var overlayAllowed = allowed.OverlayEnabled && OverlayEnabled &&
+                             allowed.OverlayMode != global::UpdateAgent.Shared.Models.OverlayMode.Hidden;
         return new ManualUpdateOptions
         {
             PresetId = PresetId,
@@ -118,7 +133,8 @@ public sealed record ManualUpdateOptions
             GetLatestUpdatesImmediately = GetLatestUpdatesImmediately,
             // 다른 Microsoft 제품 업데이트 받기도 학생의 명시적 선택을 적용한다.
             ReceiveOtherMicrosoftProductUpdates = ReceiveOtherMicrosoftProductUpdates,
-            OverlayEnabled = allowed.OverlayEnabled && OverlayEnabled,
+            OverlayEnabled = overlayAllowed,
+            OverlayMode = overlayAllowed ? OverlayMode : global::UpdateAgent.Shared.Models.OverlayMode.Hidden,
             PreventAutomaticReboot = allowed.RebootPolicy == RebootPolicy.Never || PreventAutomaticReboot,
             MaxRebootCount = Math.Min(Clamp(allowed.MaxRebootCount), Clamp(MaxRebootCount)),
         };
