@@ -27,7 +27,7 @@ public partial class MainWindow : Window
 
     // 알림판 모드 크기/여백(장치 독립 단위). 화면을 잠그지 않을 만큼만 차지한다.
     private const double PanelWidth = 480;
-    private const double PanelHeight = 330;
+    private const double PanelHeight = 400;
     private const double PanelMargin = 24;
 
     private readonly OverlayViewModel _viewModel = new();
@@ -36,10 +36,14 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _topmostTimer;
     private readonly DispatcherTimer _cursorTimer;
     private DispatcherTimer? _noticeTimer;
+    private DispatcherTimer? _stopArmTimer;
     private KeyboardBlocker? _keyboardBlocker;
     private MouseBlocker? _mouseBlocker;
     private bool _allowClose;
     private bool _emergencyNoticeActive;
+    private bool _stopNoticeActive;
+    private bool _stopArmed;
+    private bool _stopInFlight;
     private bool _isPanelMode;
 
     public MainWindow(int sessionId)
@@ -52,11 +56,11 @@ public partial class MainWindow : Window
         _topmostTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background,
             (_, _) => ReassertTopmost(), Dispatcher);
         _cursorTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
-            (_, _) => HideCursor(), Dispatcher);
+            (_, _) => RefreshCursor(), Dispatcher);
 
         Closing += OnClosing;
         Deactivated += (_, _) => ReassertTopmost();
-        MouseMove += (_, _) => HideCursor();
+        MouseMove += (_, _) => RefreshCursor();
     }
 
     public void ApplyMessage(OverlayMessage message)
@@ -74,6 +78,12 @@ public partial class MainWindow : Window
                 if (message.Summary is { } summary)
                 {
                     _viewModel.Apply(summary);
+                }
+
+                // 새 작업 표시에서는 이전 중지 확인 상태를 초기화한다.
+                if (message.Kind == OverlayMessageKind.Show)
+                {
+                    ResetStopUi();
                 }
 
                 ShowOverlay(message.Mode);
@@ -98,8 +108,8 @@ public partial class MainWindow : Window
         var panelMode = mode == OverlayMode.NotificationPanel;
         ApplyWindowMode(panelMode);
 
-        // 긴급 중단 안내는 진행률 갱신으로 지우지 않는다. 일반 숨김 안내는 새 표시 때 정리한다.
-        if (!_emergencyNoticeActive)
+        // 긴급/중지 확인 안내는 진행률 갱신으로 지우지 않는다. 일반 숨김 안내는 새 표시 때 정리한다.
+        if (!_emergencyNoticeActive && !_stopNoticeActive)
         {
             _noticeTimer?.Stop();
             _viewModel.ClearNotice();
@@ -121,7 +131,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        HideCursor();
+        RefreshCursor();
         if (!StartFullScreenGuards())
         {
             HideOverlay("입력 잠금을 시작하지 못했습니다. 서비스 로그를 확인하세요.");
@@ -153,8 +163,9 @@ public partial class MainWindow : Window
 
         var style = NativeMethods.GetWindowLongPtr(handle, GwlExStyle).ToInt64();
         style |= WsExToolWindow | WsExNoActivate;
-        // 알림판 모드는 클릭이 아래 창으로 통과하게 해 일반 화면 사용을 방해하지 않는다.
-        style = panelMode ? style | WsExTransparent : style & ~WsExTransparent;
+        // 알림판에도 '업데이트 중지' 버튼이 있으므로 창 전체를 클릭 통과시키지 않는다.
+        // 대신 알림판이 차지하는 오른쪽 위 영역만 입력을 받고 나머지 데스크톱은 그대로 쓸 수 있다.
+        style &= ~WsExTransparent;
         NativeMethods.SetWindowLongPtr(handle, GwlExStyle, new IntPtr(style));
     }
 
@@ -181,7 +192,8 @@ public partial class MainWindow : Window
         {
             try
             {
-                _mouseBlocker = new MouseBlocker();
+                // 전체 화면 잠금에서도 '업데이트 중지' 버튼 위의 마우스 입력만 통과시킨다.
+                _mouseBlocker = new MouseBlocker(IsScreenPointOverStopButton);
             }
             catch (Exception ex)
             {
@@ -220,6 +232,8 @@ public partial class MainWindow : Window
         // 입력 잠금은 즉시 해제한다.
         StopFullScreenGuards();
         Mouse.OverrideCursor = null;
+        _stopNoticeActive = false;
+        ResetStopUi();
 
         // 안내가 있으면 짧게 보여준 뒤 숨긴다. 안내가 없으면(자동 숨김/재동기화) 즉시 숨긴다.
         if (ApplyHideNotice(_viewModel, notice))
@@ -253,6 +267,7 @@ public partial class MainWindow : Window
     private void FinishHide()
     {
         _emergencyNoticeActive = false;
+        _stopNoticeActive = false;
         _noticeTimer?.Stop();
         _viewModel.ClearNotice();
         Hide();
@@ -291,6 +306,147 @@ public partial class MainWindow : Window
                 $"[UpdateAgent.SessionHelper] 중단 요청 전송 실패 ({errorId}): {ex}");
             _viewModel.SetNotice("중단 요청을 전송하지 못했습니다.");
         }
+    }
+
+    /// <summary>
+    /// 오버레이의 '업데이트 중지' 버튼. 한 번 누르면 확인 상태로 두고,
+    /// 5초 안에 한 번 더 누르면 서버 명령으로 시작한 작업도 중지 요청을 보낸다.
+    /// </summary>
+    private void StopButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stopInFlight) return;
+
+        if (!_stopArmed)
+        {
+            _stopArmed = true;
+            _stopNoticeActive = true;
+            SetStopButtonText("한 번 더 눌러 중지");
+            _viewModel.SetNotice(
+                "업데이트 중지: 5초 안에 버튼을 한 번 더 누르면 서버에서 시작한 작업도 중지합니다.");
+            _stopArmTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Normal,
+                (_, _) => DisarmStop(), Dispatcher);
+            _stopArmTimer.Stop();
+            _stopArmTimer.Start();
+            return;
+        }
+
+        _ = StopUpdateFromOverlayAsync();
+    }
+
+    private void DisarmStop()
+    {
+        _stopArmTimer?.Stop();
+        if (!_stopArmed) return;
+        _stopArmed = false;
+        _stopNoticeActive = false;
+        SetStopButtonText("업데이트 중지");
+        if (!_emergencyNoticeActive)
+        {
+            _viewModel.ClearNotice();
+        }
+    }
+
+    private async Task StopUpdateFromOverlayAsync()
+    {
+        _stopInFlight = true;
+        _stopArmed = false;
+        _stopArmTimer?.Stop();
+        _stopNoticeActive = true;
+        SetStopButtonText("중지 요청 중...");
+        SetStopButtonsEnabled(false);
+        _viewModel.SetNotice("업데이트 중지 요청을 보냈습니다. 잠시만 기다려 주세요.");
+
+        try
+        {
+            var response = await _localControl.SendAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.CancelUpdate,
+            }).ConfigureAwait(true);
+
+            if (!response.Success)
+            {
+                _viewModel.SetNotice("업데이트를 중지하지 못했습니다. " + response.Message);
+                SetStopButtonText("업데이트 중지");
+                SetStopButtonsEnabled(true);
+                return;
+            }
+
+            // 서비스의 숨김 메시지를 기다리지 않고 입력 잠금을 즉시 해제한다.
+            HideOverlay("업데이트 중지 요청이 처리되었습니다.");
+        }
+        catch (Exception ex)
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            System.Diagnostics.Debug.WriteLine(
+                $"[UpdateAgent.SessionHelper] 중지 요청 전송 실패 ({errorId}): {ex}");
+            _viewModel.SetNotice("중지 요청을 전송하지 못했습니다.");
+            SetStopButtonText("업데이트 중지");
+            SetStopButtonsEnabled(true);
+        }
+        finally
+        {
+            _stopInFlight = false;
+        }
+    }
+
+    private void ResetStopUi()
+    {
+        _stopArmed = false;
+        _stopArmTimer?.Stop();
+        SetStopButtonText("업데이트 중지");
+        SetStopButtonsEnabled(!_stopInFlight);
+    }
+
+    private void SetStopButtonText(string text)
+    {
+        FullStopButton.Content = text;
+        PanelStopButton.Content = text;
+    }
+
+    private void SetStopButtonsEnabled(bool enabled)
+    {
+        FullStopButton.IsEnabled = enabled;
+        PanelStopButton.IsEnabled = enabled;
+    }
+
+    /// <summary>저수준 마우스 훅이 '업데이트 중지' 버튼 위 입력만 통과시킬지 판단한다.</summary>
+    private bool IsScreenPointOverStopButton(int x, int y) =>
+        IsScreenPointOverButton(FullStopButton, x, y) ||
+        IsScreenPointOverButton(PanelStopButton, x, y);
+
+    private static bool IsScreenPointOverButton(FrameworkElement button, int x, int y)
+    {
+        if (!button.IsVisible || !button.IsEnabled ||
+            button.ActualWidth <= 0 || button.ActualHeight <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var point = button.PointFromScreen(new Point(x, y));
+            return point.X >= 0 && point.Y >= 0 &&
+                   point.X <= button.ActualWidth && point.Y <= button.ActualHeight;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool IsCursorOverStopButton() =>
+        NativeMethods.GetCursorPos(out var point) && IsScreenPointOverStopButton(point.X, point.Y);
+
+    private void RefreshCursor()
+    {
+        if (!IsVisible || _isPanelMode)
+        {
+            Mouse.OverrideCursor = null;
+            return;
+        }
+
+        // 전체 화면 잠금에서도 중지 버튼을 찾을 수 있도록 그 위에서는 커서를 보여 준다.
+        Mouse.OverrideCursor = IsCursorOverStopButton() ? Cursors.Arrow : Cursors.None;
     }
 
     private void PositionPanel()
@@ -337,12 +493,6 @@ public partial class MainWindow : Window
             HwndTopmost,
             0, 0, 0, 0,
             SwpNoMove | SwpNoSize | SwpNoActivate);
-    }
-
-    private void HideCursor()
-    {
-        if (!IsVisible || _isPanelMode) return;
-        Mouse.OverrideCursor = Cursors.None;
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -477,16 +627,30 @@ internal sealed class KeyboardBlocker : IDisposable
     }
 }
 
-/// <summary>전체화면 잠금 중 모든 마우스 입력을 삼키는 저수준 마우스 훅.</summary>
+/// <summary>
+/// 전체화면 잠금 중 마우스 입력을 삼키는 저수준 마우스 훅.
+/// 예외적으로 '업데이트 중지' 버튼 위에서 시작한 입력만 통과시킨다.
+/// </summary>
 internal sealed class MouseBlocker : IDisposable
 {
     private const int WhMouseLl = 14;
+    private const int WmLButtonDown = 0x0201;
+    private const int WmLButtonUp = 0x0202;
+    private const int WmRButtonDown = 0x0204;
+    private const int WmRButtonUp = 0x0205;
+    private const int WmMButtonDown = 0x0207;
+    private const int WmMButtonUp = 0x0208;
+    private const int WmXButtonDown = 0x020B;
+    private const int WmXButtonUp = 0x020C;
 
     private readonly NativeMethods.LowLevelMouseProc _proc;
+    private readonly Func<int, int, bool>? _isAllowed;
     private IntPtr _hook;
+    private bool _dragStartedOnButton;
 
-    public MouseBlocker()
+    public MouseBlocker(Func<int, int, bool>? isAllowed = null)
     {
+        _isAllowed = isAllowed;
         _proc = HookCallback;
         _hook = NativeMethods.SetWindowsHookEx(WhMouseLl, _proc,
             NativeMethods.GetModuleHandle(null), 0);
@@ -496,8 +660,54 @@ internal sealed class MouseBlocker : IDisposable
         }
     }
 
-    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam) =>
-        nCode >= 0 ? new IntPtr(1) : NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
+    private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode < 0)
+        {
+            return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
+        }
+
+        var info = Marshal.PtrToStructure<NativeMethods.MsLlHookStruct>(lParam);
+        var overButton = IsAllowed(info.pt.X, info.pt.Y);
+        if (overButton)
+        {
+            if (IsButtonDown(wParam)) _dragStartedOnButton = true;
+            return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
+        }
+
+        // 버튼에서 누른 마우스를 밖으로 끌어도 버튼이 눌린 상태로 남지 않게 up까지 통과시킨다.
+        if (_dragStartedOnButton)
+        {
+            if (IsButtonUp(wParam)) _dragStartedOnButton = false;
+            return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
+        }
+
+        return new IntPtr(1);
+    }
+
+    private bool IsAllowed(int x, int y)
+    {
+        try
+        {
+            return _isAllowed?.Invoke(x, y) == true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsButtonDown(IntPtr wParam) =>
+        wParam == new IntPtr(WmLButtonDown) ||
+        wParam == new IntPtr(WmRButtonDown) ||
+        wParam == new IntPtr(WmMButtonDown) ||
+        wParam == new IntPtr(WmXButtonDown);
+
+    private static bool IsButtonUp(IntPtr wParam) =>
+        wParam == new IntPtr(WmLButtonUp) ||
+        wParam == new IntPtr(WmRButtonUp) ||
+        wParam == new IntPtr(WmMButtonUp) ||
+        wParam == new IntPtr(WmXButtonUp);
 
     public void Dispose()
     {
@@ -558,6 +768,23 @@ internal static partial class NativeMethods
         public IntPtr dwExtraInfo;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MsLlHookStruct
+    {
+        public Point pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern IntPtr SetWindowsHookEx(
         int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
@@ -580,6 +807,10 @@ internal static partial class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetWindowPos(
         IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetCursorPos(out Point point);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     internal static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);

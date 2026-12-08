@@ -141,15 +141,39 @@ public sealed class OverlayModeAndCountdownTests
 
         // 전체화면 잠금은 키보드·마우스 훅을 모두 설치한다.
         Assert.Contains("new KeyboardBlocker()", source);
-        Assert.Contains("new MouseBlocker()", source);
-        // 두 훅 모두 모든 입력을 삼킨다(BlockInput 미사용).
+        Assert.Contains("new MouseBlocker(IsScreenPointOverStopButton)", source);
+        // 마우스 훅은 중지 버튼 위 입력만 예외로 통과시키고 나머지는 삼킨다(BlockInput 미사용).
         Assert.Contains("return new IntPtr(1);", source);
-        Assert.Contains("nCode >= 0 ? new IntPtr(1)", source);
+        Assert.Contains("IsScreenPointOverStopButton", source);
+        Assert.Contains("_dragStartedOnButton", source);
         // 잠금 해제 시 마우스 훅도 반드시 정리한다.
         Assert.Contains("_mouseBlocker.Dispose();", source);
         // 알림판 모드는 화면을 잠그지 않으므로 훅을 해제한다.
         Assert.Contains("StopFullScreenGuards();", source);
         Assert.Contains("OverlayMode.NotificationPanel", source);
+    }
+
+    [Fact]
+    public void Overlay_HasStopButtonForServerStartedJobs()
+    {
+        var xaml = ReadSource("src", "UpdateAgent.SessionHelper", "MainWindow.xaml");
+        var code = ReadSource("src", "UpdateAgent.SessionHelper", "MainWindow.xaml.cs");
+        var desktop = ReadSource("src", "UpdateAgent.Agent.Desktop", "MainWindow.xaml");
+
+        // 전체 화면과 오른쪽 위 알림판 모두에서 같은 중지 버튼을 제공한다.
+        Assert.Contains("x:Name=\"FullStopButton\"", xaml);
+        Assert.Contains("x:Name=\"PanelStopButton\"", xaml);
+        Assert.Contains("Click=\"StopButton_Click\"", xaml);
+        Assert.Contains("서버에서 시작한 작업도 중지할 수 있습니다", xaml);
+
+        // 버튼은 로컬 제어 파이프의 긴급 중단 액션을 사용해 서버 명령 작업도 멈춘다.
+        Assert.Contains("StopButton_Click", code);
+        Assert.Contains("LocalControlActions.CancelUpdate", code);
+        Assert.Contains("HideOverlay(\"업데이트 중지 요청이 처리되었습니다.\")", code);
+
+        // 상태 앱의 기존 취소 버튼도 서버 명령 작업 중지임을 분명히 표시한다.
+        Assert.Contains("x:Name=\"CancelJobButton\" Content=\"작업 중지\"", desktop);
+        Assert.Contains("서버 명령으로 시작한 작업", desktop);
     }
 
     [Fact]

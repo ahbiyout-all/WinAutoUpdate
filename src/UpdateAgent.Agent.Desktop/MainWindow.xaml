@@ -73,8 +73,8 @@
                     <Button x:Name="PauseResumeButton" Content="일시중지" Width="110" Height="30" Margin="0,0,8,0"
                             ToolTip="서버에서 시작한 작업도 이 PC에서 일시중지/재개할 수 있습니다."
                             Click="PauseResumeButton_Click" />
-                    <Button x:Name="CancelJobButton" Content="업데이트 취소" Width="120" Height="30"
-                            ToolTip="서버에서 시작한 작업을 포함해 현재 작업을 취소합니다."
+                    <Button x:Name="CancelJobButton" Content="작업 중지" Width="120" Height="30"
+                            ToolTip="서버 명령으로 시작한 작업을 포함해 이 PC의 현재 작업을 중지합니다."
                             Click="CancelButton_Click" />
                 </StackPanel>
             </StackPanel>

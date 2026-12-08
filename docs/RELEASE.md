@@ -1,4 +1,4 @@
-# 릴리스와 자동 업데이트
+﻿# 릴리스와 자동 업데이트
 
 > **v0.1.54부터 앱의 토큰 인증이 제거되었습니다.** 아래 문서의 토큰 secret/설정 관련 설명은
 > 과거 버전(v0.1.53 이하)의 기록이며, 현재 릴리스 워크플로는 토큰 secret을 주입하지 않습니다.
@@ -17,7 +17,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.84</Version>
+<Version>0.1.85</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.
@@ -41,7 +41,7 @@
 | `installer\InnoSetup\UpdateAgent.LabManager.iss` | `#define AppVersion` |
 | `installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer.wixproj` | `ProductVersion` |
 
-버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.84`).
+버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.85`).
 `0.1.0-beta` 같은 접두/접미사는 릴리스 파일 이름과 Inno `VersionInfoVersion`을 깨뜨리므로 사용하지 않습니다.
 
 ## 2. 릴리스 흐름
@@ -208,7 +208,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 ## 6. 태그와 릴리스 규칙
 
-- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.84`)
+- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.85`)
 - 태그와 `Directory.Build.props` 버전은 **반드시 같아야** 합니다.
 - 같은 버전으로 다시 릴리스하지 않습니다. 수정은 Build 번호를 올립니다.
 - 릴리스 노트에는 최소한 아래를 포함합니다.
