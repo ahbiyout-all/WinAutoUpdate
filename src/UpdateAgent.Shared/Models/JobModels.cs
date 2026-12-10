@@ -162,6 +162,9 @@ public sealed record AgentTelemetry
     /// <summary>이 PC의 Windows가 허용하는 숨은 최대 일시중지 일수.</summary>
     public int? WindowsUpdateMaxPauseDays { get; init; }
 
+    /// <summary>Windows 부팅 자동 로그온 설정 상태. 비밀번호는 보고하지 않는다.</summary>
+    public AutoLogonInfo? AutoLogon { get; init; }
+
     public MaestroDetectionResult? Maestro { get; init; }
 
     /// <summary>

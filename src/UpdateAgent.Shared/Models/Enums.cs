@@ -70,6 +70,9 @@ public enum CommandType
     // Windows 자체 업데이트 일시중지/재개. 작업 일시중지와는 별개로 기기 설정을 바꾼다.
     PauseWindowsUpdate = 17,
     ResumeWindowsUpdate = 18,
+    // Windows 부팅 자동 로그온(Winlogon) 설정/해제. 암호는 LSA 비밀 + DPAPI로만 보관한다.
+    ConfigureAutoLogon = 19,
+    ClearAutoLogon = 20,
 }
 
 public enum CommandStatus

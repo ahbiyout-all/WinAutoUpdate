@@ -20,7 +20,8 @@ public sealed record AgentStatusSnapshot(
     IReadOnlyList<JobSummary> RecentJobs,
     string? Error,
     DateTimeOffset? WindowsUpdatePausedUntil = null,
-    int? WindowsUpdateMaxPauseDays = null);
+    int? WindowsUpdateMaxPauseDays = null,
+    AutoLogonInfo? AutoLogon = null);
 
 /// <summary>
 /// 로컬 작업 저장소와 서비스 상태를 읽는다. 관리자 권한이 필요 없는 읽기 전용 조회만 수행한다.
@@ -72,7 +73,8 @@ public sealed class AgentStatusReader
             recent,
             error,
             localStatus?.WindowsUpdatePausedUntil,
-            localStatus?.WindowsUpdateMaxPauseDays);
+            localStatus?.WindowsUpdateMaxPauseDays,
+            localStatus?.AutoLogon);
     }
 
     /// <summary>

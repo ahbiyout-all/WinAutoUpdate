@@ -4,6 +4,7 @@ using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Core.Windows.AutoLogon;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Guards;
 using UpdateAgent.Service.Comms;
@@ -37,6 +38,7 @@ public sealed class CommandExecutor
     private readonly ILogger<CommandExecutor> _logger;
     private readonly IInstalledUpdateManager? _installedUpdates;
     private readonly SelfUpdateConfirmationService? _selfUpdateConfirmation;
+    private readonly AutoLogonService? _autoLogon;
     private readonly List<CommandResult> _pendingResults = new();
     private readonly LinkedList<string> _processed = new();
     private readonly HashSet<string> _processedSet = new(StringComparer.OrdinalIgnoreCase);
@@ -63,7 +65,8 @@ public sealed class CommandExecutor
         PowerScheduleStore? schedules = null,
         IOptionsMonitor<AgentOptions>? options = null,
         IInstalledUpdateManager? installedUpdates = null,
-        SelfUpdateConfirmationService? selfUpdateConfirmation = null)
+        SelfUpdateConfirmationService? selfUpdateConfirmation = null,
+        AutoLogonService? autoLogon = null)
     {
         _runner = runner;
         _reboot = reboot;
@@ -75,6 +78,7 @@ public sealed class CommandExecutor
         _options = options;
         _installedUpdates = installedUpdates;
         _selfUpdateConfirmation = selfUpdateConfirmation;
+        _autoLogon = autoLogon;
     }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
@@ -355,6 +359,7 @@ public sealed class CommandExecutor
         CommandType.ListInstalledUpdates => TimeSpan.FromMinutes(5),
         CommandType.RemoveInstalledUpdates => TimeSpan.FromMinutes(30),
         CommandType.PauseWindowsUpdate or CommandType.ResumeWindowsUpdate => TimeSpan.FromMinutes(2),
+        CommandType.ConfigureAutoLogon or CommandType.ClearAutoLogon => TimeSpan.FromMinutes(2),
         CommandType.PauseJob or CommandType.ResumeJob or CommandType.CancelJob or CommandType.UnlockInput
             => TimeSpan.FromMinutes(2),
         _ => TimeSpan.FromMinutes(5),
@@ -721,6 +726,44 @@ public sealed class CommandExecutor
                     return Fail(command, $"Windows 업데이트 일시중지 해제 실패: {resumeError}");
 
                 return Ok(command, "Windows 업데이트 일시중지를 해제했습니다.");
+            }
+
+            case CommandType.ConfigureAutoLogon:
+            {
+                if (_autoLogon is null)
+                    return Fail(command, "자동 로그온 기능을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+                if (!TryDeserialize(command.PayloadJson, out AutoLogonCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                if (payload is null)
+                    return Fail(command, "자동 로그온에 사용할 계정 정보가 없습니다.");
+                if (_options?.CurrentValue.DryRun == true)
+                    return Ok(command, "DRY RUN: Windows 자동 로그온을 설정하지 않았습니다.");
+
+                var configured = _autoLogon.Configure(payload.UserName, payload.Domain, payload.Password);
+                return new CommandResult
+                {
+                    CommandId = command.CommandId,
+                    AgentId = command.AgentId,
+                    Success = configured.Success,
+                    Message = configured.Message,
+                };
+            }
+
+            case CommandType.ClearAutoLogon:
+            {
+                if (_autoLogon is null)
+                    return Fail(command, "자동 로그온 기능을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+                if (_options?.CurrentValue.DryRun == true)
+                    return Ok(command, "DRY RUN: Windows 자동 로그온을 해제하지 않았습니다.");
+
+                var cleared = _autoLogon.Clear();
+                return new CommandResult
+                {
+                    CommandId = command.CommandId,
+                    AgentId = command.AgentId,
+                    Success = cleared.Success,
+                    Message = cleared.Message,
+                };
             }
 
             default:

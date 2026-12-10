@@ -51,4 +51,28 @@ public sealed class LocalUpdateClient
         {
             Action = LocalControlActions.ResumeWindowsUpdate,
         }, cancellationToken);
+
+    /// <summary>Windows 부팅 자동 로그온 계정/암호를 서비스에 전달한다. 응답에는 암호가 없다.</summary>
+    public Task<LocalControlResponse> ConfigureAutoLogonAsync(
+        string userName,
+        string? domain,
+        string password,
+        CancellationToken cancellationToken = default) =>
+        _pipe.SendAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.ConfigureAutoLogon,
+            AutoLogon = new AutoLogonCommandPayload
+            {
+                UserName = userName,
+                Domain = domain,
+                Password = password,
+            },
+        }, cancellationToken);
+
+    /// <summary>Windows 자동 로그온 설정과 저장된 자격 증명을 해제한다.</summary>
+    public Task<LocalControlResponse> ClearAutoLogonAsync(CancellationToken cancellationToken = default) =>
+        _pipe.SendAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.ClearAutoLogon,
+        }, cancellationToken);
 }

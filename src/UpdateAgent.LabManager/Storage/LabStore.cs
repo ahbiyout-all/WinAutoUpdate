@@ -205,6 +205,14 @@ public sealed class LabStore
 
             CREATE INDEX IF NOT EXISTS ix_commands_agent_status ON commands(agent_id, status);
 
+            -- 자동 로그온 암호처럼 평문으로 두면 안 되는 명령 payload. DPAPI로 보호해
+            -- 배달 전까지만 보관하고, 결과 확정/만료/거부 시 즉시 삭제한다.
+            CREATE TABLE IF NOT EXISTS command_secrets (
+                command_id TEXT PRIMARY KEY,
+                protected_payload TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts TEXT NOT NULL,
@@ -445,6 +453,10 @@ public sealed class LabStore
             await using (var commandCleanup = connection.CreateCommand())
             {
                 commandCleanup.CommandText = """
+                    DELETE FROM command_secrets
+                    WHERE command_id IN (
+                        SELECT command_id FROM commands
+                        WHERE agent_id = $id AND status IN ($pending, $delivered));
                     DELETE FROM commands
                     WHERE agent_id = $id AND status IN ($pending, $delivered);
                     """;
@@ -1150,7 +1162,8 @@ public sealed class LabStore
         CancellationToken cancellationToken = default,
         string? correlationId = null,
         IReadOnlyList<CommandType>? supersedeTypes = null,
-        string supersedeMessage = "새 예약 전원 명령으로 대체됨")
+        string supersedeMessage = "새 예약 전원 명령으로 대체됨",
+        string? secretPayload = null)
     {
         command = command with { AgentId = AgentIdGuard.Canonical(command.AgentId) };
         await using var connection = await OpenAsync(cancellationToken);
@@ -1186,6 +1199,24 @@ public sealed class LabStore
                 }
 
                 await supersede.ExecuteNonQueryAsync(cancellationToken);
+
+                // 대체된 명령의 민감 payload도 함께 폐기한다.
+                await using var purgeSuperseded = connection.CreateCommand();
+                purgeSuperseded.CommandText = $"""
+                    DELETE FROM command_secrets
+                    WHERE command_id IN (
+                        SELECT command_id FROM commands
+                        WHERE agent_id = $agent AND status = $rejected
+                          AND type IN ({typeParameters}));
+                    """;
+                purgeSuperseded.Parameters.AddWithValue("$agent", command.AgentId);
+                purgeSuperseded.Parameters.AddWithValue("$rejected", (int)CommandStatus.Rejected);
+                var distinctTypesForPurge = supersedeTypes.Distinct().ToArray();
+                for (var i = 0; i < distinctTypesForPurge.Length; i++)
+                {
+                    purgeSuperseded.Parameters.AddWithValue($"$type{i}", (int)distinctTypesForPurge[i]);
+                }
+                await purgeSuperseded.ExecuteNonQueryAsync(cancellationToken);
             }
 
             await using (var insert = connection.CreateCommand())
@@ -1204,6 +1235,20 @@ public sealed class LabStore
                 insert.Parameters.AddWithValue("$created", UtcTimestamps.Format(command.CreatedAt));
                 insert.Parameters.AddWithValue("$expires", UtcTimestamps.Format(command.ExpiresAt));
                 await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (secretPayload is not null)
+            {
+                await using var secret = connection.CreateCommand();
+                secret.CommandText = """
+                    INSERT INTO command_secrets(command_id, protected_payload, created_at)
+                    VALUES($id, $payload, $now);
+                    """;
+                secret.Parameters.AddWithValue("$id", command.CommandId);
+                secret.Parameters.AddWithValue(
+                    "$payload", CommandSecretProtector.Protect(secretPayload));
+                secret.Parameters.AddWithValue("$now", UtcTimestamps.FormatNow());
+                await secret.ExecuteNonQueryAsync(cancellationToken);
             }
 
             await using (var audit = connection.CreateCommand())
@@ -1298,6 +1343,64 @@ public sealed class LabStore
                         CreatedAt = UtcTimestamps.Parse(reader.GetString(6)),
                         ExpiresAt = UtcTimestamps.Parse(reader.GetString(7)),
                     });
+                }
+            }
+
+            // DPAPI로 보호해 둔 민감 payload를 배달 직전에만 복호화한다.
+            // 복호화할 수 없는 자동 로그온 명령은 "{}"로 내보내지 않고 서버에서 거부한다.
+            if (candidates.Count > 0)
+            {
+                var secretParameters = string.Join(
+                    ", ", candidates.Select((_, index) => $"$cid{index}"));
+                await using var secretQuery = connection.CreateCommand();
+                secretQuery.CommandText = $"""
+                    SELECT command_id, protected_payload FROM command_secrets
+                    WHERE command_id IN ({secretParameters});
+                    """;
+                for (var i = 0; i < candidates.Count; i++)
+                {
+                    secretQuery.Parameters.AddWithValue($"$cid{i}", candidates[i].CommandId);
+                }
+
+                var secrets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                await using (var reader = await secretQuery.ExecuteReaderAsync(cancellationToken))
+                {
+                    while (await reader.ReadAsync(cancellationToken))
+                    {
+                        var plain = CommandSecretProtector.TryUnprotect(reader.GetString(1));
+                        if (plain is not null) secrets[reader.GetString(0)] = plain;
+                    }
+                }
+
+                for (var i = candidates.Count - 1; i >= 0; i--)
+                {
+                    var candidate = candidates[i];
+                    if (secrets.TryGetValue(candidate.CommandId, out var payload))
+                    {
+                        candidates[i] = candidate with { PayloadJson = payload };
+                        continue;
+                    }
+
+                    if (candidate.Type != CommandType.ConfigureAutoLogon) continue;
+
+                    candidates.RemoveAt(i);
+                    await using var reject = connection.CreateCommand();
+                    reject.CommandText = """
+                        UPDATE commands
+                        SET status = $rejected,
+                            result_message = $message,
+                            completed_at = $now
+                        WHERE command_id = $id AND status IN ($pending, $delivered);
+                        DELETE FROM command_secrets WHERE command_id = $id;
+                        """;
+                    reject.Parameters.AddWithValue("$rejected", (int)CommandStatus.Rejected);
+                    reject.Parameters.AddWithValue(
+                        "$message", "자동 로그온 자격 증명을 복호화하지 못해 서버에서 거부됨");
+                    reject.Parameters.AddWithValue("$now", now);
+                    reject.Parameters.AddWithValue("$id", candidate.CommandId);
+                    reject.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
+                    reject.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
+                    await reject.ExecuteNonQueryAsync(cancellationToken);
                 }
             }
 
@@ -1415,6 +1518,22 @@ public sealed class LabStore
             {
                 expired.Add(command);
             }
+        }
+
+        // 만료된 명령의 민감 payload는 더 배달될 수 없으므로 즉시 폐기한다.
+        if (expired.Count > 0)
+        {
+            var ids = expired.Select(c => c.CommandId).ToArray();
+            await using var purge = connection.CreateCommand();
+            purge.CommandText = $"""
+                DELETE FROM command_secrets
+                WHERE command_id IN ({string.Join(", ", ids.Select((_, index) => $"$id{index}"))});
+                """;
+            for (var i = 0; i < ids.Length; i++)
+            {
+                purge.Parameters.AddWithValue($"$id{i}", ids[i]);
+            }
+            await purge.ExecuteNonQueryAsync(cancellationToken);
         }
 
         // 만료된 StartJob에 연결된 Pending 작업도 함께 실패로 정리한다.
@@ -1623,7 +1742,29 @@ public sealed class LabStore
             command.Parameters.AddWithValue($"$type{i}", (int)typeList[i]);
         }
 
-        return await command.ExecuteNonQueryAsync(cancellationToken);
+        var rejected = await command.ExecuteNonQueryAsync(cancellationToken);
+        if (rejected > 0)
+        {
+            // 거부된 민감 명령 payload도 함께 폐기한다.
+            await using var purge = connection.CreateCommand();
+            purge.CommandText = $"""
+                DELETE FROM command_secrets
+                WHERE command_id IN (
+                    SELECT command_id FROM commands
+                    WHERE agent_id = $agent COLLATE NOCASE
+                      AND status = $rejected
+                      AND type IN ({typeParameters}));
+                """;
+            purge.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+            purge.Parameters.AddWithValue("$rejected", (int)CommandStatus.Rejected);
+            for (var i = 0; i < typeList.Length; i++)
+            {
+                purge.Parameters.AddWithValue($"$type{i}", (int)typeList[i]);
+            }
+            await purge.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return rejected;
     }
 
     /// <summary>
@@ -1739,6 +1880,22 @@ public sealed class LabStore
             {
                 accepted.Add(result.CommandId);
             }
+        }
+
+        // 결과가 확정된 민감 명령 payload는 서버에 더 남기지 않는다.
+        if (accepted.Count > 0)
+        {
+            var ids = accepted.ToArray();
+            await using var purge = connection.CreateCommand();
+            purge.CommandText = $"""
+                DELETE FROM command_secrets
+                WHERE command_id IN ({string.Join(", ", ids.Select((_, index) => $"$id{index}"))});
+                """;
+            for (var i = 0; i < ids.Length; i++)
+            {
+                purge.Parameters.AddWithValue($"$id{i}", ids[i]);
+            }
+            await purge.ExecuteNonQueryAsync(cancellationToken);
         }
 
         return accepted;
@@ -2467,6 +2624,9 @@ public sealed class LabStore
                        AND expires_at > $now);
             DELETE FROM job_transitions WHERE ts < $auditCutoff;
             DELETE FROM audit WHERE ts < $auditCutoff;
+            -- 명령 행이 사라진 민감 payload가 남지 않게 한다.
+            DELETE FROM command_secrets
+            WHERE command_id NOT IN (SELECT command_id FROM commands);
             """;
         command.Parameters.AddWithValue("$commandCutoff", UtcTimestamps.Format(reference.AddDays(-7)));
         command.Parameters.AddWithValue("$auditCutoff", UtcTimestamps.Format(reference.AddDays(-30)));

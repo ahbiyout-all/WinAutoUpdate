@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Core.Windows.AutoLogon;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Shared.Models;
@@ -44,6 +45,7 @@ public sealed class LocalUpdateTrigger
     private readonly ServerPolicyProvider _policies;
     private readonly Func<OsInfo> _getOs;
     private readonly SelfUpdateConfirmationService? _selfUpdateConfirmation;
+    private readonly AutoLogonService? _autoLogon;
     private readonly ILogger<LocalUpdateTrigger> _logger;
 
     public LocalUpdateTrigger(
@@ -55,7 +57,8 @@ public sealed class LocalUpdateTrigger
         Func<OsInfo>? osProvider = null,
         PauseJobDelegate? pauseJob = null,
         SelfUpdateConfirmationService? selfUpdateConfirmation = null,
-        ResumeJobDelegate? resumeJob = null)
+        ResumeJobDelegate? resumeJob = null,
+        AutoLogonService? autoLogon = null)
     {
         _startJob = startJob;
         _policies = policies;
@@ -66,6 +69,7 @@ public sealed class LocalUpdateTrigger
         _getOs = osProvider ?? WindowsOsInfoProvider.GetCurrent;
         _selfUpdateConfirmation = selfUpdateConfirmation;
         _resumeJob = resumeJob;
+        _autoLogon = autoLogon;
     }
 
     public async Task<LocalControlResponse> HandleAsync(
@@ -105,6 +109,16 @@ public sealed class LocalUpdateTrigger
         if (string.Equals(request.Action, LocalControlActions.ResumeWindowsUpdate, StringComparison.OrdinalIgnoreCase))
         {
             return HandleResumeWindowsUpdate();
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.ConfigureAutoLogon, StringComparison.OrdinalIgnoreCase))
+        {
+            return HandleConfigureAutoLogon(request);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.ClearAutoLogon, StringComparison.OrdinalIgnoreCase))
+        {
+            return HandleClearAutoLogon();
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -344,6 +358,59 @@ public sealed class LocalUpdateTrigger
             var errorId = Guid.NewGuid().ToString("N")[..8];
             _logger.LogError(ex, "Windows 업데이트 일시중지 해제 실패: {ErrorId}", errorId);
             return Fail("Windows 업데이트 일시중지를 해제하지 못했습니다.");
+        }
+    }
+
+    /// <summary>상태 앱에서 입력한 Windows 계정/암호로 자동 로그온을 설정한다.</summary>
+    private LocalControlResponse HandleConfigureAutoLogon(LocalControlRequest request)
+    {
+        if (_autoLogon is null)
+            return Fail("이 에이전트에서는 자동 로그온 설정을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+
+        var credential = request.AutoLogon;
+        if (credential is null)
+            return Fail("자동 로그온에 사용할 계정 정보가 없습니다.");
+
+        try
+        {
+            var result = _autoLogon.Configure(credential.UserName, credential.Domain, credential.Password);
+            return new LocalControlResponse
+            {
+                Success = result.Success,
+                Message = result.Message,
+                AutoLogon = result.Status,
+            };
+        }
+        catch (Exception ex)
+        {
+            // 암호가 예외 메시지/로그에 남지 않도록 상세 내용은 기록하지 않는다.
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "자동 로그온 설정 실패: {ErrorId}", errorId);
+            return Fail("자동 로그온을 설정하지 못했습니다.");
+        }
+    }
+
+    /// <summary>상태 앱에서 Windows 자동 로그온을 해제한다.</summary>
+    private LocalControlResponse HandleClearAutoLogon()
+    {
+        if (_autoLogon is null)
+            return Fail("이 에이전트에서는 자동 로그온 해제를 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+
+        try
+        {
+            var result = _autoLogon.Clear();
+            return new LocalControlResponse
+            {
+                Success = result.Success,
+                Message = result.Message,
+                AutoLogon = result.Status,
+            };
+        }
+        catch (Exception ex)
+        {
+            var errorId = Guid.NewGuid().ToString("N")[..8];
+            _logger.LogError(ex, "자동 로그온 해제 실패: {ErrorId}", errorId);
+            return Fail("자동 로그온을 해제하지 못했습니다.");
         }
     }
 

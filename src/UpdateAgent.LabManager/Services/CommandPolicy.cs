@@ -24,6 +24,8 @@ public static class CommandPolicy
             CommandType.ListInstalledUpdates => issuedAt.AddMinutes(30),
             // Windows 일시중지/재개는 기기 설정을 바꾸므로 늦게 도착한 명령이 오래된 기간을 적용하지 않게 짧게 둔다.
             CommandType.PauseWindowsUpdate or CommandType.ResumeWindowsUpdate => issuedAt.AddMinutes(30),
+            // 자동 로그온 명령은 암호를 포함하므로 오프라인 PC에 오래 대기하지 않게 짧게 둔다.
+            CommandType.ConfigureAutoLogon => issuedAt.Add(ImmediateTtl),
             // 제거는 되돌리기 어려운 동작이라 PC가 오래 오프라인인 동안의 늦은 실행을 막는다.
             CommandType.RemoveInstalledUpdates => issuedAt.AddHours(2),
             CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule =>

@@ -267,6 +267,46 @@
     </div>
   </div>
 
+  <!-- Windows 자동 로그온 -->
+  <div id="autologon-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="autologon-title">Windows 자동 로그온</h3>
+        <button id="autologon-close" class="icon-btn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-row"><span>대상 PC</span><span id="autologon-pc" class="strong"></span></div>
+        <div class="detail-row"><span>현재 상태</span><span id="autologon-status"></span></div>
+        <div id="autologon-hint" class="muted small"></div>
+
+        <div class="section-label">로컬 Windows 계정</div>
+        <label class="field">
+          <span>사용자 이름</span>
+          <input id="autologon-user" class="text-input" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>도메인 (선택, 비우면 이 PC 이름)</span>
+          <input id="autologon-domain" class="text-input" autocomplete="off" spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>Windows 암호</span>
+          <input id="autologon-password" type="password" class="text-input" autocomplete="new-password" />
+        </label>
+        <p class="muted small">
+          암호는 이 교사 PC에 저장되지 않고 학생 PC로 한 번만 전달됩니다.
+          에이전트는 Winlogon LSA 비밀과 DPAPI 보호 파일에만 저장하며 화면에 다시 표시하지 않습니다.
+          업데이트 작업이 완료/실패/취소되면 자동으로 해제됩니다. 로컬 계정만 지원합니다.
+        </p>
+
+        <div class="modal-foot">
+          <button id="autologon-clear" class="btn btn-danger">자동 로그온 해제</button>
+          <button id="autologon-cancel" class="btn">닫기</button>
+          <button id="autologon-save" class="btn btn-primary">설정 전송</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 설치된 업데이트 목록/제거 -->
   <div id="installed-modal" class="modal hidden">
     <div class="modal-card wide">

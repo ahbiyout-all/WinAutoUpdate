@@ -23,6 +23,12 @@ public static class LocalControlActions
     /// <summary>Windows 자체 업데이트 일시중지를 해제한다.</summary>
     public const string ResumeWindowsUpdate = "resume-windows-update";
 
+    /// <summary>상태 앱에서 Windows 자동 로그온 계정/암호를 설정한다.</summary>
+    public const string ConfigureAutoLogon = "configure-auto-logon";
+
+    /// <summary>상태 앱에서 Windows 자동 로그온 설정을 해제한다.</summary>
+    public const string ClearAutoLogon = "clear-auto-logon";
+
     /// <summary>상태 앱/트레이가 LabManager 연결 상태를 조회하는 읽기 전용 요청.</summary>
     public const string GetStatus = "get-status";
 
@@ -102,6 +108,9 @@ public sealed record LocalControlRequest
 
     /// <summary>AnswerSelfUpdate 요청의 사용자 승인 여부.</summary>
     public bool SelfUpdateApproved { get; init; }
+
+    /// <summary>ConfigureAutoLogon 요청의 계정/암호. 서비스는 저장 후 응답에 암호를 싣지 않는다.</summary>
+    public AutoLogonCommandPayload? AutoLogon { get; init; }
 }
 
 /// <summary>서비스 → 학생용 상태 앱 로컬 제어 응답.</summary>
@@ -128,6 +137,9 @@ public sealed record LocalControlResponse
 
     /// <summary>GetStatus 응답에서만 채워지는 이 PC의 숨은 최대 일시중지 일수.</summary>
     public int? WindowsUpdateMaxPauseDays { get; init; }
+
+    /// <summary>현재 Windows 자동 로그온 설정 상태. 비밀번호는 포함하지 않는다.</summary>
+    public AutoLogonInfo? AutoLogon { get; init; }
 
     /// <summary>
     /// 클라이언트 파이프 연결 자체가 실패했음을 나타낸다. 서버 응답 시간 초과와 구분해

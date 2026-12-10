@@ -5,6 +5,41 @@
 
 ---
 
+## 2026-12-10 v0.1.86 — WUA 검색 안정화와 Windows 자동 로그온
+
+### 문제
+
+- WUA 검색 실패가 `알 수 없는 오류`로만 표시되고, 재시도해도 회복되지 않는 오류까지 재시도해 작업 시간을 낭비했습니다.
+- 재부팅 후 학생이 로그온하기 전에는 오버레이가 표시되지 않아, 무인 업데이트 진행 상황을 화면에서 확인할 수 없었습니다.
+- 기존 문서는 학생 계정 암호 저장과 자동 로그온을 의도적으로 구현하지 않는 항목으로 안내했습니다.
+
+### 변경 내용
+
+- **WUA 검색 안정화**
+  - 검색 세션에 `ClientApplicationID = "UpdateAgent"`를 설정해 Windows Update 로그/텔레메트리에서 앱을 구분할 수 있게 했습니다.
+  - 네트워크 시간 초과·DNS·HTTP 5xx·WU 서비스 중지/작업 중 등 **일시 오류만 선별해 재시도**합니다(`WuaClient.IsTransientScanHResult`). 잘못된 검색 조건·권한 오류처럼 재시도해도 같은 실패는 즉시 작업 실패로 처리합니다.
+  - 재시도 간격은 5초→15초이고, 최종 실패 메시지에 HRESULT를 포함합니다. 주요 WUA/HTTP 오류는 한국어 원인과 조치를 표시하도록 `DescribeHResult`를 확장했습니다.
+- **Windows 자동 로그온(선택)**
+  - 학생 PC 상태 창에 **Windows 자동 로그온** 설정(사용자 이름/도메인/암호, 설정/해제, 상태)을 추가했습니다.
+  - 교사 대시보드의 PC 행 **자동 로그온**에서 같은 설정을 원격 전송할 수 있습니다. 암호는 입력 후 다시 표시하지 않습니다.
+  - **로컬 Windows 계정만** 지원하며 도메인 값은 PC 이름과 같아야 합니다. UPN/도메인 계정은 거부합니다.
+  - 학생 PC에는 Winlogon `AutoAdminLogon`/`DefaultUserName`/`DefaultDomainName`을 쓰고, 암호는 평문 `DefaultPassword` 레지스트리 값이 아니라 **LSA 비밀 `DefaultPassword`**와 **DPAPI(LocalMachine)** 보호 `%ProgramData%\UpdateAgent\autologon.dat`(SYSTEM/Administrators 전용 ACL)에 저장합니다.
+  - LabManager는 암호를 `commands.payload_json`/감사 로그/명령 목록에 남기지 않고 `command_secrets` 테이블에 **DPAPI(LocalMachine)** 로 보호합니다. 체크인 응답으로 배달할 때만 복호화하고 결과 확인·만료·거부·에이전트 삭제 시 삭제합니다.
+  - 자동 로그온 설정은 전용 API(`/auto-logon/configure`, `/auto-logon/clear`)로만 발급하며 일반 `/commands` API는 거부합니다. 새 설정/해제 명령은 이전 자동 로그온 명령을 대체하고, 설정 명령 TTL은 10분입니다.
+  - 작업이 완료/실패/취소 등 **종료 상태**가 되면 서비스가 자동 로그온을 해제합니다. `PendingReboot`/`Rebooting` 중에는 무인 재개를 위해 유지합니다.
+  - 자동 로그온 상태를 체크인 텔레메트리에 포함해 대시보드에 `자동 로그온` 칩과 평문 `DefaultPassword` 잔존 경고를 표시합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release --no-build`: **760개 통과**, 실패 0, 건너뜀 0.
+- 자동 로그온 서비스의 로컬 계정 검증·롤백·상태, DPAPI 보호 payload 왕복, 서버 `command_secrets` 배달/확인 후 삭제, capability 게이팅, 명령 실행기 설정/해제를 회귀 테스트로 고정했습니다.
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 통과.
+- 실제 Winlogon/LSA 재부팅 로그온, WUA 실제 스캔 오류 복구, WPF 클릭 흐름은 이 환경에서 확인하지 못했습니다. 파일럿에서 실제 재부팅으로 확인해야 합니다.
+- LabManager↔에이전트 기본 전송은 TLS/인증이 없는 HTTP이므로 자동 로그온 암호는 신뢰된 VLAN/HTTPS에서만 사용해야 합니다.
+
+---
+
 ## 2026-12-08 v0.1.85 — 오버레이에 서버 명령 작업 중지 버튼 추가
 
 ### 문제

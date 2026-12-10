@@ -9,6 +9,7 @@ using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Sessions;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Core.Windows.AutoLogon;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Service;
 using UpdateAgent.Service.Commands;
@@ -117,6 +118,8 @@ try
     builder.Services.AddSingleton<ServerPolicyProvider>();
     builder.Services.AddSingleton<LabManagerClient>();
     builder.Services.AddSingleton<CommandExecutor>();
+    builder.Services.AddSingleton<IAutoLogonPlatform>(_ => new WinlogonAutoLogonPlatform());
+    builder.Services.AddSingleton<AutoLogonService>();
     builder.Services.AddSingleton<PowerScheduleStore>();
     builder.Services.AddHostedService<PowerScheduleWorker>();
     builder.Services.AddSingleton<SessionWatcherService>();
@@ -134,7 +137,8 @@ try
             null,
             (reason, ct) => runner.PauseAsync(reason, ct),
             selfUpdateConfirmation,
-            ct => runner.ResumeFromPauseAsync(ct));
+            ct => runner.ResumeFromPauseAsync(ct),
+            sp.GetRequiredService<AutoLogonService>());
         return new LocalControlPipeServer((request, ct) =>
         {
             if (string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase))
@@ -151,6 +155,7 @@ try
                     WindowsUpdatePausedUntil = WindowsUpdatePause.GetPausedUntil(),
                     WindowsUpdateMaxPauseDays = WindowsUpdatePause.GetMaxPauseDays(
                         WindowsOsInfoProvider.GetCurrent()),
+                    AutoLogon = sp.GetRequiredService<AutoLogonService>().GetStatus(),
                 });
             }
 

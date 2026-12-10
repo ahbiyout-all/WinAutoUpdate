@@ -464,6 +464,53 @@ public sealed class InstalledUpdatesTests
     }
 
     [Fact]
+    public void WuaClient_UsesDocumentedSearchOptionsAndDiagnostics()
+    {
+        var source = Read("src/UpdateAgent.Core/Windows/Update/WuaClient.cs");
+
+        // MS 문서의 WUA 검색 권장 사항: Online=true, ssMachine, ClientApplicationID.
+        Assert.Contains("searcher.Online = true", source);
+        Assert.Contains("searcher.SearchScope = 1", source);
+        Assert.Contains("session.ClientApplicationID = \"UpdateAgent\"", source);
+        Assert.Contains("IsInstalled=0 and IsHidden=0 and Type='Software'", source);
+
+        // 일반/선택적/드라이버 검색 오류가 전체 결과를 망치지 않도록 격리한다.
+        Assert.Contains("catch (Exception ex) when (ex is COMException or InvalidCastException)", source);
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80244022), true)]   // HTTP 503 - 일시 과부하
+    [InlineData(unchecked((int)0x8024402C), true)]   // DNS/프록시 이름 확인 실패
+    [InlineData(unchecked((int)0x80072EE2), true)]   // 네트워크 시간 초과
+    [InlineData(unchecked((int)0x80240009), true)]   // WU 작업 진행 중
+    [InlineData(unchecked((int)0x80240032), false)]  // 잘못된 검색 조건 - 재시도해도 동일 실패
+    [InlineData(unchecked((int)0x80070005), false)]  // 권한 오류 - 재시도해도 동일 실패
+    public void WuaClient_ClassifiesTransientScanErrors(int hresult, bool expected)
+    {
+        Assert.Equal(expected, WuaClient.IsTransientScanHResult(hresult));
+    }
+
+    [Theory]
+    [InlineData(unchecked((int)0x80240032), "검색 조건")]
+    [InlineData(unchecked((int)0x80244022), "503")]
+    [InlineData(unchecked((int)0x8024402C), "이름")]
+    [InlineData(unchecked((int)0x80072EE7), "주소")]
+    public void WuaClient_DescribesCommonScanErrors(int hresult, string expectedFragment)
+    {
+        Assert.Contains(expectedFragment, WuaClient.DescribeHResult(hresult));
+    }
+
+    [Fact]
+    public void JobRunner_RetriesOnlyTransientScanErrors()
+    {
+        var source = Read("src/UpdateAgent.Core/Orchestration/UpdateJobRunner.cs");
+
+        Assert.Contains("scanAttempt < 2 && IsRetryableScanError(ex)", source);
+        Assert.Contains("WuaClient.IsTransientScanHResult(ex.WuaHResult)", source);
+        Assert.Contains("ex.HResultHex", source);
+    }
+
+    [Fact]
     public void NewCommands_AreAppendedAndCapabilityGated()
     {
         Assert.Equal(15, (int)CommandType.ListInstalledUpdates);

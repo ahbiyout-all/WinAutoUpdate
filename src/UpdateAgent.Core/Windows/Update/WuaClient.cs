@@ -77,6 +77,8 @@ public sealed class WuaClient : IWuaClient, IDisposable
         try
         {
             dynamic session = CreateCom("Microsoft.Update.Session");
+            TrySet(() => session.ClientApplicationID = "UpdateAgent");
+
             dynamic searcher = session.CreateUpdateSearcher();
             // 온라인 모드 설정이 실패하면 캐시된 결과로 "업데이트 없음"을 보고하게 되므로 실패로 드러낸다.
             try
@@ -782,21 +784,73 @@ public sealed class WuaClient : IWuaClient, IDisposable
     internal static string DescribeHResult(int hresult) => ((uint)hresult) switch
     {
         0u => "정상",
-        0x80240017u => "이 업데이트는 이 PC에 적용되지 않습니다 (WU_E_NOT_APPLICABLE).",
-        0x80240024u => "설치할 업데이트가 없습니다 (WU_E_NO_UPDATE).",
+        0x80240001u => "Windows Update 서비스를 사용할 수 없습니다 (WU_E_NO_SERVICE).",
+        0x80240009u => "다른 업데이트 작업이 진행 중입니다 (WU_E_OPERATIONINPROGRESS).",
         0x8024000Bu => "작업이 취소되었습니다 (WU_E_CALL_CANCELLED).",
         0x8024000Eu => "업데이트 정보를 읽을 수 없습니다 (WU_E_XML_INVALID).",
-        0x80240020u => "다른 작업이 진행 중입니다 (WU_E_INTERACTIVE_CALLBACK).",
+        0x80240016u => "다른 설치가 진행 중이거나 재부팅이 필요합니다 (WU_E_INSTALL_NOT_ALLOWED).",
+        0x80240017u => "이 업데이트는 이 PC에 적용되지 않습니다 (WU_E_NOT_APPLICABLE).",
+        0x8024001Eu => "Windows Update 서비스가 중지되었습니다 (WU_E_SERVICE_STOP).",
+        0x80240020u => "다른 작업이 진행 중입니다 (WU_E_WU_DISABLED/INTERACTIVE).",
+        0x80240021u => "작업 시간이 초과되었습니다 (WU_E_TIME_OUT).",
+        0x80240022u => "모든 업데이트가 실패했습니다 (WU_E_ALL_UPDATES_FAILED).",
+        0x80240024u => "설치할 업데이트가 없습니다 (WU_E_NO_UPDATE).",
+        0x80240028u => "WSUS 경유 설치가 아니라 WUA 제거가 허용되지 않습니다 (WU_E_UNINSTALL_NOT_ALLOWED).",
         0x8024002Eu => "Windows Update 서비스가 비활성화되었습니다 (WU_E_WU_DISABLED).",
+        0x80240032u => "검색 조건이 올바르지 않습니다 (WU_E_INVALID_CRITERIA).",
         0x80240034u => "다운로드에 실패했습니다 (WU_E_DOWNLOAD_FAILED).",
         0x80240438u => "Windows Update 서버에 연결할 수 없습니다 (WU_E_PT_HTTP_STATUS_NOT_FOUND).",
-        0x8024402Cu => "프록시/네트워크 오류입니다 (WU_E_PT_WINHTTP_NAME_NOT_RESOLVED).",
+        0x80244010u => "서버 왕복 횟수 제한을 초과했습니다. 잠시 후 다시 시도하세요 (WU_E_PT_EXCEEDED_MAX_SERVER_TRIPS).",
+        0x80244016u => "Windows Update 서버 요청이 잘못되었습니다 (HTTP 400).",
+        0x80244017u => "Windows Update 서버 인증이 필요합니다 (HTTP 401).",
+        0x80244018u => "Windows Update 서버 접근이 거부되었습니다 (HTTP 403).",
+        0x80244019u => "Windows Update 서버에서 요청한 항목을 찾지 못했습니다 (HTTP 404).",
+        0x8024401Bu => "프록시 인증이 필요합니다 (HTTP 407).",
+        0x8024401Cu => "Windows Update 서버 응답 시간이 초과되었습니다 (HTTP 408).",
+        0x8024401Fu => "Windows Update 서버 내부 오류입니다 (HTTP 500).",
+        0x80244021u => "게이트웨이/프록시 오류입니다 (HTTP 502).",
+        0x80244022u => "Windows Update 서비스가 일시적으로 과부하 상태입니다 (HTTP 503).",
+        0x80244023u => "게이트웨이 응답 시간이 초과되었습니다 (HTTP 504).",
+        0x8024402Bu => "Windows Update 서버 응답을 처리하지 못했습니다 (HTTP 상태 매핑 실패).",
+        0x8024402Cu => "프록시/대상 서버 이름을 확인할 수 없습니다 (WU_E_PT_WINHTTP_NAME_NOT_RESOLVED).",
         0x80248007u => "업데이트 메타데이터를 찾을 수 없습니다 (WU_E_DS_NODATA).",
-        0x80070422u => "Windows Update 서비스가 실행 중이 아닙니다 (service disabled).",
-        0x800F0922u => "구성 요소 저장소 오류입니다 (CBS_E_INSTALLERS_FAILED).",
+        0x80248014u => "업데이트 서비스 정보를 찾을 수 없습니다 (WU_E_DS_UNKNOWNSERVICE).",
         0x80070005u => "액세스가 거부되었습니다. 관리자 권한으로 실행하세요.",
-        0x80240028u => "WSUS 경유 설치가 아니라 WUA 제거가 허용되지 않습니다 (WU_E_UNINSTALL_NOT_ALLOWED).",
+        0x80070422u => "Windows Update 서비스가 실행 중이 아닙니다 (service disabled).",
+        0x80072EE2u => "네트워크 연결 시간이 초과되었습니다 (WININET_TIMEOUT).",
+        0x80072EE7u => "서버 주소를 확인할 수 없습니다 (WININET_NAME_NOT_RESOLVED).",
+        0x80072EFEu => "Windows Update 서버에 연결할 수 없습니다 (WININET_CANNOT_CONNECT).",
+        0x80072F8Fu => "시스템 시간이 맞지 않아 보안 연결에 실패했습니다 (WININET_SECURE_FAILURE).",
+        0x800F0922u => "구성 요소 저장소 오류입니다 (CBS_E_INSTALLERS_FAILED).",
         _ => $"알 수 없는 오류 (0x{hresult:X8})",
+    };
+
+    /// <summary>검색 재시도 가치가 있는 일시적 WUA/네트워크 오류인지 판정한다.</summary>
+    internal static bool IsTransientScanHResult(int hresult) => ((uint)hresult) switch
+    {
+        0x80240001u => true, // WU_E_NO_SERVICE
+        0x80240009u => true, // WU_E_OPERATIONINPROGRESS
+        0x80240016u => true, // WU_E_INSTALL_NOT_ALLOWED
+        0x8024001Eu => true, // WU_E_SERVICE_STOP
+        0x80240021u => true, // WU_E_TIME_OUT
+        0x80240438u => true, // HTTP 404 from endpoint
+        0x80244010u => true, // EXCEEDED_MAX_SERVER_TRIPS
+        0x80244017u => true, // HTTP 401
+        0x80244018u => true, // HTTP 403 (transient WSUS/proxy)
+        0x80244019u => true, // HTTP 404
+        0x8024401Bu => true, // HTTP 407
+        0x8024401Cu => true, // HTTP 408
+        0x8024401Fu => true, // HTTP 500
+        0x80244021u => true, // HTTP 502
+        0x80244022u => true, // HTTP 503
+        0x80244023u => true, // HTTP 504
+        0x8024402Bu => true, // not mapped
+        0x8024402Cu => true, // name not resolved
+        0x80072EE2u => true, // timeout
+        0x80072EE7u => true, // DNS
+        0x80072EFEu => true, // cannot connect
+        0x80072F8Fu => false, // clock - retry won't help quickly, but message is useful
+        _ => false,
     };
 
     public void Dispose()

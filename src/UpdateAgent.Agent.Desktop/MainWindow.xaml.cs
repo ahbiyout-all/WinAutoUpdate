@@ -23,12 +23,14 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _startCts;
     private CancellationTokenSource? _controlCts;
     private CancellationTokenSource? _windowsPauseCts;
+    private CancellationTokenSource? _autoLogonCts;
     private int _refreshGeneration;
     private bool _refreshInFlight;
     private bool _refreshPending;
     private bool _startRequestInFlight;
     private bool _controlInFlight;
     private bool _windowsPauseInFlight;
+    private bool _autoLogonInFlight;
     private int _windowsUpdateMaxPauseDays = 35;
     private bool _windowsUpdatePaused;
     private UpdateJobState? _activeJobState;
@@ -59,6 +61,7 @@ public partial class MainWindow : Window
         _startCts?.Cancel();
         _controlCts?.Cancel();
         _windowsPauseCts?.Cancel();
+        _autoLogonCts?.Cancel();
     }
 
     private static Brush CreateBrush(byte r, byte g, byte b)
@@ -140,6 +143,8 @@ public partial class MainWindow : Window
                 windowsPauseAvailable && !_windowsUpdatePaused && !_windowsPauseInFlight;
             WindowsResumeButton.IsEnabled =
                 windowsPauseAvailable && _windowsUpdatePaused && !_windowsPauseInFlight;
+
+            ApplyAutoLogon(status.AutoLogon);
 
             var hasError = !string.IsNullOrWhiteSpace(status.Error);
             ErrorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
@@ -262,6 +267,63 @@ public partial class MainWindow : Window
         }
 
         return string.Join(" · ", parts);
+    }
+
+    /// <summary>
+    /// 서비스가 보고한 자동 로그온 상태를 표시한다. 암호는 어떤 경우에도 화면에 다시 쓰지 않는다.
+    /// </summary>
+    private void ApplyAutoLogon(AutoLogonInfo? autoLogon)
+    {
+        var available = autoLogon is not null;
+        if (autoLogon is not null)
+        {
+            // 계정 정보는 서비스가 기억한 값을 참고용으로 채운다. 사용자가 입력 중이면 덮어쓰지 않는다.
+            if (!string.IsNullOrWhiteSpace(autoLogon.UserName) &&
+                string.IsNullOrWhiteSpace(AutoLogonUserText.Text))
+            {
+                AutoLogonUserText.Text = autoLogon.UserName!;
+            }
+            if (!string.IsNullOrWhiteSpace(autoLogon.Domain) &&
+                string.IsNullOrWhiteSpace(AutoLogonDomainText.Text))
+            {
+                AutoLogonDomainText.Text = autoLogon.Domain!;
+            }
+
+            var parts = new List<string>();
+            if (autoLogon.Configured)
+            {
+                parts.Add($"설정됨 · {autoLogon.Domain}\\{autoLogon.UserName}");
+                if (autoLogon.UpdatedAt is { } updated)
+                    parts.Add($"마지막 설정 {updated.LocalDateTime:MM-dd HH:mm}");
+            }
+            else if (autoLogon.Enabled || autoLogon.HasStoredCredential)
+            {
+                parts.Add("일부 설정만 남아 있음 · 계정과 암호를 다시 저장하세요");
+            }
+            else
+            {
+                parts.Add("설정되지 않음");
+            }
+
+            if (autoLogon.PlaintextPasswordPresent)
+                parts.Add("평문 DefaultPassword 값이 남아 있어 저장 또는 해제로 정리해야 합니다");
+
+            AutoLogonStatusText.Text = string.Join(" · ", parts);
+            AutoLogonHintText.Text =
+                "업데이트 재부팅 후 자동으로 로그인해 남은 작업을 이어갑니다. " +
+                "암호는 Winlogon LSA 비밀과 DPAPI로만 저장되고 이 화면에 다시 표시되지 않습니다. " +
+                "업데이트 작업이 끝나면 자동으로 해제됩니다.";
+        }
+        else
+        {
+            AutoLogonStatusText.Text = "확인할 수 없음";
+            AutoLogonHintText.Text = "서비스가 실행 중일 때 Windows 자동 로그온을 설정할 수 있습니다.";
+        }
+
+        var hasConfiguration = autoLogon is
+            { Enabled: true } or { HasStoredCredential: true } or { PlaintextPasswordPresent: true };
+        AutoLogonSaveButton.IsEnabled = available && !_autoLogonInFlight;
+        AutoLogonClearButton.IsEnabled = available && hasConfiguration && !_autoLogonInFlight;
     }
 
     /// <summary>옵션 버튼: 업데이트를 시작하지 않고 다음 시작에 쓸 옵션만 저장한다.</summary>
@@ -493,6 +555,137 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>상태 앱에서 입력한 Windows 계정/암호로 자동 로그온을 설정한다.</summary>
+    private async Task ConfigureAutoLogonAsync()
+    {
+        if (_autoLogonInFlight || _closing) return;
+
+        var userName = AutoLogonUserText.Text.Trim();
+        var domain = AutoLogonDomainText.Text.Trim();
+        var password = AutoLogonPassword.Password;
+        if (userName.Length == 0)
+        {
+            MessageBox.Show("자동 로그온에 사용할 Windows 사용자 이름을 입력하세요.",
+                "Windows 자동 로그온", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (password.Length == 0)
+        {
+            MessageBox.Show("Windows 계정 암호를 입력하세요.",
+                "Windows 자동 로그온", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var answer = MessageBox.Show(
+            $"{Environment.MachineName}\\{userName} 계정으로 다음 Windows 부팅부터 자동 로그온되게 설정할까요?\n\n" +
+            "· 암호는 이 PC의 Winlogon LSA 비밀과 DPAPI 보호 파일에만 저장됩니다.\n" +
+            "· 화면에는 암호를 다시 표시하지 않습니다.\n" +
+            "· 업데이트 작업이 완료/실패/취소되면 자동으로 해제됩니다.\n\n" +
+            "Windows 계정 암호가 맞는지 확인하세요. 틀리면 다음 부팅 로그온이 실패합니다.",
+            "Windows 자동 로그온",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes || _closing) return;
+
+        _autoLogonInFlight = true;
+        AutoLogonSaveButton.IsEnabled = false;
+        AutoLogonClearButton.IsEnabled = false;
+        _autoLogonCts = new CancellationTokenSource();
+        try
+        {
+            var response = await _updateClient
+                .ConfigureAutoLogonAsync(userName, domain, password, _autoLogonCts.Token)
+                .ConfigureAwait(true);
+            if (_closing) return;
+
+            MessageBox.Show(
+                response.Message + (response.Success
+                    ? "\n\n다음 Windows 부팅부터 적용됩니다. 업데이트가 끝나면 자동으로 해제됩니다."
+                    : string.Empty),
+                response.Success ? "Windows 자동 로그온" : "Windows 자동 로그온 실패",
+                MessageBoxButton.OK,
+                response.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+            // 창을 닫으면서 취소한 요청은 결과 창을 띄우지 않는다.
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                MessageBox.Show(
+                    "Windows 자동 로그온을 설정하지 못했습니다.\n\n" + ex.Message,
+                    "Windows 자동 로그온 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            // 성공/실패와 무관하게 화면에 남은 암호를 지운다.
+            AutoLogonPassword.Clear();
+            _autoLogonCts?.Dispose();
+            _autoLogonCts = null;
+            _autoLogonInFlight = false;
+            if (!_closing) await RefreshAsync().ConfigureAwait(true);
+        }
+    }
+
+    /// <summary>Windows 자동 로그온과 저장된 자격 증명을 해제한다.</summary>
+    private async Task ClearAutoLogonSettingsAsync()
+    {
+        if (_autoLogonInFlight || _closing) return;
+
+        var answer = MessageBox.Show(
+            "Windows 자동 로그온 설정과 저장된 계정 암호를 모두 삭제할까요?\n\n" +
+            "다음 부팅부터 자동 로그온되지 않으며, 남은 업데이트가 있으면 수동으로 로그인해야 합니다.",
+            "Windows 자동 로그온 해제",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes || _closing) return;
+
+        _autoLogonInFlight = true;
+        AutoLogonSaveButton.IsEnabled = false;
+        AutoLogonClearButton.IsEnabled = false;
+        _autoLogonCts = new CancellationTokenSource();
+        try
+        {
+            var response = await _updateClient
+                .ClearAutoLogonAsync(_autoLogonCts.Token)
+                .ConfigureAwait(true);
+            if (_closing) return;
+
+            MessageBox.Show(
+                response.Message,
+                response.Success ? "Windows 자동 로그온 해제" : "Windows 자동 로그온 해제 실패",
+                MessageBoxButton.OK,
+                response.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_closing)
+            {
+                MessageBox.Show(
+                    "Windows 자동 로그온을 해제하지 못했습니다.\n\n" + ex.Message,
+                    "Windows 자동 로그온 해제 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+        }
+        finally
+        {
+            AutoLogonPassword.Clear();
+            _autoLogonCts?.Dispose();
+            _autoLogonCts = null;
+            _autoLogonInFlight = false;
+            if (!_closing) await RefreshAsync().ConfigureAwait(true);
+        }
+    }
+
     /// <summary>Windows 자체 업데이트 일시중지/재개. UpdateAgent 작업 제어와 별개다.</summary>
     private async Task ControlWindowsUpdateAsync(bool resume)
     {
@@ -567,6 +760,12 @@ public partial class MainWindow : Window
 
     private void WindowsResumeButton_Click(object sender, RoutedEventArgs e) =>
         _ = ControlWindowsUpdateAsync(resume: true);
+
+    private void AutoLogonSaveButton_Click(object sender, RoutedEventArgs e) =>
+        _ = ConfigureAutoLogonAsync();
+
+    private void AutoLogonClearButton_Click(object sender, RoutedEventArgs e) =>
+        _ = ClearAutoLogonSettingsAsync();
 
     private void PauseResumeButton_Click(object sender, RoutedEventArgs e) => _ = ControlJobAsync(cancel: false);
 

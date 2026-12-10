@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using UpdateAgent.Guards;
 using UpdateAgent.Core.Maestro;
 using UpdateAgent.Core.Policy;
@@ -672,17 +672,22 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                             cancellationToken);
                         break;
                     }
-                    catch (WuaException ex) when (scanAttempt < 2)
+                    catch (WuaException ex) when (scanAttempt < 2 && IsRetryableScanError(ex))
                     {
-                        // 재부팅 직후처럼 WU가 아직 준비되지 않았을 때의 일시 오류는
-                        // 작업 전체를 실패로 만들지 않고 잠시 뒤 다시 검색한다.
-                        _logger.LogWarning(ex, "업데이트 검색 실패({Attempt}회차). 재시도합니다.", scanAttempt + 1);
+                        // Microsoft WUA 네트워크/서비스 오류는 일시적인 경우가 많다.
+                        // 재부팅 직후처럼 WU가 아직 준비되지 않았을 때도 작업 전체를 실패로 만들지 않고 다시 검색한다.
+                        _logger.LogWarning(ex,
+                            "업데이트 검색 실패({Attempt}회차, {HResult}). 재시도합니다: {Message}",
+                            scanAttempt + 1,
+                            ex.HResultHex,
+                            ex.Message);
                         await WaitForResumeAsync(context, cancellationToken);
                         await Task.Delay(TimeSpan.FromSeconds(scanAttempt == 0 ? 5 : 15), cancellationToken);
                     }
                     catch (WuaException ex)
                     {
-                        throw new JobFailureException($"업데이트 검색 실패: {ex.Message}");
+                        throw new JobFailureException(
+                            $"업데이트 검색 실패 ({ex.HResultHex}): {ex.Message}");
                     }
                 }
 
@@ -1229,6 +1234,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             }
         }
     }
+
+    /// <summary>WUA 검색 오류 중 재시도해도 회복될 수 있는 일시 오류만 골라낸다.</summary>
+    internal static bool IsRetryableScanError(WuaException ex) =>
+        WuaClient.IsTransientScanHResult(ex.WuaHResult);
 
     private static string BuildCompletionMessage(JobContext context)
     {

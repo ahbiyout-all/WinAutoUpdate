@@ -86,6 +86,17 @@ public sealed record CommandRequest
     public JsonElement? Payload { get; init; }
 }
 
+/// <summary>
+/// 교사 PC에서 Windows 자동 로그온 계정/암호를 입력받아 에이전트로 한 번만 전달한다.
+/// 서버는 암호를 평문으로 저장하지 않고 DPAPI 보호 payload로 배달 전까지만 보관한다.
+/// </summary>
+public sealed record ConfigureAutoLogonRequest
+{
+    public string? UserName { get; init; }
+    public string? Domain { get; init; }
+    public string? Password { get; init; }
+}
+
 public sealed record RebootRequest
 {
     public int DelaySeconds { get; init; } = 60;

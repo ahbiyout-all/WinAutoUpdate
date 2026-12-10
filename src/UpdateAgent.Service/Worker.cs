@@ -6,6 +6,7 @@ using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Sessions;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
+using UpdateAgent.Core.Windows.AutoLogon;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Service.Commands;
 using UpdateAgent.Service.Comms;
@@ -38,11 +39,13 @@ public sealed class Worker : BackgroundService
     private readonly SessionWatcherService _sessionWatcher;
     private readonly LabManagerClient _labManager;
     private readonly CommandExecutor _commands;
+    private readonly AutoLogonService? _autoLogon;
     private readonly IOptionsMonitor<AgentOptions> _options;
     private readonly ILogger<Worker> _logger;
 
     private DateTimeOffset? _firstSeen;
     private int _checkInRequested;
+    private int _autoLogonClearGate;
     private volatile CancellationTokenSource? _pollDelayCts;
 
     public Worker(
@@ -59,7 +62,8 @@ public sealed class Worker : BackgroundService
         LabManagerClient labManager,
         CommandExecutor commands,
         IOptionsMonitor<AgentOptions> options,
-        ILogger<Worker> logger)
+        ILogger<Worker> logger,
+        AutoLogonService? autoLogon = null)
     {
         _runner = runner;
         _wua = wua;
@@ -73,10 +77,10 @@ public sealed class Worker : BackgroundService
         _sessionWatcher = sessionWatcher;
         _labManager = labManager;
         _commands = commands;
+        _autoLogon = autoLogon;
         _options = options;
         _logger = logger;
     }
-
     /// <summary>
     /// 체크인 루프가 사용하는 지연. 실패 횟수에 따라 백오프를 적용하고 상한을 지킨다.
     /// </summary>
@@ -149,6 +153,7 @@ public sealed class Worker : BackgroundService
         _localControlPipe.RequestSucceeded += OnLocalControlRequestSucceeded;
         _localControlPipe.Start();
         _commands.ResultsReady += OnCommandResultsReady;
+        _runner.ProgressChanged += OnJobProgressChanged;
 
         try
         {
@@ -169,6 +174,8 @@ public sealed class Worker : BackgroundService
                 if (resumed is not null)
                 {
                     _logger.LogInformation("남아 있는 작업을 재개했습니다: {JobId} ({State})", resumed.JobId, resumed.State);
+                    // 이전 실행에서 작업이 끝난 뒤 서비스가 정지해 자동 로그온이 남아 있을 수 있다.
+                    if (resumed.IsTerminal) await ClearAutoLogonAfterJobAsync(resumed);
                 }
             }
             catch (Exception ex)
@@ -220,6 +227,7 @@ public sealed class Worker : BackgroundService
             _overlayPipe.ClientConnected -= OnOverlayClientConnected;
             _localControlPipe.RequestSucceeded -= OnLocalControlRequestSucceeded;
             _commands.ResultsReady -= OnCommandResultsReady;
+            _runner.ProgressChanged -= OnJobProgressChanged;
 
             try
             {
@@ -230,6 +238,55 @@ public sealed class Worker : BackgroundService
                 // ignore
             }
         }
+    }
+
+    /// <summary>
+    /// 작업이 종료(완료/실패/취소) 상태가 되면 자동 로그온을 해제한다.
+    /// 재부팅 전(PendingReboot/Rebooting)에는 해제하지 않아 무인 재개가 유지된다.
+    /// </summary>
+    private void OnJobProgressChanged(object? sender, JobDetail detail)
+    {
+        if (!detail.Summary.IsTerminal) return;
+        _ = ClearAutoLogonAfterJobAsync(detail.Summary);
+    }
+
+    private Task ClearAutoLogonAfterJobAsync(JobSummary summary)
+    {
+        // 이벤트가 여러 번 와도 한 번만 시도한다.
+        if (Interlocked.CompareExchange(ref _autoLogonClearGate, 1, 0) != 0) return Task.CompletedTask;
+        try
+        {
+            if (_autoLogon is null) return Task.CompletedTask;
+            var status = _autoLogon.GetStatus();
+            // 완전히 구성된 경우뿐 아니라 일부만 남은 경우/평문 값이 남은 경우도 정리한다.
+            if (!status.Enabled && !status.HasStoredCredential && !status.PlaintextPasswordPresent)
+            {
+                return Task.CompletedTask;
+            }
+
+            var result = _autoLogon.Clear();
+            if (result.Success)
+            {
+                _logger.LogInformation(
+                    "작업 종료({State}) 후 Windows 자동 로그온을 해제했습니다: {JobId}",
+                    summary.State, summary.JobId);
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "작업 종료 후 Windows 자동 로그온을 해제하지 못했습니다: {JobId}", summary.JobId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "작업 종료 후 Windows 자동 로그온 해제 실패");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _autoLogonClearGate, 0);
+        }
+
+        return Task.CompletedTask;
     }
 
     private async Task CheckInAsync(CancellationToken cancellationToken)
@@ -451,6 +508,7 @@ public sealed class Worker : BackgroundService
             RebootPendingProbeFailed = rebootProbe.ProbeFailed,
             WindowsUpdatePausedUntil = WindowsUpdatePause.GetPausedUntil(),
             WindowsUpdateMaxPauseDays = WindowsUpdatePause.GetMaxPauseDays(osForPause),
+            AutoLogon = _autoLogon?.GetStatus(),
             Maestro = maestro,
             InstalledUpdates = installedSnapshot is null
                 ? null

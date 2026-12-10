@@ -631,6 +631,89 @@ app.MapPost("/api/admin/agents/{agentId}/windows-update/resume", async (
     return Results.Ok(command);
 });
 
+// Windows 부팅 자동 로그온. 암호는 이 응답/감사/명령 목록에 남기지 않고,
+// DPAPI로 보호해 배달 직전에만 복호화한다. 에이전트는 LSA 비밀과 DPAPI 파일에만 저장한다.
+app.MapPost("/api/admin/agents/{agentId}/auto-logon/configure", async (
+    string agentId,
+    ConfigureAutoLogonRequest request,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.ConfigureAutoLogon))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 Windows 자동 로그온을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    var userName = (request?.UserName ?? "").Trim();
+    var domain = (request?.Domain ?? "").Trim();
+    var password = request?.Password ?? "";
+    if (userName.Length == 0 || userName.Length > 256)
+    {
+        return Results.BadRequest(new { error = "Windows 사용자 이름을 1~256자로 입력하세요." });
+    }
+    if (domain.Length > 256)
+    {
+        return Results.BadRequest(new { error = "도메인 이름이 너무 깁니다." });
+    }
+    if (password.Length is 0 or > 256 ||
+        password.IndexOfAny(['\0', '\r', '\n']) >= 0)
+    {
+        return Results.BadRequest(new { error = "Windows 암호를 1~256자로 입력하세요." });
+    }
+
+    // 명령 자체에는 암호를 싣지 않고, DPAPI 보호 payload는 배달 전까지만 보관한다.
+    var payload = UpdateAgentJson.Serialize(new AutoLogonCommandPayload
+    {
+        UserName = userName,
+        Domain = domain.Length == 0 ? null : domain,
+        Password = password,
+    });
+    var command = NewCommand(agentId, CommandType.ConfigureAutoLogon, "{}");
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "auto-logon-configure", agent.Agent.MachineName,
+        $"Windows 자동 로그온 설정 요청: {(domain.Length == 0 ? agent.Agent.MachineName : domain)}\\{userName}",
+        cancellationToken,
+        supersedeTypes: [CommandType.ConfigureAutoLogon, CommandType.ClearAutoLogon],
+        supersedeMessage: "새 Windows 자동 로그온 명령으로 대체됨",
+        secretPayload: payload);
+
+    return Results.Ok(command);
+});
+
+app.MapPost("/api/admin/agents/{agentId}/auto-logon/clear", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    if (!CommandCapabilities.Supports(agent.Agent, CommandType.ClearAutoLogon))
+    {
+        return Results.Conflict(new
+        {
+            error = "이 에이전트는 Windows 자동 로그온 해제를 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    var command = NewCommand(agentId, CommandType.ClearAutoLogon, "{}");
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "auto-logon-clear", agent.Agent.MachineName,
+        "Windows 자동 로그온 해제 요청",
+        cancellationToken,
+        supersedeTypes: [CommandType.ConfigureAutoLogon, CommandType.ClearAutoLogon],
+        supersedeMessage: "새 Windows 자동 로그온 명령으로 대체됨");
+    return Results.Ok(command);
+});
+
 app.MapGet("/api/admin/agents/{agentId}", async (
     string agentId,
     LabStore labStore,
@@ -669,6 +752,15 @@ app.MapPost("/api/admin/agents/{agentId}/commands", async (
         return Results.Conflict(new
         {
             error = "이 에이전트는 해당 명령을 지원하지 않습니다. 에이전트 업데이트가 필요합니다.",
+        });
+    }
+
+    // 자동 로그온 암호가 일반 명령 테이블/목록에 평문으로 저장되지 않게 전용 API만 허용한다.
+    if (request.Type == CommandType.ConfigureAutoLogon)
+    {
+        return Results.BadRequest(new
+        {
+            error = "Windows 자동 로그온 설정은 /auto-logon/configure API를 사용하세요.",
         });
     }
 

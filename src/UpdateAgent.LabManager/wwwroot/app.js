@@ -18,6 +18,7 @@ let agentPolicies = {};
 let startCapability = null;
 let agentPolicyCapability = null;
 let agentPolicyTargetId = null;
+let autoLogonTargetId = null;
 let savedPolicySelection = { withOverride: 0, total: 0 };
 let installedAgent = null;
 let installedSnapshot = null;
@@ -626,8 +627,15 @@ function renderAgents() {
     const wuPauseChip = wuPaused
       ? ` ${chip(`WU 일시중지 ~${formatDate(pausedUntil)}`, 'purple')}`
       : '';
+    const autoLogon = telemetry.autoLogon;
+    const autoLogonChip = autoLogon?.configured
+      ? ` ${chip('자동 로그온', 'purple')}`
+      : autoLogon?.plaintextPasswordPresent
+        ? ` ${chip('평문 암호', 'red')}`
+        : '';
     stateCell.innerHTML = chip(label, tone) +
       (telemetry.userLoggedOn ? ` ${chip('사용자 로그온', 'amber')}` : '') + wuChip + wuPauseChip +
+      autoLogonChip +
       `<div class="small">${integrityChips(record)}</div>`;
     tr.appendChild(stateCell);
 
@@ -686,6 +694,7 @@ function renderAgents() {
     actionCell.appendChild(actionButton(
       wuPaused ? 'WU 재개' : 'WU 일시중지',
       () => wuPaused ? resumeWindowsUpdate(record) : pauseWindowsUpdate(record)));
+    actionCell.appendChild(actionButton('자동 로그온', () => openAutoLogonDialog(record)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
     actionCell.appendChild(actionButton('해제', () => unlockAgent(agent)));
@@ -948,6 +957,99 @@ async function resumeWindowsUpdate(record) {
   });
   toast(`${agent.machineName}: Windows 업데이트 재개 명령을 보냈습니다.`, 'success');
   await refresh();
+}
+
+// ---------------- Windows 자동 로그온 ----------------
+
+function autoLogonStatusHtml(info) {
+  if (!info) return '<span class="muted">에이전트 상태 없음</span>';
+  const parts = [];
+  if (info.configured) {
+    parts.push(`<span class="strong">${escapeHtml(`${info.domain || ''}\\${info.userName || ''}`)}</span> 설정됨`);
+  } else if (info.enabled || info.hasStoredCredential) {
+    parts.push('일부 설정만 남아 있음 · 계정과 암호를 다시 전송하세요');
+  } else {
+    parts.push('설정되지 않음');
+  }
+  if (info.plaintextPasswordPresent) {
+    parts.push(chip('평문 DefaultPassword 남음', 'red'));
+  }
+  return parts.join(' · ');
+}
+
+function openAutoLogonDialog(record) {
+  const agent = record.agent;
+  const info = record.telemetry?.autoLogon;
+  autoLogonTargetId = agent.agentId;
+  $('#autologon-pc').textContent = agent.machineName || agent.agentId;
+  $('#autologon-status').innerHTML = autoLogonStatusHtml(info);
+  $('#autologon-hint').textContent = info?.configured
+    ? '계정을 바꾸려면 사용자 이름과 암호를 입력해 설정 전송을 누르세요. 해제는 아래 해제 버튼을 사용합니다.'
+    : '로컬 계정의 사용자 이름과 암호를 입력하세요. 도메인을 비우면 이 PC 이름을 사용합니다.';
+  $('#autologon-user').value = info?.userName || '';
+  $('#autologon-domain').value = info?.domain || '';
+  $('#autologon-password').value = '';
+  $('#autologon-modal').classList.remove('hidden');
+  $('#autologon-user').focus();
+}
+
+async function submitAutoLogon() {
+  if (!autoLogonTargetId) return;
+  const userName = $('#autologon-user').value.trim();
+  const domain = $('#autologon-domain').value.trim();
+  const password = $('#autologon-password').value;
+  if (!userName) {
+    toast('Windows 사용자 이름을 입력하세요.', 'error');
+    return;
+  }
+  if (!password) {
+    toast('Windows 계정 암호를 입력하세요.', 'error');
+    return;
+  }
+  if (!confirm(
+    `${$('#autologon-pc').textContent} PC를 다음 Windows 부팅부터 자동 로그온되게 설정할까요?\n\n` +
+    '· 암호는 학생 PC로 한 번만 전달되며 이 서버 DB에는 평문으로 저장되지 않습니다.\n' +
+    '· Windows 계정 암호가 맞는지 확인하세요. 틀리면 다음 부팅 로그온이 실패합니다.\n' +
+    '· 업데이트 작업이 끝나면 자동으로 해제됩니다.')) return;
+
+  const button = $('#autologon-save');
+  button.disabled = true;
+  try {
+    await api(`/api/admin/agents/${encodeURIComponent(autoLogonTargetId)}/auto-logon/configure`, {
+      method: 'POST',
+      body: JSON.stringify({ userName, domain, password }),
+    });
+    $('#autologon-password').value = '';
+    $('#autologon-modal').classList.add('hidden');
+    toast('Windows 자동 로그온 설정 명령을 보냈습니다. 에이전트 체크인 후 적용됩니다.', 'success');
+    await refresh();
+  } finally {
+    $('#autologon-password').value = '';
+    button.disabled = false;
+  }
+}
+
+async function clearAutoLogon() {
+  if (!autoLogonTargetId) return;
+  if (!confirm(
+    `${$('#autologon-pc').textContent} PC의 Windows 자동 로그온을 해제할까요?\n\n` +
+    '· Winlogon 자동 로그온 설정, LSA 비밀, 저장된 자격 증명을 모두 삭제합니다.\n' +
+    '· 다음 부팅부터 자동 로그온되지 않습니다.')) return;
+
+  const button = $('#autologon-clear');
+  button.disabled = true;
+  try {
+    await api(`/api/admin/agents/${encodeURIComponent(autoLogonTargetId)}/auto-logon/clear`, {
+      method: 'POST',
+    });
+    $('#autologon-password').value = '';
+    $('#autologon-modal').classList.add('hidden');
+    toast('Windows 자동 로그온 해제 명령을 보냈습니다. 에이전트 체크인 후 적용됩니다.', 'success');
+    await refresh();
+  } finally {
+    $('#autologon-password').value = '';
+    button.disabled = false;
+  }
 }
 
 async function rebootAgent(agent) {
@@ -1808,6 +1910,28 @@ function wireEvents() {
   $('#ap-cancel').addEventListener('click', () => $('#agent-policy-modal').classList.add('hidden'));
   $('#ap-save').addEventListener('click', saveAgentPolicy);
   $('#ap-reset').addEventListener('click', resetAgentPolicy);
+  $('#autologon-close')?.addEventListener('click', () => {
+    $('#autologon-password').value = '';
+    $('#autologon-modal').classList.add('hidden');
+  });
+  $('#autologon-cancel')?.addEventListener('click', () => {
+    $('#autologon-password').value = '';
+    $('#autologon-modal').classList.add('hidden');
+  });
+  $('#autologon-save')?.addEventListener('click', async () => {
+    try { await submitAutoLogon(); }
+    catch (error) { toast(error.message || '자동 로그온 설정에 실패했습니다.', 'error'); }
+  });
+  $('#autologon-clear')?.addEventListener('click', async () => {
+    try { await clearAutoLogon(); }
+    catch (error) { toast(error.message || '자동 로그온 해제에 실패했습니다.', 'error'); }
+  });
+  $('#autologon-modal')?.addEventListener('click', (event) => {
+    if (event.target === $('#autologon-modal')) {
+      $('#autologon-password').value = '';
+      $('#autologon-modal').classList.add('hidden');
+    }
+  });
   $('#detail-close').addEventListener('click', () => {
     $('#detail-modal').classList.add('hidden');
     openJobId = null;
