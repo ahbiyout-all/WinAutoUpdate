@@ -95,6 +95,12 @@ public sealed record ConfigureAutoLogonRequest
     public string? UserName { get; init; }
     public string? Domain { get; init; }
     public string? Password { get; init; }
+
+    /// <summary>
+    /// 이미 자동 로그온이 설정된 PC에서 계정이 같으면 암호 입력을 생략한다.
+    /// 계정이 다르거나 아직 설정되지 않은 PC에는 여전히 암호가 필요하다.
+    /// </summary>
+    public bool SkipIfConfigured { get; init; }
 }
 
 public sealed record RebootRequest

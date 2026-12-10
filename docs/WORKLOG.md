@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-10 v0.1.88 — 이미 설정된 자동 로그온의 암호 재요구 제외
+
+### 변경 내용
+
+- 교사 대시보드 자동 로그온 창에 **자동로그인 설정됨 암호요구 제외** 옵션(기본 켜짐)을 추가했습니다.
+  마지막 체크인 기준으로 이미 자동 로그온이 설정된 PC에서 계정이 같으면 암호를 비워 두고
+  현재 구성을 유지할 수 있으며, 서버는 새 명령을 만들지 않고 감사 로그에 계정만 남깁니다.
+- 계정이 다르거나 아직 자동 로그온이 설정되지 않은 PC는 기존과 같이 Windows 암호를 요구합니다.
+  저장된 암호를 재사용하지 않으므로 계정 변경 시 새 암호가 필요합니다.
+- 학생 PC 상태 창의 **Windows 자동 로그온**도 같은 규칙을 적용해, 이미 설정된 계정과 같으면
+  암호 입력 없이 현재 구성을 유지합니다.
+- 서버 검증 로직을 `AutoLogonRequestPolicy`로 분리하고, 계정 비교 규칙을
+  `AutoLogonAccount.MatchesConfigured`로 공유해 회귀 테스트를 추가했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release --no-build`: **774개 통과**, 실패 0, 건너뜀 0.
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 통과.
+- 실제 WPF 클릭 흐름과 Winlogon/LSA 재부팅 로그온은 이 환경에서 확인하지 못했습니다.
+
+---
+
 ## 2026-12-10 v0.1.87 — WUA 오류 문구와 자동 로그온 상태 판정 보정
 
 ### 변경 내용

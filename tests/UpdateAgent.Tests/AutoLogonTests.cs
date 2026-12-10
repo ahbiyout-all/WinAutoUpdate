@@ -47,6 +47,68 @@ public sealed class AutoLogonTests
             userName, domain, "PC-01", out _, out _, out _));
     }
 
+    [Theory]
+    [InlineData("student", null, "PC-01", true)]
+    [InlineData(@"PC-01\student", null, "PC-01", true)]
+    [InlineData(@".\student", null, "PC-01", true)]
+    [InlineData("STUDENT", "pc-01", "PC-01", true)]
+    [InlineData("other", null, "PC-01", false)]
+    [InlineData("student", "OTHER", "PC-01", false)]
+    [InlineData("student@example.com", null, "PC-01", false)]
+    [InlineData(@"PC-02\student", null, "PC-01", false)]
+    public void AccountMatchesConfigured_ComparesLocalAccount(
+        string userName, string? domain, string machineName, bool expected)
+    {
+        var info = new AutoLogonInfo
+        {
+            Configured = true,
+            Enabled = true,
+            UserName = "student",
+            Domain = "PC-01",
+            HasStoredCredential = true,
+        };
+
+        Assert.Equal(
+            expected,
+            AutoLogonAccount.MatchesConfigured(info, userName, domain, machineName));
+    }
+
+    [Fact]
+    public void AccountMatchesConfigured_RequiresConfiguredStatus()
+    {
+        var info = new AutoLogonInfo { UserName = "student", Domain = "PC-01" };
+
+        Assert.False(AutoLogonAccount.MatchesConfigured(info, "student", null, "PC-01"));
+        Assert.False(AutoLogonAccount.MatchesConfigured(null, "student", null, "PC-01"));
+    }
+
+    [Fact]
+    public void RequestPolicy_SkipsPasswordOnlyForMatchingConfiguredAccount()
+    {
+        var info = new AutoLogonInfo
+        {
+            Configured = true,
+            Enabled = true,
+            UserName = "student",
+            Domain = "PC-01",
+            HasStoredCredential = true,
+        };
+
+        Assert.Null(AutoLogonRequestPolicy.GetPasswordError(
+            "", skipIfConfigured: true, info, "student", null, "PC-01"));
+        Assert.Null(AutoLogonRequestPolicy.GetPasswordError(
+            TestSecret, skipIfConfigured: false, info, "student", null, "PC-01"));
+
+        Assert.NotNull(AutoLogonRequestPolicy.GetPasswordError(
+            "", skipIfConfigured: false, info, "student", null, "PC-01"));
+        Assert.NotNull(AutoLogonRequestPolicy.GetPasswordError(
+            "", skipIfConfigured: true, current: null, "student", null, "PC-01"));
+        Assert.NotNull(AutoLogonRequestPolicy.GetPasswordError(
+            "", skipIfConfigured: true, info, "other", null, "PC-01"));
+        Assert.NotNull(AutoLogonRequestPolicy.GetPasswordError(
+            "", skipIfConfigured: true, info, "student", "OTHER", "PC-01"));
+    }
+
     [Fact]
     public void Configure_AppliesRegistryAndStoresSecret()
     {

@@ -289,9 +289,14 @@
           <input id="autologon-domain" class="text-input" autocomplete="off" spellcheck="false" />
         </label>
         <label class="field">
-          <span>Windows 암호</span>
+          <span id="autologon-password-label">Windows 암호</span>
           <input id="autologon-password" type="password" class="text-input" autocomplete="new-password" />
         </label>
+        <label class="check-line save-policy-line">
+          <input type="checkbox" id="autologon-skip-if-configured" checked />
+          <span>자동로그인 설정됨 암호요구 제외</span>
+        </label>
+        <div id="autologon-skip-hint" class="muted small"></div>
         <p class="muted small">
           암호는 이 교사 PC에 저장되지 않고 학생 PC로 한 번만 전달됩니다.
           에이전트는 Winlogon LSA 비밀과 DPAPI 보호 파일에만 저장하며 화면에 다시 표시하지 않습니다.

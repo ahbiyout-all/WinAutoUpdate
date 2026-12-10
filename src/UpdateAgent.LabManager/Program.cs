@@ -653,6 +653,7 @@ app.MapPost("/api/admin/agents/{agentId}/auto-logon/configure", async (
     var userName = (request?.UserName ?? "").Trim();
     var domain = (request?.Domain ?? "").Trim();
     var password = request?.Password ?? "";
+    var skipIfConfigured = request?.SkipIfConfigured == true;
     if (userName.Length == 0 || userName.Length > 256)
     {
         return Results.BadRequest(new { error = "Windows 사용자 이름을 1~256자로 입력하세요." });
@@ -661,10 +662,38 @@ app.MapPost("/api/admin/agents/{agentId}/auto-logon/configure", async (
     {
         return Results.BadRequest(new { error = "도메인 이름이 너무 깁니다." });
     }
-    if (password.Length is 0 or > 256 ||
+    if (password.Length > 256 ||
         password.IndexOfAny(['\0', '\r', '\n']) >= 0)
     {
         return Results.BadRequest(new { error = "Windows 암호를 1~256자로 입력하세요." });
+    }
+    var passwordError = AutoLogonRequestPolicy.GetPasswordError(
+        password,
+        skipIfConfigured,
+        agent.Telemetry.AutoLogon,
+        userName,
+        domain,
+        agent.Agent.MachineName);
+    if (passwordError is not null)
+    {
+        return Results.BadRequest(new { error = passwordError });
+    }
+    if (password.Length == 0)
+    {
+        // "자동로그인 설정됨 암호요구 제외" 옵션: 마지막 체크인 기준으로 이미 구성됐고
+        // 계정까지 같으면 새 명령을 보내지 않고 현재 구성을 그대로 유지한다.
+        // 계정이 다르면 기존 암호를 재사용할 수 없으므로 위 정책에서 거부한다.
+        var current = agent.Telemetry.AutoLogon!;
+        await labStore.AddAuditAsync(
+            "teacher", "auto-logon-skip", agent.Agent.MachineName,
+            $"이미 설정된 Windows 자동 로그온 유지(암호 요구 제외): " +
+            $"{current.Domain ?? agent.Agent.MachineName}\\{current.UserName}",
+            cancellationToken);
+        return Results.Ok(new
+        {
+            skipped = true,
+            message = "이미 Windows 자동 로그온이 설정되어 있어 암호를 요구하지 않았습니다.",
+        });
     }
 
     // 명령 자체에는 암호를 싣지 않고, DPAPI 보호 payload는 배달 전까지만 보관한다.

@@ -19,6 +19,8 @@ let startCapability = null;
 let agentPolicyCapability = null;
 let agentPolicyTargetId = null;
 let autoLogonTargetId = null;
+let autoLogonStatus = null;
+let autoLogonMachineName = '';
 let savedPolicySelection = { withOverride: 0, total: 0 };
 let installedAgent = null;
 let installedSnapshot = null;
@@ -37,6 +39,7 @@ const OS_GROUPS = [
 // 필터 URL에는 허용 목록의 식별자만 실을 수 있다. 비밀 키와 값은 어떤 경로로도 포함하지 않는다.
 const FILTER_VALUE_MAX = 64;
 const SENSITIVE_KEY_PATTERN = /(?:token|secret|password|passwd|pwd|api[-_]?key|auth|credential|session)/i;
+const AUTO_LOGON_SKIP_KEY = 'updateagent.autologon.skip-if-configured';
 const DASHBOARD_OS_IDS = new Set(['all', ...OS_GROUPS.map((group) => group.id)]);
 const UNKNOWN_FILTER_NOTICE = '필터 값 확인 불가: 알 수 없는 값은 무시하고 전체로 표시합니다.';
 
@@ -977,18 +980,84 @@ function autoLogonStatusHtml(info) {
   return parts.join(' · ');
 }
 
+function readAutoLogonSkipPreference() {
+  try {
+    return localStorage.getItem(AUTO_LOGON_SKIP_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function saveAutoLogonSkipPreference(value) {
+  try {
+    localStorage.setItem(AUTO_LOGON_SKIP_KEY, value ? 'true' : 'false');
+  } catch {
+    // 저장이 막힌 브라우저에서는 현재 화면의 선택만 적용한다.
+  }
+}
+
+function autoLogonAccountMatches(info, userName, domain, machineName) {
+  if (info?.configured !== true) return false;
+  const rawUser = String(userName || '').trim();
+  if (!rawUser || rawUser.includes('@')) return false;
+
+  const separator = rawUser.indexOf('\\');
+  const embeddedDomain = separator >= 0 ? rawUser.slice(0, separator).trim() : '';
+  const user = (separator >= 0 ? rawUser.slice(separator + 1) : rawUser).trim();
+  if (!user || user.includes('\\')) return false;
+
+  let desiredDomain = String(domain || '').trim();
+  if (!desiredDomain || desiredDomain === '.') {
+    desiredDomain = String(machineName || '').trim();
+  }
+  if (!desiredDomain) return false;
+  if (embeddedDomain && embeddedDomain !== '.' &&
+      embeddedDomain.toLowerCase() !== desiredDomain.toLowerCase()) return false;
+
+  return String(info.userName || '').trim().toLowerCase() === user.toLowerCase() &&
+    String(info.domain || '').trim().toLowerCase() === desiredDomain.toLowerCase();
+}
+
+function updateAutoLogonSkipUi() {
+  const checkbox = $('#autologon-skip-if-configured');
+  const hint = $('#autologon-skip-hint');
+  const label = $('#autologon-password-label');
+  if (!checkbox) return;
+
+  const configured = autoLogonStatus?.configured === true;
+  checkbox.disabled = !configured;
+  if (!configured) {
+    if (hint) hint.textContent = '아직 Windows 자동 로그온이 설정되지 않아 Windows 암호가 필요합니다.';
+    if (label) label.textContent = 'Windows 암호';
+  } else if (checkbox.checked) {
+    if (hint) {
+      hint.textContent =
+        '마지막 체크인 기준으로 이미 설정되어 있습니다. 계정이 같으면 암호 없이 유지할 수 있습니다.';
+    }
+    if (label) label.textContent = 'Windows 암호 (변경할 때만 입력)';
+  } else {
+    if (hint) hint.textContent = '옵션이 꺼져 있어 계정을 유지하려면 Windows 암호를 다시 입력해야 합니다.';
+    if (label) label.textContent = 'Windows 암호';
+  }
+}
+
 function openAutoLogonDialog(record) {
   const agent = record.agent;
   const info = record.telemetry?.autoLogon;
   autoLogonTargetId = agent.agentId;
+  autoLogonStatus = info || null;
+  autoLogonMachineName = agent.machineName || '';
+  const skip = $('#autologon-skip-if-configured');
+  if (skip) skip.checked = readAutoLogonSkipPreference();
   $('#autologon-pc').textContent = agent.machineName || agent.agentId;
   $('#autologon-status').innerHTML = autoLogonStatusHtml(info);
   $('#autologon-hint').textContent = info?.configured
-    ? '계정을 바꾸려면 사용자 이름과 암호를 입력해 설정 전송을 누르세요. 해제는 아래 해제 버튼을 사용합니다.'
+    ? '이미 설정된 계정을 그대로 유지하거나 새 계정으로 바꿀 수 있습니다. 로컬 계정만 지원합니다.'
     : '로컬 계정의 사용자 이름과 암호를 입력하세요. 도메인을 비우면 이 PC 이름을 사용합니다.';
   $('#autologon-user').value = info?.userName || '';
   $('#autologon-domain').value = info?.domain || '';
   $('#autologon-password').value = '';
+  updateAutoLogonSkipUi();
   $('#autologon-modal').classList.remove('hidden');
   $('#autologon-user').focus();
 }
@@ -998,30 +1067,56 @@ async function submitAutoLogon() {
   const userName = $('#autologon-user').value.trim();
   const domain = $('#autologon-domain').value.trim();
   const password = $('#autologon-password').value;
+  const skipIfConfigured = $('#autologon-skip-if-configured')?.checked === true;
+  const configured = autoLogonStatus?.configured === true;
+  const sameAccount = autoLogonAccountMatches(
+    autoLogonStatus, userName, domain, autoLogonMachineName);
+
   if (!userName) {
     toast('Windows 사용자 이름을 입력하세요.', 'error');
     return;
   }
   if (!password) {
-    toast('Windows 계정 암호를 입력하세요.', 'error');
-    return;
+    if (!skipIfConfigured) {
+      toast('Windows 계정 암호를 입력하세요.', 'error');
+      return;
+    }
+    if (!configured) {
+      toast('이 PC는 아직 Windows 자동 로그온이 설정되지 않아 암호가 필요합니다.', 'error');
+      return;
+    }
+    if (!sameAccount) {
+      toast('이미 설정된 계정과 다릅니다. 계정을 바꾸려면 Windows 암호를 입력하세요.', 'error');
+      return;
+    }
   }
+
+  const keeping = !password && configured && sameAccount;
   if (!confirm(
-    `${$('#autologon-pc').textContent} PC를 다음 Windows 부팅부터 자동 로그온되게 설정할까요?\n\n` +
-    '· 암호는 학생 PC로 한 번만 전달되며 이 서버 DB에는 평문으로 저장되지 않습니다.\n' +
-    '· Windows 계정 암호가 맞는지 확인하세요. 틀리면 다음 부팅 로그온이 실패합니다.\n' +
-    '· 업데이트 작업이 끝나면 자동으로 해제됩니다.')) return;
+    keeping
+      ? `${$('#autologon-pc').textContent} PC의 Windows 자동 로그온을 그대로 유지할까요?\n\n` +
+        '· 이미 설정된 계정과 같아 암호를 요구하지 않습니다.\n' +
+        '· 새 명령을 보내지 않고 현재 구성을 유지합니다.'
+      : `${$('#autologon-pc').textContent} PC를 다음 Windows 부팅부터 자동 로그온되게 설정할까요?\n\n` +
+        '· 암호는 학생 PC로 한 번만 전달되며 이 서버 DB에는 평문으로 저장되지 않습니다.\n' +
+        '· Windows 계정 암호가 맞는지 확인하세요. 틀리면 다음 부팅 로그온이 실패합니다.\n' +
+        '· 업데이트 작업이 끝나면 자동으로 해제됩니다.')) return;
 
   const button = $('#autologon-save');
   button.disabled = true;
   try {
-    await api(`/api/admin/agents/${encodeURIComponent(autoLogonTargetId)}/auto-logon/configure`, {
-      method: 'POST',
-      body: JSON.stringify({ userName, domain, password }),
-    });
+    const result = await api(
+      `/api/admin/agents/${encodeURIComponent(autoLogonTargetId)}/auto-logon/configure`, {
+        method: 'POST',
+        body: JSON.stringify({ userName, domain, password, skipIfConfigured }),
+      });
     $('#autologon-password').value = '';
     $('#autologon-modal').classList.add('hidden');
-    toast('Windows 자동 로그온 설정 명령을 보냈습니다. 에이전트 체크인 후 적용됩니다.', 'success');
+    toast(
+      result?.skipped
+        ? (result.message || '이미 Windows 자동 로그온이 설정되어 있어 암호를 요구하지 않았습니다.')
+        : 'Windows 자동 로그온 설정 명령을 보냈습니다. 에이전트 체크인 후 적용됩니다.',
+      'success');
     await refresh();
   } finally {
     $('#autologon-password').value = '';
@@ -1917,6 +2012,10 @@ function wireEvents() {
   $('#autologon-cancel')?.addEventListener('click', () => {
     $('#autologon-password').value = '';
     $('#autologon-modal').classList.add('hidden');
+  });
+  $('#autologon-skip-if-configured')?.addEventListener('change', (event) => {
+    saveAutoLogonSkipPreference(event.target.checked);
+    updateAutoLogonSkipUi();
   });
   $('#autologon-save')?.addEventListener('click', async () => {
     try { await submitAutoLogon(); }

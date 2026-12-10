@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private bool _autoLogonInFlight;
     private int _windowsUpdateMaxPauseDays = 35;
     private bool _windowsUpdatePaused;
+    private AutoLogonInfo? _autoLogonStatus;
     private UpdateJobState? _activeJobState;
     private ManualUpdateOptions? _manualOptions;
     private bool _closing;
@@ -274,6 +275,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ApplyAutoLogon(AutoLogonInfo? autoLogon)
     {
+        _autoLogonStatus = autoLogon;
         var available = autoLogon is not null;
         if (autoLogon is not null)
         {
@@ -309,10 +311,13 @@ public partial class MainWindow : Window
                 parts.Add("평문 DefaultPassword 값이 남아 있어 저장 또는 해제로 정리해야 합니다");
 
             AutoLogonStatusText.Text = string.Join(" · ", parts);
-            AutoLogonHintText.Text =
-                "업데이트 재부팅 후 자동으로 로그인해 남은 작업을 이어갑니다. " +
-                "암호는 Winlogon LSA 비밀과 DPAPI로만 저장되고 이 화면에 다시 표시되지 않습니다. " +
-                "업데이트 작업이 끝나면 자동으로 해제됩니다.";
+            AutoLogonHintText.Text = autoLogon.Configured
+                ? "이미 자동 로그온이 설정되어 있습니다. 계정이 같으면 암호를 다시 입력하지 않아도 됩니다. " +
+                  "암호는 Winlogon LSA 비밀과 DPAPI로만 저장되고 이 화면에 다시 표시되지 않습니다. " +
+                  "업데이트 작업이 끝나면 자동으로 해제됩니다."
+                : "업데이트 재부팅 후 자동으로 로그인해 남은 작업을 이어갑니다. " +
+                  "암호는 Winlogon LSA 비밀과 DPAPI로만 저장되고 이 화면에 다시 표시되지 않습니다. " +
+                  "업데이트 작업이 끝나면 자동으로 해제됩니다.";
         }
         else
         {
@@ -569,9 +574,29 @@ public partial class MainWindow : Window
                 "Windows 자동 로그온", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+        var existing = _autoLogonStatus;
+        var sameAccount = AutoLogonAccount.MatchesConfigured(
+            existing, userName, domain, Environment.MachineName);
         if (password.Length == 0)
         {
-            MessageBox.Show("Windows 계정 암호를 입력하세요.",
+            if (sameAccount && existing is not null)
+            {
+                // 이미 구성된 계정과 같으면 암호를 다시 받지 않고 현재 설정을 유지한다.
+                MessageBox.Show(
+                    "이미 Windows 자동 로그온이 설정되어 있습니다.\n\n" +
+                    $"{existing.Domain}\\{existing.UserName}\n\n" +
+                    "계정이 같아 암호를 다시 입력하지 않아도 됩니다. " +
+                    "계정을 바꾸려면 사용자 이름과 새 암호를 입력하세요.",
+                    "Windows 자동 로그온",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            MessageBox.Show(
+                existing is { Configured: true }
+                    ? "이미 설정된 계정과 다릅니다. 계정을 바꾸려면 Windows 계정 암호를 입력하세요."
+                    : "Windows 계정 암호를 입력하세요.",
                 "Windows 자동 로그온", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }

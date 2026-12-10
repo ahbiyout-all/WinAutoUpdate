@@ -37,3 +37,45 @@ public sealed record AutoLogonCommandPayload
 
     public required string Password { get; init; }
 }
+
+/// <summary>
+/// 이미 설정된 자동 로그온 계정과 새로 입력한 계정이 같은지 비교한다.
+/// 이미 설정된 PC에서 암호 재입력을 생략할지 결정할 때 서버와 에이전트가 같은 규칙을 쓴다.
+/// </summary>
+public static class AutoLogonAccount
+{
+    public static bool MatchesConfigured(
+        AutoLogonInfo? info,
+        string? userName,
+        string? domain,
+        string? machineName)
+    {
+        if (info is not { Configured: true }) return false;
+
+        var rawUser = (userName ?? "").Trim();
+        if (rawUser.Length == 0 || rawUser.Contains('@')) return false;
+
+        var embeddedDomain = "";
+        var separator = rawUser.IndexOf('\\');
+        if (separator >= 0)
+        {
+            embeddedDomain = rawUser[..separator].Trim();
+            rawUser = rawUser[(separator + 1)..].Trim();
+        }
+        if (rawUser.Length == 0 || rawUser.Contains('\\')) return false;
+
+        var desiredDomain = (domain ?? "").Trim();
+        if (desiredDomain.Length == 0 || desiredDomain == ".")
+            desiredDomain = (machineName ?? "").Trim();
+        if (desiredDomain.Length == 0) return false;
+
+        if (embeddedDomain.Length > 0 && embeddedDomain != "." &&
+            !embeddedDomain.Equals(desiredDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return string.Equals((info.UserName ?? "").Trim(), rawUser, StringComparison.OrdinalIgnoreCase)
+               && string.Equals((info.Domain ?? "").Trim(), desiredDomain, StringComparison.OrdinalIgnoreCase);
+    }
+}
