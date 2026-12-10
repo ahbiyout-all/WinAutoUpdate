@@ -906,3 +906,5 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 - 2026-12-10: WUA 검색 안정화(`ClientApplicationID`, 일시 오류 선별 재시도, HRESULT 한국어 안내)와
   Windows 자동 로그온(로컬 계정, LSA 비밀+DPAPI, 서버 DPAPI `command_secrets`, 작업 종료 시 자동 해제)
   추가. 자동 로그온 전송 구간 위험을 8-A/9-A에 문서화(`v0.1.86`).
+- 2026-12-10: `WU_E_NO_CONNECTION` 일시 오류 분류, `WU_E_NO_INTERACTIVE_USER` 문구 정정,
+  손상된 자동 로그온 자격 증명을 "구성됨"으로 보고하지 않도록 상태 판정 보정(`v0.1.87`).

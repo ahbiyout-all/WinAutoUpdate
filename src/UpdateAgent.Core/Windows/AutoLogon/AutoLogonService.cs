@@ -94,8 +94,10 @@ public sealed class AutoLogonService
             var json = _platform.ReadRecord();
             if (!string.IsNullOrWhiteSpace(json))
             {
-                hasStoredCredential = true;
+                // 파일이 있어도 DPAPI/JSON이 손상됐으면 실제 로그온에 쓸 수 없다.
+                // "구성됨"으로 잘못 보고하지 않도록 파싱에 성공한 경우만 인정한다.
                 record = AutoLogonRecord.TryParse(json);
+                hasStoredCredential = record is not null;
             }
         }
         catch (Exception ex)

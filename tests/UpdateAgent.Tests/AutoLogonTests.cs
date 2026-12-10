@@ -129,6 +129,27 @@ public sealed class AutoLogonTests
     }
 
     [Fact]
+    public void Status_DoesNotReportConfiguredForCorruptRecord()
+    {
+        var platform = new FakePlatform
+        {
+            Registry = new AutoLogonRegistryState(
+                AutoAdminLogon: true,
+                UserName: "student",
+                Domain: "PC-01",
+                HasPlaintextPassword: false),
+            Record = "{not-valid-json",
+        };
+        var service = new AutoLogonService(platform);
+
+        var status = service.GetStatus();
+
+        Assert.True(status.Enabled);
+        Assert.False(status.HasStoredCredential);
+        Assert.False(status.Configured);
+    }
+
+    [Fact]
     public void CommandCapabilities_GateAutoLogonCommands()
     {
         Assert.Contains(CommandType.ConfigureAutoLogon, CommandCapabilities.Gated);

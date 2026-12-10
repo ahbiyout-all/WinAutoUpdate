@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-10 v0.1.87 — WUA 오류 문구와 자동 로그온 상태 판정 보정
+
+### 변경 내용
+
+- `0x8024001F`(`WU_E_NO_CONNECTION`)를 네트워크 일시 오류로 분류하고 한국어 안내를 추가했습니다.
+- `0x80240020`을 실제 의미인 `WU_E_NO_INTERACTIVE_USER`(대화형 사용자 없음)로 정정했습니다.
+- DPAPI/JSON 자격 증명 레코드가 손상된 경우 자동 로그온을 **구성됨**으로 잘못 보고하지 않도록
+  파싱 성공 여부를 기준으로 상태를 계산합니다.
+- 위 동작을 고정하는 회귀 테스트 4건을 추가했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release --no-build`: **764개 통과**, 실패 0, 건너뜀 0.
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 통과.
+- 실제 Winlogon/LSA 재부팅 로그온과 WUA 오류 복구는 이 환경에서 확인하지 못했습니다.
+
+---
+
 ## 2026-12-10 v0.1.86 — WUA 검색 안정화와 Windows 자동 로그온
 
 ### 문제

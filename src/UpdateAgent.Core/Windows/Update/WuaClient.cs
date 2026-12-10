@@ -790,8 +790,9 @@ public sealed class WuaClient : IWuaClient, IDisposable
         0x8024000Eu => "업데이트 정보를 읽을 수 없습니다 (WU_E_XML_INVALID).",
         0x80240016u => "다른 설치가 진행 중이거나 재부팅이 필요합니다 (WU_E_INSTALL_NOT_ALLOWED).",
         0x80240017u => "이 업데이트는 이 PC에 적용되지 않습니다 (WU_E_NOT_APPLICABLE).",
-        0x8024001Eu => "Windows Update 서비스가 중지되었습니다 (WU_E_SERVICE_STOP).",
-        0x80240020u => "다른 작업이 진행 중입니다 (WU_E_WU_DISABLED/INTERACTIVE).",
+        0x8024001Fu => "네트워크 연결이 없어 작업을 완료하지 못했습니다 (WU_E_NO_CONNECTION).",
+        0x8024001Eu => "Windows Update 서비스가 중지 중입니다 (WU_E_SERVICE_STOP).",
+        0x80240020u => "로그온한 대화형 사용자가 없어 작업을 완료하지 못했습니다 (WU_E_NO_INTERACTIVE_USER).",
         0x80240021u => "작업 시간이 초과되었습니다 (WU_E_TIME_OUT).",
         0x80240022u => "모든 업데이트가 실패했습니다 (WU_E_ALL_UPDATES_FAILED).",
         0x80240024u => "설치할 업데이트가 없습니다 (WU_E_NO_UPDATE).",
@@ -832,6 +833,7 @@ public sealed class WuaClient : IWuaClient, IDisposable
         0x80240009u => true, // WU_E_OPERATIONINPROGRESS
         0x80240016u => true, // WU_E_INSTALL_NOT_ALLOWED
         0x8024001Eu => true, // WU_E_SERVICE_STOP
+        0x8024001Fu => true, // WU_E_NO_CONNECTION
         0x80240021u => true, // WU_E_TIME_OUT
         0x80240438u => true, // HTTP 404 from endpoint
         0x80244010u => true, // EXCEEDED_MAX_SERVER_TRIPS

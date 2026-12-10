@@ -482,6 +482,7 @@ public sealed class InstalledUpdatesTests
     [InlineData(unchecked((int)0x80244022), true)]   // HTTP 503 - 일시 과부하
     [InlineData(unchecked((int)0x8024402C), true)]   // DNS/프록시 이름 확인 실패
     [InlineData(unchecked((int)0x80072EE2), true)]   // 네트워크 시간 초과
+    [InlineData(unchecked((int)0x8024001F), true)]   // 네트워크 연결 없음
     [InlineData(unchecked((int)0x80240009), true)]   // WU 작업 진행 중
     [InlineData(unchecked((int)0x80240032), false)]  // 잘못된 검색 조건 - 재시도해도 동일 실패
     [InlineData(unchecked((int)0x80070005), false)]  // 권한 오류 - 재시도해도 동일 실패
@@ -495,6 +496,8 @@ public sealed class InstalledUpdatesTests
     [InlineData(unchecked((int)0x80244022), "503")]
     [InlineData(unchecked((int)0x8024402C), "이름")]
     [InlineData(unchecked((int)0x80072EE7), "주소")]
+    [InlineData(unchecked((int)0x8024001F), "네트워크")]
+    [InlineData(unchecked((int)0x80240020), "대화형 사용자")]
     public void WuaClient_DescribesCommonScanErrors(int hresult, string expectedFragment)
     {
         Assert.Contains(expectedFragment, WuaClient.DescribeHResult(hresult));
