@@ -1,3 +1,5 @@
+using UpdateAgent.Guards;
+
 namespace UpdateAgent.Shared.Models;
 
 /// <summary>
@@ -67,6 +69,12 @@ public sealed record UpdatePolicy
     /// <summary>재부팅 전 대기 시간(초).</summary>
     public int RebootDelaySeconds { get; init; } = 60;
 
+    /// <summary>
+    /// Windows가 이미 받아 둔 업데이트를 적용하기 위해 작업 시작 전에 재부팅해야 할 때
+    /// 사용자에게 보여줄 안내 시간(초). 기본 30초.
+    /// </summary>
+    public int PreStartRebootNoticeSeconds { get; init; } = PreStartRebootNotice.DefaultSeconds;
+
     /// <summary>완료 후 PC 자동 종료 여부 (WoL 환경에서 유용).</summary>
     public bool ShutdownAfterComplete { get; init; }
 
@@ -112,15 +120,21 @@ public sealed record UpdatePolicy
     public string? MaintenanceWindowEnd { get; init; }
 
     /// <summary>
-    /// OS가 지원하지 않는 옵션을 조정한다. 헤드리스 오버레이를 끄고,
-    /// 일시중지 상한은 OS별 최대 일수로 정규화한다(0이면 최대값 사용).
+    /// 시작 전 재부팅 안내 시간을 허용 범위로 정규화하고, OS가 지원하지 않는 옵션을 조정한다.
+    /// 헤드리스 오버레이를 끄고, 일시중지 상한은 OS별 최대 일수로 정규화한다(0이면 최대값 사용).
     /// 기능 업데이트는 제한하지 않는다.
     /// </summary>
     public UpdatePolicy SanitizeFor(OsInfo? os)
     {
-        if (os is null) return this;
-
         var sanitized = this;
+        var noticeSeconds = PreStartRebootNotice.Normalize(PreStartRebootNoticeSeconds);
+        if (noticeSeconds != PreStartRebootNoticeSeconds)
+        {
+            sanitized = sanitized with { PreStartRebootNoticeSeconds = noticeSeconds };
+        }
+
+        if (os is null) return sanitized;
+
         var effectiveMaxPauseHours = EffectiveMaxPauseHoursFor(os);
         if (effectiveMaxPauseHours != MaxPauseHours)
         {
@@ -159,6 +173,14 @@ public sealed record UpdatePolicy
         if (!os.SupportsOverlay && OverlayEnabled)
         {
             notes.Add($"{os.SupportSummary}: GUI가 없어 전체화면 오버레이를 비활성화했습니다.");
+        }
+
+        var normalizedNotice = PreStartRebootNotice.Normalize(PreStartRebootNoticeSeconds);
+        if (normalizedNotice != PreStartRebootNoticeSeconds)
+        {
+            notes.Add(
+                $"시작 전 재부팅 안내 시간을 허용 범위({PreStartRebootNotice.MinimumSeconds}~" +
+                $"{PreStartRebootNotice.MaximumSeconds}초)로 조정했습니다.");
         }
 
         return notes;

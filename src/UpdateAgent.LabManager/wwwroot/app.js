@@ -101,6 +101,7 @@ const POLICY_IDS = {
   pauseUser: 'pause-user',
   rebootNever: 'reboot-never',
   maxReboots: 'max-reboots',
+  preStartRebootNotice: 'pre-start-reboot-notice',
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -385,6 +386,8 @@ function readPolicyForm(prefix) {
     pauseOnUserLogon: checked('pauseUser'),
     rebootPolicy: checked('rebootNever') ? 'never' : 'auto',
     rebootDelaySeconds: 60,
+    preStartRebootNoticeSeconds:
+      Number($(fieldSel(prefix, 'preStartRebootNotice'))?.value) || 30,
     shutdownAfterComplete: false,
     overlayEnabled: checked('overlay'),
     requireMaestroManualConfirmation: true,
@@ -411,6 +414,11 @@ function writePolicyForm(prefix, policy) {
   set('rebootNever', policy.rebootPolicy === 'never');
   const maxReboots = $(fieldSel(prefix, 'maxReboots'));
   if (maxReboots) maxReboots.value = policy.maxRebootCount ?? 5;
+  // 프리셋에는 안내 시간 값이 없으므로, 프리셋 선택만으로 교사가 조정한 값을 덮어쓰지 않는다.
+  const preStartRebootNotice = $(fieldSel(prefix, 'preStartRebootNotice'));
+  if (preStartRebootNotice && policy.preStartRebootNoticeSeconds != null) {
+    preStartRebootNotice.value = policy.preStartRebootNoticeSeconds;
+  }
 }
 
 function applyPolicyCapabilities(prefix, capability) {

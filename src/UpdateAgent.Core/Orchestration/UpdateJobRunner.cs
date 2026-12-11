@@ -631,6 +631,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     private async Task RunJobAsync(JobContext context, CancellationToken cancellationToken)
     {
         var installedThisRun = false;
+        // 재부팅 후 재개된 작업은 이미 사전 재부팅을 거쳤으므로 같은 검사를 반복하지 않는다.
+        var preStartRebootEvaluated = context.RebootCount > 0;
         try
         {
             while (true)
@@ -644,6 +646,17 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 {
                     throw new JobFailureException(
                         $"최대 재부팅 횟수({context.MaxRebootCount}회)를 초과했습니다. 남은 업데이트를 수동으로 확인하세요.");
+                }
+
+                // Windows가 이미 받아 둔 업데이트 때문에 재부팅이 필요하면 검색/설치 전에 먼저 적용한다.
+                // 재부팅이 예약되면 런루프를 끝내고, 부팅 후 ResumeIfNeeded가 이 작업을 이어받는다.
+                if (!preStartRebootEvaluated)
+                {
+                    preStartRebootEvaluated = true;
+                    if (await RebootBeforeScanIfNeededAsync(context, cancellationToken))
+                    {
+                        return;
+                    }
                 }
 
                 context.State = UpdateJobState.Scanning;
@@ -1093,15 +1106,83 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         await PersistAsync(context, cancellationToken);
     }
 
-    private async Task RebootAndStopAsync(JobContext context, string reason, CancellationToken cancellationToken)
+    /// <summary>
+    /// Windows가 이미 다운로드한 업데이트로 재부팅이 필요한 상태에서 작업을 시작하면
+    /// 검색/설치 전에 먼저 재부팅한다. 사전 재부팅 처리로 런루프를 멈췄으면 true.
+    /// </summary>
+    private async Task<bool> RebootBeforeScanIfNeededAsync(
+        JobContext context,
+        CancellationToken cancellationToken)
     {
+        // 시뮬레이션은 실제 재부팅을 예약하지 않는다. 수동 재부팅 정책도 교사 의도를 존중한다.
+        if (_options.DryRun || context.Policy.RebootPolicy != RebootPolicy.Auto)
+        {
+            return false;
+        }
+
+        if (context.MaxRebootCount <= 0 || context.RebootCount >= context.MaxRebootCount)
+        {
+            return false;
+        }
+
+        WuaSystemStatus status;
+        try
+        {
+            status = await _wua.GetSystemStatusAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 재부팅 필요 여부를 확인하지 못했다고 작업 자체를 막지 않는다.
+            // 검색/설치 단계에서 같은 상태를 다시 확인한다.
+            _logger.LogWarning(
+                ex, "작업 시작 전 재부팅 필요 여부를 확인하지 못했습니다: {JobId}", context.JobId);
+            return false;
+        }
+
+        if (!status.RebootRequired) return false;
+
+        var noticeSeconds = PreStartRebootNotice.Normalize(context.Policy.PreStartRebootNoticeSeconds);
+        var message =
+            $"Windows에서 이미 받은 업데이트를 적용하기 위해 먼저 재부팅합니다. " +
+            $"{noticeSeconds}초 후 자동으로 재부팅됩니다. 저장하지 않은 작업을 정리하세요. " +
+            $"({context.RebootCount + 1}/{context.MaxRebootCount})";
+        _logger.LogInformation(
+            "작업 시작 전 재부팅 대기 감지: job={JobId}, notice={Notice}s",
+            context.JobId,
+            noticeSeconds);
+
+        await RebootAndStopAsync(
+            context,
+            "UpdateAgent: 다운로드된 Windows 업데이트 적용을 위해 재부팅합니다.",
+            cancellationToken,
+            delaySeconds: noticeSeconds,
+            phase: "재부팅 준비",
+            noticeMessage: message);
+        return true;
+    }
+
+    private async Task RebootAndStopAsync(
+        JobContext context,
+        string reason,
+        CancellationToken cancellationToken,
+        int? delaySeconds = null,
+        string? phase = null,
+        string? noticeMessage = null)
+    {
+        var effectiveDelaySeconds = RebootDelay.Normalize(
+            delaySeconds ?? context.Policy.RebootDelaySeconds);
         var previousRebootCount = context.RebootCount;
         var previousRestoreVerified = context.RestoreVerified;
         context.RebootCount++;
         context.RestoreVerified = false;
         context.State = UpdateJobState.PendingReboot;
-        context.Phase = "재부팅 준비";
-        context.Message = $"{context.Policy.RebootDelaySeconds}초 후 자동으로 재부팅합니다. ({context.RebootCount}/{context.MaxRebootCount})";
+        context.Phase = phase ?? "재부팅 준비";
+        context.Message = noticeMessage ??
+            $"{effectiveDelaySeconds}초 후 자동으로 재부팅합니다. ({context.RebootCount}/{context.MaxRebootCount})";
         context.CurrentKb = null;
 
         await _maestro.WriteResumeMarkerAsync(
@@ -1122,7 +1203,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             "재부팅 예약: job={JobId}, count={Count}, delay={Delay}s",
             context.JobId,
             context.RebootCount,
-            context.Policy.RebootDelaySeconds);
+            effectiveDelaySeconds);
 
         // 스케줄 직전에 다시 확인한다. 그 사이 교사 취소/일시중지가 도착했으면 예약하지 않는다.
         if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
@@ -1148,7 +1229,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
         try
         {
-            await _reboot.ScheduleRebootAsync(context.Policy.RebootDelaySeconds, reason, cancellationToken);
+            await _reboot.ScheduleRebootAsync(effectiveDelaySeconds, reason, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
