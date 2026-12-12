@@ -53,8 +53,8 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
         try
         {
             var status = await _wua.GetSystemStatusAsync(cancellationToken);
-            checks.Add(EvaluateWuaStatus(status));
-            checks.Add(EvaluateRebootStatus(status));
+            // 재부팅 대기를 먼저 표시하고, WU 사용 중 판정이 그 대기를 가리지 않게 한다.
+            checks.AddRange(EvaluateWuaChecks(status, policy.RebootPolicy));
         }
         catch (Exception ex)
         {
@@ -65,16 +65,50 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
     }
 
     /// <summary>
+    /// WUA 상태 점검을 재부팅 대기 → 사용 중 순서로 만든다. 이미 받아 둔 업데이트로
+    /// 재부팅이 필요한 PC는 TrustedInstaller가 실행 중이어도 자동 정책에서 먼저 재부팅해
+    /// 작업을 이어갈 수 있으므로, "사용 중"만으로 시작을 막지 않는다.
+    /// </summary>
+    public static IReadOnlyList<PreflightCheck> EvaluateWuaChecks(
+        WuaSystemStatus status,
+        RebootPolicy rebootPolicy = RebootPolicy.Auto) =>
+    [
+        EvaluateRebootStatus(status, rebootPolicy),
+        EvaluateWuaStatus(status, rebootPolicy),
+    ];
+
+    /// <summary>
     /// WUA 상태를 점검한다. LastError가 있으면 WU 서비스/설치 상태를 신뢰할 수 없으므로
     /// "다른 설치 작업이 없습니다"라고 단정하지 않는다.
     /// </summary>
-    public static PreflightCheck EvaluateWuaStatus(WuaSystemStatus status)
+    public static PreflightCheck EvaluateWuaStatus(
+        WuaSystemStatus status,
+        RebootPolicy rebootPolicy = RebootPolicy.Auto)
     {
         if (!string.IsNullOrWhiteSpace(status.LastError))
         {
             return PreflightCheck.Block(
                 "Windows Update 상태",
                 $"다른 설치 작업 여부를 확인할 수 없습니다: {status.LastError}. 완료 후 다시 시도하세요.");
+        }
+
+        if (status.RebootRequired)
+        {
+            // 재부팅 대기가 있으면 실제 설치가 이미 끝난 상태일 수 있고,
+            // 자동 정책은 검색 전에 재부팅하므로 WU/TrustedInstaller 실행만으로 막지 않는다.
+            if (rebootPolicy == RebootPolicy.Auto)
+            {
+                return PreflightCheck.Warn(
+                    "Windows Update 점검",
+                    "이미 받아 둔 업데이트를 적용하기 위해 재부팅이 필요합니다. 자동 재부팅이 허용되면 검색 전에 재부팅한 뒤 계속합니다.");
+            }
+
+            var manualMessage =
+                "이미 받아 둔 업데이트를 적용하기 위해 재부팅이 필요합니다. " +
+                "수동 재부팅 정책이므로 Windows를 재부팅한 뒤 작업을 시작하세요.";
+            return status.IsBusy
+                ? PreflightCheck.Block("Windows Update 점검", manualMessage)
+                : PreflightCheck.Warn("Windows Update 점검", manualMessage);
         }
 
         return status.IsBusy
@@ -84,7 +118,9 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
             : PreflightCheck.Pass("Windows Update 상태", "다른 설치 작업이 없습니다.");
     }
 
-    public static PreflightCheck EvaluateRebootStatus(WuaSystemStatus status)
+    public static PreflightCheck EvaluateRebootStatus(
+        WuaSystemStatus status,
+        RebootPolicy rebootPolicy = RebootPolicy.Auto)
     {
         if (!string.IsNullOrWhiteSpace(status.LastError))
         {
@@ -93,11 +129,16 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
                 $"재부팅 대기 여부를 확인할 수 없습니다: {status.LastError}");
         }
 
-        return status.RebootRequired
+        if (!status.RebootRequired)
+            return PreflightCheck.Pass("재부팅 상태", "대기 중인 재부팅이 없습니다.");
+
+        return rebootPolicy == RebootPolicy.Auto
             ? PreflightCheck.Warn(
                 "재부팅 대기",
-                "이전 업데이트 설치로 재부팅이 필요합니다. 작업이 재부팅을 포함해 진행됩니다.")
-            : PreflightCheck.Pass("재부팅 상태", "대기 중인 재부팅이 없습니다.");
+                "이전 업데이트 설치로 재부팅이 필요합니다. 자동 재부팅이 허용되면 작업 시작 시 먼저 재부팅한 뒤 계속합니다.")
+            : PreflightCheck.Warn(
+                "재부팅 대기",
+                "이전 업데이트 설치로 재부팅이 필요합니다. 수동 재부팅 정책이므로 Windows를 재부팅한 뒤 작업을 시작하세요.");
     }
 
     private static PreflightCheck CheckAdministrator(bool dryRun)

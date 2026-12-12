@@ -14,6 +14,8 @@ let lastError = '';
 let pendingJobId = null;
 let osFilter = 'all';
 let osFilterUnknown = false;
+let bulkTargetScope = 'selected';
+let startTargetIds = [];
 let agentPolicies = {};
 let startCapability = null;
 let agentPolicyCapability = null;
@@ -26,6 +28,12 @@ let installedAgent = null;
 let installedSnapshot = null;
 let installedSelected = new Set();
 let installedPollToken = 0;
+
+const BULK_SCOPE_LABELS = {
+  selected: '선택한 PC',
+  filtered: '현재 필터 PC',
+  all: '전체 PC',
+};
 
 const OS_GROUPS = [
   { id: 'windows-11', label: 'Windows 11', tone: 'blue' },
@@ -569,13 +577,79 @@ function renderOverview() {
   if (meta) meta.textContent = `최종 갱신: ${timeText(snapshotAt)} · 오래됨: ${valueText(staleCount)}`;
 }
 
-function updateBulkActions() {
-  const hasSelection = selected.size > 0;
-  document.querySelectorAll('[data-bulk-action]').forEach((button) => {
-    button.disabled = !hasSelection;
+function bulkScopeLabel() {
+  return BULK_SCOPE_LABELS[bulkTargetScope] || BULK_SCOPE_LABELS.selected;
+}
+
+function bulkTargetRecords() {
+  if (bulkTargetScope === 'all') return agents;
+  if (bulkTargetScope === 'filtered') return visibleAgents();
+  return agents.filter((record) => selected.has(record.agent.agentId));
+}
+
+function bulkTargetIds() {
+  return bulkTargetRecords().map((record) => record.agent.agentId);
+}
+
+function bulkTargetSummary() {
+  const records = bulkTargetRecords();
+  return {
+    records,
+    total: records.length,
+    online: records.filter((record) => record.online === true).length,
+  };
+}
+
+function activeBulkJobRecords(action) {
+  const targetIds = new Set(bulkTargetIds());
+  const jobs = [];
+  const seen = new Set();
+  for (const record of agents) {
+    if (!targetIds.has(record.agent.agentId)) continue;
+    const job = record.telemetry?.currentJob;
+    if (!job?.jobId || !isActiveJobState(job.state)) continue;
+    const state = String(job.state || '').toLowerCase();
+    if (action === 'pause' && state === 'paused') continue;
+    if (action === 'resume' && state !== 'paused') continue;
+    if (seen.has(job.jobId)) continue;
+    seen.add(job.jobId);
+    jobs.push(job);
+  }
+  return jobs;
+}
+
+function setBulkBusy(busy) {
+  document.querySelectorAll('#bulk-actions button').forEach((button) => {
+    if (busy) button.disabled = true;
   });
-  const count = $('#bulk-selected-count');
-  if (count) count.textContent = hasSelection ? `${selected.size}대 선택됨` : '';
+  if (!busy) updateBulkActions();
+}
+
+function updateBulkActions() {
+  const summary = bulkTargetSummary();
+  const hasTargets = summary.total > 0;
+  document.querySelectorAll('[data-bulk-action]').forEach((button) => {
+    button.disabled = !hasTargets;
+  });
+
+  const jobCounts = {
+    pause: activeBulkJobRecords('pause').length,
+    resume: activeBulkJobRecords('resume').length,
+    cancel: activeBulkJobRecords('cancel').length,
+    'force-stop': activeBulkJobRecords('force-stop').length,
+  };
+  document.querySelectorAll('[data-bulk-job-action]').forEach((button) => {
+    button.disabled = (jobCounts[button.dataset.bulkJobAction] || 0) === 0;
+  });
+
+  const targetCount = $('#bulk-target-count');
+  if (targetCount) {
+    targetCount.textContent = hasTargets
+      ? `${bulkScopeLabel()} ${summary.total}대 · 온라인 ${summary.online}대 · 진행 중 ${jobCounts.cancel}개`
+      : `${bulkScopeLabel()} 0대`;
+  }
+  const selectedCount = $('#bulk-selected-count');
+  if (selectedCount) selectedCount.textContent = selected.size > 0 ? `선택 ${selected.size}대` : '';
 }
 
 function renderAgents() {
@@ -890,7 +964,7 @@ async function wakeAgent(agent) {
 
 async function updateAgents(agentIds) {
   if (!agentIds || agentIds.length === 0) {
-    toast('먼저 대상 PC를 선택하세요.', 'error');
+    toast('먼저 대상 PC를 선택하거나 적용 대상을 바꾸세요.', 'error');
     return;
   }
 
@@ -901,7 +975,7 @@ async function updateAgents(agentIds) {
   }
 
   if (!confirm(
-    `선택한 ${agentIds.length}대의 에이전트를 ${info.latestVersion}으로 원격 업데이트할까요?\n\n` +
+    `대상 ${agentIds.length}대의 에이전트를 ${info.latestVersion}으로 원격 업데이트할까요?\n\n` +
     `설치 파일: ${info.assetName}\n` +
     '각 PC는 다음 체크인 때 다운로드 후 설치하며 서비스가 재시작됩니다. PC는 재부팅되지 않습니다.\n' +
     '학생 PC에 사용자가 로그온해 있으면 사용자에게 확인을 먼저 묻고, 응답이 없으면 보류합니다. ' +
@@ -1173,33 +1247,34 @@ async function shutdownAgent(agent) {
   toast(`${agent.machineName}: 종료 명령을 보냈습니다.`, 'success');
 }
 
-// ---------------- 선택한 PC 일괄 원격 명령 ----------------
+// ---------------- 서버 전체 일괄 원격 명령 ----------------
 
 async function bulkAgentCommand(label, suffix, payload = null, confirmText = null) {
-  const ids = [...selected];
+  const ids = bulkTargetIds();
   if (ids.length === 0) {
-    toast('먼저 대상 PC를 선택하세요.', 'error');
+    toast('먼저 대상 PC를 선택하거나 적용 대상을 바꾸세요.', 'error');
     return;
   }
   if (confirmText && !confirm(confirmText)) return;
 
-  const buttons = document.querySelectorAll('[data-bulk-action]');
-  buttons.forEach((button) => { button.disabled = true; });
-
+  setBulkBusy(true);
   let succeeded = 0;
   const failures = [];
-  for (const agentId of ids) {
-    try {
-      const options = { method: 'POST' };
-      if (payload) options.body = JSON.stringify(payload);
-      await api(`/api/admin/agents/${encodeURIComponent(agentId)}/${suffix}`, options);
-      succeeded++;
-    } catch (error) {
-      failures.push(error.message || '실패');
+  try {
+    for (const agentId of ids) {
+      try {
+        const options = { method: 'POST' };
+        if (payload) options.body = JSON.stringify(payload);
+        await api(`/api/admin/agents/${encodeURIComponent(agentId)}/${suffix}`, options);
+        succeeded++;
+      } catch (error) {
+        failures.push(error.message || '실패');
+      }
     }
+  } finally {
+    setBulkBusy(false);
   }
 
-  buttons.forEach((button) => { button.disabled = selected.size === 0; });
   if (succeeded > 0) {
     toast(`${label}: ${succeeded}대에 적용했습니다.` +
       (failures.length ? ` (${failures.length}대 실패: ${failures[0]})` : ''), 'success');
@@ -1213,25 +1288,61 @@ async function bulkWake() {
   await bulkAgentCommand('WoL 깨우기', 'wake');
 }
 
+async function bulkRefreshInventory() {
+  await bulkAgentCommand('정보 새로고침', 'commands', { type: 'refreshInventory' });
+}
+
 async function bulkScanInstalled() {
   await bulkAgentCommand('설치 내역 확인 요청', 'installed-updates/scan');
 }
 
 async function bulkWindowsPause() {
+  const summary = bulkTargetSummary();
   await bulkAgentCommand(
     'Windows 업데이트 일시중지',
     'windows-update/pause',
     { days: 0 },
-    `선택한 ${selected.size}대의 Windows 업데이트를 각 PC의 숨은 최대 일수까지 일시중지할까요?\n` +
+    `${bulkScopeLabel()} ${summary.total}대(온라인 ${summary.online}대)의 Windows 업데이트를 ` +
+    '각 PC의 숨은 최대 일수까지 일시중지할까요?\n' +
     'Windows 설정의 일시중지와 같은 장치 설정을 바꿉니다.');
 }
 
 async function bulkWindowsResume() {
+  const summary = bulkTargetSummary();
   await bulkAgentCommand(
     'Windows 업데이트 재개',
     'windows-update/resume',
     null,
-    `선택한 ${selected.size}대의 Windows 업데이트 일시중지를 해제할까요?`);
+    `${bulkScopeLabel()} ${summary.total}대(온라인 ${summary.online}대)의 ` +
+    'Windows 업데이트 일시중지를 해제할까요?');
+}
+
+function bulkStart() {
+  const summary = bulkTargetSummary();
+  if (summary.total === 0) {
+    toast('먼저 대상 PC를 선택하거나 적용 대상을 바꾸세요.', 'error');
+    return;
+  }
+  openStartDialog(summary.records.map((record) => record.agent.agentId));
+}
+
+async function bulkAgentUpdate() {
+  const ids = bulkTargetIds();
+  if (ids.length === 0) {
+    toast('먼저 대상 PC를 선택하거나 적용 대상을 바꾸세요.', 'error');
+    return;
+  }
+  await updateAgents(ids);
+}
+
+async function bulkAutoLogonClear() {
+  const summary = bulkTargetSummary();
+  await bulkAgentCommand(
+    '자동 로그온 해제',
+    'auto-logon/clear',
+    null,
+    `${bulkScopeLabel()} ${summary.total}대의 Windows 자동 로그온을 해제할까요?\n` +
+    '저장된 자동 로그온 암호도 함께 제거됩니다.');
 }
 
 async function bulkUnlock() {
@@ -1239,15 +1350,76 @@ async function bulkUnlock() {
 }
 
 async function bulkReboot() {
+  const summary = bulkTargetSummary();
   await bulkAgentCommand('재부팅', 'reboot',
     { delaySeconds: 60, reason: '교사 요청에 의한 재부팅' },
-    `선택한 ${selected.size}대를 60초 후 재부팅할까요?\n저장하지 않은 학생 작업이 사라질 수 있습니다.`);
+    `${bulkScopeLabel()} ${summary.total}대(온라인 ${summary.online}대)를 60초 후 재부팅할까요?\n` +
+    '저장하지 않은 학생 작업이 사라질 수 있습니다.');
 }
 
 async function bulkShutdown() {
+  const summary = bulkTargetSummary();
   await bulkAgentCommand('종료', 'shutdown',
     { delaySeconds: 60, reason: '교사 요청에 의한 종료' },
-    `선택한 ${selected.size}대를 60초 후 종료할까요?`);
+    `${bulkScopeLabel()} ${summary.total}대(온라인 ${summary.online}대)를 60초 후 종료할까요?`);
+}
+
+async function bulkJobCommand(action, label, confirmText) {
+  const jobs = activeBulkJobRecords(action);
+  if (jobs.length === 0) {
+    toast('대상 범위에 진행 중인 작업이 없습니다.', 'error');
+    return;
+  }
+  if (confirmText && !confirm(confirmText(jobs.length))) return;
+
+  setBulkBusy(true);
+  let succeeded = 0;
+  const failures = [];
+  try {
+    for (const job of jobs) {
+      try {
+        await api(`/api/admin/jobs/${encodeURIComponent(job.jobId)}/${action}`, { method: 'POST' });
+        succeeded++;
+      } catch (error) {
+        failures.push(error.message || '실패');
+      }
+    }
+  } finally {
+    setBulkBusy(false);
+  }
+
+  if (succeeded > 0) {
+    toast(`${label}: ${succeeded}개 작업에 적용했습니다.` +
+      (failures.length ? ` (${failures.length}개 실패: ${failures[0]})` : ''), 'success');
+  } else {
+    toast(`${label} 실패: ${failures[0] || '적용할 작업이 없습니다.'}`, 'error');
+  }
+  await refresh();
+}
+
+async function bulkJobPause() {
+  await bulkJobCommand('pause', '작업 일시중지', (count) =>
+    `${bulkScopeLabel()} 대상 진행 중 작업 ${count}개를 일시중지할까요?\n` +
+    'OS별 최대 일시중지 기간이 지나면 자동으로 재개됩니다.');
+}
+
+async function bulkJobResume() {
+  await bulkJobCommand('resume', '작업 재개', (count) =>
+    `${bulkScopeLabel()} 대상 일시중지 작업 ${count}개를 재개할까요?`);
+}
+
+async function bulkJobCancel() {
+  await bulkJobCommand('cancel', '작업 취소', (count) =>
+    `${bulkScopeLabel()} 대상 진행 중 작업 ${count}개를 취소할까요?\n` +
+    '진행 중인 설치는 안전한 지점에서 중단됩니다.');
+}
+
+async function bulkJobForceStop() {
+  await bulkJobCommand('force-stop', '작업 강제 중단', (count) =>
+    `${bulkScopeLabel()} 대상 진행 중 작업 ${count}개를 강제 중단할까요?\n\n` +
+    '· 예약된 재부팅이 취소되고 남은 업데이트는 설치되지 않습니다.\n' +
+    '· 학생 PC의 입력 잠금 오버레이가 즉시 해제됩니다.\n' +
+    '· 이미 설치를 시작한 항목은 안전한 지점까지 완료될 수 있습니다.');
 }
 
 async function jobCommand(job, action) {
@@ -1488,7 +1660,7 @@ async function submitStart() {
   const useSaved = !!$('#p-use-saved-policy')?.checked;
   const policy = useSaved ? null : readPolicyForm('p-');
 
-  const agentIds = [...selected];
+  const agentIds = startTargetIds.length > 0 ? [...startTargetIds] : [...selected];
   if (agentIds.length === 0) {
     toast('대상 PC를 선택하세요.', 'error');
     return;
@@ -1524,7 +1696,8 @@ async function submitStart() {
     if (result.jobIds && result.jobIds.length > 0) {
       toast(`${result.jobIds.length}대에 작업을 배정했습니다.`, 'success');
       $('#start-modal').classList.add('hidden');
-      selected.clear();
+      for (const id of agentIds) selected.delete(id);
+      startTargetIds = [];
       await refresh();
     }
   } catch (error) {
@@ -1556,16 +1729,19 @@ function updateSavedPolicyUi() {
 }
 
 function openStartDialog(agentIds) {
-  if (agentIds && agentIds.length > 0) {
-    for (const id of agentIds) selected.add(id);
-    renderAgents();
-  }
-  if (selected.size === 0) {
-    toast('먼저 대상 PC를 선택하세요.', 'error');
+  const requested = agentIds && agentIds.length > 0 ? agentIds : [...selected];
+  const requestedSet = new Set(requested);
+  const records = agents.filter((a) => requestedSet.has(a.agent.agentId));
+  if (requested.length === 0) {
+    toast('먼저 대상 PC를 선택하거나 적용 대상을 바꾸세요.', 'error');
     return;
   }
+  if (records.length === 0) {
+    toast('대상 PC 정보를 찾을 수 없습니다.', 'error');
+    return;
+  }
+  startTargetIds = records.map((a) => a.agent.agentId);
 
-  const records = agents.filter((a) => selected.has(a.agent.agentId));
   // 감지 실패도 Maestro가 있을 수 있으므로 확인 절차를 건너뛰지 않는다.
   const anyMaestro = records.some((a) =>
     a.agent.maestroInstalled || a.agent.maestroDetectionFailed ||
@@ -1588,7 +1764,7 @@ function openStartDialog(agentIds) {
   $('#p-save-policy').checked = false;
   updateSavedPolicyUi();
 
-  $('#start-target-count').textContent = `${selected.size}대`;
+  $('#start-target-count').textContent = `${records.length}대`;
   $('#start-modal').classList.remove('hidden');
 }
 
@@ -1971,22 +2147,34 @@ function wireEvents() {
     }
     renderAgents();
   });
-  $('#start-button').addEventListener('click', () => openStartDialog([]));
+  $('#bulk-scope').addEventListener('change', (event) => {
+    bulkTargetScope = event.target.value;
+    updateBulkActions();
+  });
+  $('#start-button').addEventListener('click', () => bulkStart());
   $('#agent-update-button')?.addEventListener('click', async () => {
     try {
-      await updateAgents([...selected]);
+      await bulkAgentUpdate();
     } catch (error) {
       toast(error.message || '에이전트 업데이트 중 오류가 발생했습니다.', 'error');
     }
   });
   const bulkHandlers = [
     ['#bulk-wake', bulkWake, 'WoL 깨우기'],
+    ['#bulk-refresh', bulkRefreshInventory, '정보 새로고침'],
     ['#bulk-scan', bulkScanInstalled, '설치 내역 확인 요청'],
     ['#bulk-windows-pause', bulkWindowsPause, 'Windows 업데이트 일시중지'],
     ['#bulk-windows-resume', bulkWindowsResume, 'Windows 업데이트 재개'],
+    ['#bulk-start', bulkStart, '업데이트 시작'],
+    ['#bulk-agent-update', bulkAgentUpdate, '에이전트 업데이트'],
+    ['#bulk-autologon-clear', bulkAutoLogonClear, '자동 로그온 해제'],
     ['#bulk-unlock', bulkUnlock, '잠금 해제'],
     ['#bulk-reboot', bulkReboot, '재부팅'],
     ['#bulk-shutdown', bulkShutdown, '종료'],
+    ['#bulk-job-pause', bulkJobPause, '작업 일시중지'],
+    ['#bulk-job-resume', bulkJobResume, '작업 재개'],
+    ['#bulk-job-cancel', bulkJobCancel, '작업 취소'],
+    ['#bulk-job-force-stop', bulkJobForceStop, '작업 강제 중단'],
   ];
   for (const [selector, handler, label] of bulkHandlers) {
     $(selector)?.addEventListener('click', async () => {
