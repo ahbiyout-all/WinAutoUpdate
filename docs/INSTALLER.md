@@ -5,7 +5,7 @@
 > `/LabManagerTokenFile`, 내장 토큰 없이 LabManager URL만으로 설치합니다.
 
 이 문서는 Windows PC에 UpdateAgent를 배포하는 공식 설치 프로그램 설계와 사용법을 정리합니다.
-Inno Setup 6 기반 설치 프로그램이 **권장 방식**이며, 기존 WiX MSI는 대안으로 유지됩니다.
+Inno Setup 6 기반 설치 프로그램이 **권장이자 유일한 릴리스 설치 파일**입니다. WiX MSI 소스는 수동 대안으로 남아 있지만 릴리스 워크플로에서는 더 이상 생성·첨부하지 않습니다.
 
 - 개발자: AhBiYout
 - GitHub: <https://github.com/ahbiyout-all>
@@ -556,8 +556,8 @@ build\agent\<버전>\
 
 ## 11. MSI와의 관계
 
-- Inno Setup 설치 파일이 **권장**입니다.
-- WiX MSI(`artifacts\msi\UpdateAgent.Agent-<버전>-x64.msi`)는 대안으로 유지됩니다.
+- Inno Setup 설치 파일이 **권장이자 릴리스 설치 파일**입니다.
+- WiX MSI(`artifacts\msi\UpdateAgent.Agent-<버전>-x64.msi`)는 수동 대안으로만 빌드할 수 있으며, GitHub Release에는 더 이상 첨부하지 않습니다.
 - MSI가 설치된 PC에 Inno 설치 파일을 실행하면 MSI 제품을 자동 제거한 뒤 Inno로 전환합니다.
 - MSI 설계와 제약은 [`MSI.md`](MSI.md)를 참고하세요.
 

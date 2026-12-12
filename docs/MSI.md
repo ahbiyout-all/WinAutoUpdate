@@ -6,7 +6,8 @@
 > 상태: **구현 완료, 상승된 VM/실 PC 검증 대기**. MSI 빌드와 ICE 검증은 통과했습니다.
 > 범위: Phase 0 파일럿 이후, 학생 PC 에이전트를 `install-service.ps1` 대신 MSI로 배포하는 것.
 >
-> **권장 설치 방식은 Inno Setup입니다.** 이 문서의 MSI는 대안으로 유지됩니다.
+> **권장이자 릴리스 설치 방식은 Inno Setup입니다.** 이 문서의 MSI는 수동 대안으로만 유지되며,
+> GitHub Release 워크플로는 더 이상 MSI를 생성하거나 첨부하지 않습니다.
 > 개별 파일(Unpacked Multi-File) 설치, 무인 설치, 프로그램 추가/제거 등록은
 > [`INSTALLER.md`](INSTALLER.md), 순수 Guard DLL의 빌드·패키징 규칙은 [`PURE-DLL.md`](PURE-DLL.md)를 참고하세요.
 > 학생용 MSI는 **인바운드 방화벽 규칙을 만들지 않습니다**
@@ -461,8 +462,8 @@ installer\
 artifacts\
   staging\                    ← build-msi.ps1이 만드는 임시 게시물
   msi\
-    UpdateAgent.Agent-0.1.90-x64.msi
-    UpdateAgent.Agent-0.1.90-x64.msi.sha256
+    UpdateAgent.Agent-0.1.91-x64.msi
+    UpdateAgent.Agent-0.1.91-x64.msi.sha256
     build-info.json
 ```
 
@@ -473,7 +474,7 @@ artifacts\
   <PropertyGroup>
     <OutputType>Package</OutputType>
     <Platform>x64</Platform>
-    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.90</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.91</ProductVersion>
     <PublishRoot Condition="'$(PublishRoot)' == ''">$(MSBuildThisFileDirectory)..\..\publish</PublishRoot>
     <DefineConstants>ProductVersion=$(ProductVersion);PublishRoot=$(PublishRoot)</DefineConstants>
   </PropertyGroup>
@@ -502,7 +503,7 @@ artifacts\
 
 ```powershell
 .\scripts\publish.ps1
-.\scripts\build-msi.ps1 -ProductVersion 0.1.90
+.\scripts\build-msi.ps1 -ProductVersion 0.1.91
 ```
 
 ```powershell
@@ -511,12 +512,12 @@ dotnet build .\installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer
   -c Release `
   -t:Rebuild `
   -p:Platform=x64 `
-  -p:ProductVersion=0.1.90 `
+  -p:ProductVersion=0.1.91 `
   -p:PublishRoot="$PWD\artifacts\staging"
 
 # 검증 (저장소 루트에서)
 dotnet tool restore
-dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.90-x64.msi
+dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.91-x64.msi
 ```
 
 ### 8-4. 버전 규칙
@@ -618,9 +619,9 @@ $env:UPDATEAGENT_SIGN_THUMBPRINT = '<secret-store-value>'
 .\scripts\build-inno.ps1 -Sign -TimestampUrl "http://timestamp.digicert.com"
 
 # 수동 재검증(빌드 스크립트도 같은 명령을 모든 서명 파일에 실행합니다)
-signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.90-x64.msi
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.90-x64.exe
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.90-x64.exe
+signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.91-x64.msi
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.91-x64.exe
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.91-x64.exe
 ```
 
 - `/pa`는 Authenticode 검증 정책을 사용하고 `/all`은 타임스탬프를 포함한
@@ -669,13 +670,13 @@ signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.90-x6
 
 ```powershell
 # 최소 UI (수동 설치)
-msiexec /i ".\UpdateAgent.Agent-0.1.90-x64.msi" /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.91-x64.msi" /norestart /l*v ".\install.log"
 
 # 무인 설치
-msiexec /i ".\UpdateAgent.Agent-0.1.90-x64.msi" /qn /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.91-x64.msi" /qn /norestart /l*v ".\install.log"
 
 # 무인 + CLI
-msiexec /i ".\UpdateAgent.Agent-0.1.90-x64.msi" /qn /norestart ADDLOCAL=CliFeature
+msiexec /i ".\UpdateAgent.Agent-0.1.91-x64.msi" /qn /norestart ADDLOCAL=CliFeature
 ```
 
 - URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
@@ -694,7 +695,7 @@ msiexec /i ".\UpdateAgent.Agent-0.1.90-x64.msi" /qn /norestart ADDLOCAL=CliFeatu
 ### 10-4. 제거
 
 ```powershell
-msiexec /x ".\UpdateAgent.Agent-0.1.90-x64.msi" /qn /norestart /l*v ".\uninstall.log"
+msiexec /x ".\UpdateAgent.Agent-0.1.91-x64.msi" /qn /norestart /l*v ".\uninstall.log"
 ```
 
 또는:

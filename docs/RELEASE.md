@@ -17,7 +17,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.90</Version>
+<Version>0.1.91</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.
@@ -41,7 +41,7 @@
 | `installer\InnoSetup\UpdateAgent.LabManager.iss` | `#define AppVersion` |
 | `installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer.wixproj` | `ProductVersion` |
 
-버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.90`).
+버전은 `Major.Minor.Build` 형식의 숫자 3자리만 사용합니다(예: `0.1.91`).
 `0.1.0-beta` 같은 접두/접미사는 릴리스 파일 이름과 Inno `VersionInfoVersion`을 깨뜨리므로 사용하지 않습니다.
 
 ## 2. 릴리스 흐름
@@ -57,10 +57,9 @@ github-push.ps1
   └─ push ──────────────────────────▶ v*.*.* 태그 감지
                                        ├─ build/test
                                        ├─ publish
-                                       ├─ Inno Setup + MSI 빌드
+                                       ├─ Inno Setup 빌드
                                        └─ 설치 파일만 업로드 ─────────▶ Release v<version>
-                                                                          ├─ *Setup*.exe
-                                                                          └─ *.msi
+                                                                          └─ *Setup*.exe (Agent, LabManager)
 ```
 
 LabManager는 30분마다(강제 확인 시 즉시) GitHub Releases API를 조회하고,
@@ -134,7 +133,7 @@ scripts\github-push.bat -Bump patch
 
 > `github-push.ps1`과 `github-push.bat`은 **저장소에 올라가지 않도록**
 > `.gitignore`에서 제외되어 있습니다. 새로 복제한 환경에는 없으므로 로컬에 직접 준비해야 합니다.
-> 저장소에 포함된 `scripts\publish.ps1`, `build-inno.ps1`, `build-msi.ps1`로 수동 릴리스도 가능합니다.
+> 저장소에 포함된 `scripts\publish.ps1`, `build-inno.ps1`로 Inno Setup 기준 수동 릴리스도 가능합니다.
 
 ### DryRun
 
@@ -169,16 +168,14 @@ Windows PowerShell 5.1에서 `gh`/`git` 출력을 파이프로 읽어 노트를 
 - `actions/checkout@v5`
 - `actions/setup-dotnet@v5` + .NET `10.0.x`
 - Chocolatey로 Inno Setup 6 설치
-- `dotnet tool restore`로 WiX 5.0.2 검증 도구 복원
 
 ### 산출물
 
-워크플로는 아래 파일만 Release 자산으로 업로드합니다.
+워크플로는 아래 파일만 Release 자산으로 업로드합니다. MSI는 생성하거나 첨부하지 않습니다.
 
 ```text
 UpdateAgent.Agent-Setup-<버전>-x64.exe
 UpdateAgent.LabManager-Setup-<버전>-x64.exe
-UpdateAgent.Agent-<버전>-x64.msi        (대안)
 ```
 
 - `.sha256` 사이드카 파일, `build-info.json`, 로그, 문서는 **업로드하지 않습니다.**
@@ -191,16 +188,19 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 ## 5. 자산 이름 규칙
 
-| 제품 | Inno Setup (권장) | MSI (대안) |
-|---|---|---|
-| Agent | `UpdateAgent.Agent-Setup-<버전>-x64.exe` | `UpdateAgent.Agent-<버전>-x64.msi` |
-| LabManager | `UpdateAgent.LabManager-Setup-<버전>-x64.exe` | 없음 (현재 Inno만) |
+| 제품 | 릴리스 자산 (Inno Setup) |
+|---|---|
+| Agent | `UpdateAgent.Agent-Setup-<버전>-x64.exe` |
+| LabManager | `UpdateAgent.LabManager-Setup-<버전>-x64.exe` |
+
+MSI는 릴리스 자산이 아닙니다. 로컬에서 `scripts\build-msi.ps1`로 수동 빌드할 수는 있지만
+GitHub Release에는 업로드하지 않습니다.
 
 `GitHubReleaseChecker`는 제품 접두사(`UpdateAgent.Agent-` / `UpdateAgent.LabManager-`)가 붙은
 자산만 후보로 사용하고, 그 안에서 다음 순서로 선택합니다.
 
 1. 이름에 `Setup`이 포함된 `.exe` (Inno Setup)
-2. `.msi`
+2. `.msi` (과거 릴리스 호환)
 3. 해당 제품의 첫 번째 자산
 
 다른 제품의 설치 파일은 절대 다운로드 링크로 제안하지 않습니다. 제품 자산이 없으면
@@ -208,7 +208,7 @@ UpdateAgent.Agent-<버전>-x64.msi        (대안)
 
 ## 6. 태그와 릴리스 규칙
 
-- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.90`)
+- 태그 형식: `v<Major.Minor.Build>` (예: `v0.1.91`)
 - 태그와 `Directory.Build.props` 버전은 **반드시 같아야** 합니다.
 - 같은 버전으로 다시 릴리스하지 않습니다. 수정은 Build 번호를 올립니다.
 - 릴리스 노트에는 최소한 아래를 포함합니다.
@@ -258,9 +258,8 @@ API에서 `requireUserConfirmation: false`를 명시하면 사용자 확인 없�
 | 대시보드에 업데이트가 안 뜸 | 저장소가 비공개라 인증 없이 조회 불가 | 저장소를 공개로 전환하거나 공개 미러에서 확인 |
 | "확인 실패"만 표시 | 네트워크/프록시/GitHub API 차단 | 교사 PC에서 `https://api.github.com` 접속 확인 |
 | 최신 버전인데 팝업이 뜸 | `Directory.Build.props` 버전이 태그보다 낮음 | 버전을 올리고 새 태그로 릴리스 |
-| `.msi`가 다운로드됨 | 릴리스에 `*Setup*.exe`가 없음 | Inno Setup 설치 파일을 릴리스에 첨부 |
+| `.msi`가 다운로드됨 | 과거 릴리스에 `*Setup*.exe`가 없음 | 최신 릴리스의 Inno Setup 설치 파일 사용 |
 | Actions에서 Inno 컴파일 실패 | 러너에 Inno Setup 없음 | 워크플로의 `Install Inno Setup 6` 단계 확인 |
-| Actions에서 MSI 검증 실패 | WiX 도구 복원 실패 | `dotnet tool restore` 단계/네트워크 확인 |
 | 태그 push 후 릴리스가 안 생김 | Actions 권한 부족 | 저장소 Settings → Actions → Workflow permissions를 `Read and write`로 설정 |
 | 같은 버전 태그가 이미 있음 | 버전을 올리지 않음 | Build 번호를 올리거나 `-AllowSameVersion` 사용 |
 
@@ -289,14 +288,12 @@ API에서 `requireUserConfirmation: false`를 명시하면 사용자 확인 없�
 - [ ] 인증서가 로컬 인증서 저장소에서만 공급되었는가
       (저장소·로그·릴리스 노트에 지문 없음)
 - [ ] `scripts\build-inno.ps1`로 두 설치 파일 생성
-- [ ] `scripts\build-msi.ps1`로 MSI 생성(필요 시)
 - [ ] `artifacts\inno\build-info.json`의 `containsSecrets`가 `false`인가
       (앱 토큰 인증이 없어 설치 파일에 토큰을 내장하지 않는다)
 - [ ] 설치 파일·릴리스 노트·로그에 토큰 같은 비밀값이 포함되지 않았는가
 - [ ] `-DryRun`이 git config를 포함한 git 설정을 변경하지 않는가
 - [ ] 릴리스 노트의 주요 변경 사항이 이전 태그 이후 커밋 제목에서 생성되었는가 (제품 범위 불변 문구는 예외)
 - [ ] 릴리스 존재 확인이 태그 직접 조회로 이루어지는가
-- [ ] 학생용 MSI에 인바운드 방화벽 규칙이 없는가 (교사 LabManager 규칙만 등록)
 - [ ] 체크인/감사 로그 시각이 UTC로 일관되는가 (`completed_at`은 서버 기준)
 - [ ] 릴리스 자산이 설치 파일만인가
 - [ ] SHA-256을 릴리스 노트에 기록했는가
@@ -304,7 +301,7 @@ API에서 `requireUserConfirmation: false`를 명시하면 사용자 확인 없�
 
 릴리스 후:
 
-- [ ] GitHub Release에 설치 파일 3개(Agent Inno, LabManager Inno, MSI)가 있는가
+- [ ] GitHub Release에 설치 파일 2개(Agent Inno, LabManager Inno)가 있는가
 - [ ] 태그(`v<버전>`)와 `Directory.Build.props` 버전이 같은가
 - [ ] LabManager 대시보드(앱 모드 창)에서 새 버전 팝업이 뜨는가
 - [ ] 다운로드 버튼이 올바른 자산을 가리키는가

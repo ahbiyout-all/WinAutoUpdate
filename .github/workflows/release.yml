@@ -133,9 +133,6 @@ jobs:
           Write-Host "ISCC: $iscc ($isccVersionText)"
           "iscc=$iscc" >> $env:GITHUB_OUTPUT
 
-      - name: Restore .NET tools
-        run: dotnet tool restore
-
       - name: Build
         run: dotnet build UpdateAgent.sln -c Release --nologo
 
@@ -149,9 +146,6 @@ jobs:
         env:
           ISCC_PATH: ${{ steps.inno.outputs.iscc }}
         run: .\scripts\build-inno.ps1 -NoPublish -IsccPath $env:ISCC_PATH
-
-      - name: Build MSI (alternative)
-        run: .\scripts\build-msi.ps1
 
       - name: Prepare release notes
         env:
@@ -167,15 +161,10 @@ jobs:
           }
 
           $innoInfo = Get-Content -LiteralPath 'artifacts\inno\build-info.json' -Raw | ConvertFrom-Json
-          $msiInfo = Get-Content -LiteralPath 'artifacts\msi\build-info.json' -Raw | ConvertFrom-Json
 
           # 잘못된 버전 메타데이터가 있는 아티팩트는 릴리스하지 않는다.
-          foreach ($pair in @(@('Inno', $innoInfo), @('MSI', $msiInfo))) {
-            $label = $pair[0]
-            $info = $pair[1]
-            if ($info.productVersion -ne $version) {
-              throw "$label build-info productVersion '$($info.productVersion)' does not match $version."
-            }
+          if ($innoInfo.productVersion -ne $version) {
+            throw "Inno build-info productVersion '$($innoInfo.productVersion)' does not match $version."
           }
 
           $lines = [System.Collections.Generic.List[string]]::new()
@@ -188,14 +177,12 @@ jobs:
           foreach ($setup in $innoInfo.setupFiles) {
             $lines.Add(('- `{0}` ({1:N1} MB)' -f $setup.setupFile, ($setup.sizeBytes / 1MB)))
           }
-          $lines.Add(('- `{0}` ({1:N1} MB) — 대안(MSI)' -f $msiInfo.msiFile, ($msiInfo.msiSizeBytes / 1MB)))
           $lines.Add('')
           $lines.Add('## SHA-256')
           $lines.Add('')
           foreach ($setup in $innoInfo.setupFiles) {
             $lines.Add(('- `{0}`: `{1}`' -f $setup.setupFile, $setup.sha256))
           }
-          $lines.Add(('- `{0}`: `{1}`' -f $msiInfo.msiFile, $msiInfo.sha256))
           $lines.Add('')
           $lines.Add('## 주요 변경 사항')
           $lines.Add('')
@@ -293,7 +280,6 @@ jobs:
             "UpdateAgent.Agent-Setup-$version-x64.exe",
             "UpdateAgent.LabManager-Setup-$version-x64.exe"
           )
-          $expectedMsiName = "UpdateAgent.Agent-$version-x64.msi"
 
           $innoAssets = @($expectedInnoNames | ForEach-Object {
             $path = Join-Path (Join-Path $PWD.Path 'artifacts\inno') $_
@@ -302,22 +288,14 @@ jobs:
             }
             (Resolve-Path -LiteralPath $path).Path
           })
-          $msiPath = Join-Path (Join-Path $PWD.Path 'artifacts\msi') $expectedMsiName
-          if (-not (Test-Path -LiteralPath $msiPath)) {
-            throw "Expected release asset is missing: $msiPath"
-          }
-          $msiAssets = @((Resolve-Path -LiteralPath $msiPath).Path)
-          $assets = @($innoAssets + $msiAssets)
+          $assets = @($innoAssets)
 
           if ($innoAssets.Count -ne 2) {
             throw "Expected exactly two Inno Setup installers, found $($innoAssets.Count)."
           }
-          if ($msiAssets.Count -ne 1) {
-            throw "Expected exactly one MSI, found $($msiAssets.Count)."
-          }
           foreach ($asset in $assets) {
             $extension = [IO.Path]::GetExtension($asset).ToLowerInvariant()
-            if ($extension -notin @('.exe', '.msi')) {
+            if ($extension -ne '.exe') {
               throw "Unexpected release asset: $asset"
             }
           }
@@ -367,7 +345,7 @@ jobs:
             Write-Host "Updating existing release $tag."
 
             # 이전 버전 등 기대하지 않는 자산은 업로드 전에 제거한다.
-            $expectedNames = @($expectedInnoNames + $expectedMsiName)
+            $expectedNames = @($expectedInnoNames)
             $currentAssets = @(& gh release view $tag --json assets --jq '.assets[].name' |
               Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
             if ($LASTEXITCODE -ne 0) { throw "Failed to list assets for $tag." }

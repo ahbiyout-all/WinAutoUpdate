@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-12 v0.1.91 — 릴리스 파이프라인에서 MSI 생성 제거
+
+### 변경 내용
+
+- GitHub Actions 릴리스 워크플로에서 WiX MSI 빌드·ICE 검증·Release 자산 업로드 단계를 제거했습니다.
+- 릴리스 자산은 Inno Setup 설치 파일 2개(`Agent`, `LabManager`)만 허용합니다. 릴리스 노트의 MSI 크기·SHA-256 줄도 더 이상 만들지 않습니다.
+- 기존 `v0.1.90` 릴리스의 MSI 자산은 삭제하지 않았습니다.
+- `scripts\build-msi.ps1`과 WiX 소스는 수동 대안으로 남겨 두었습니다. 필요할 때만 로컬에서 MSI를 빌드할 수 있으며 GitHub Release에는 첨부하지 않습니다.
+- `docs/RELEASE.md`, `docs/INSTALLER.md`, `docs/MSI.md`, `README.md`의 릴리스 자산·MSI 설명을 현재 파이프라인에 맞췄습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release --no-build`: **788개 통과**, 실패 0, 건너뜀 0.
+- 릴리스 워크플로 회귀 테스트가 MSI 자산·`build-msi.ps1` 호출이 없음을 확인합니다.
+
+---
+
 ## 2026-12-11 v0.1.90 — 서버 전체 대상 일괄 명령 확장과 사전 점검 순서 개선
 
 ### 변경 내용

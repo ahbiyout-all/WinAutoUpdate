@@ -144,21 +144,22 @@ public sealed class Improvement09TauriCleanupTests
     }
 
     [Fact]
-    public void ReleaseWorkflow_StillUploadsOnlyTwoExesAndOneMsi()
+    public void ReleaseWorkflow_StillUploadsOnlyTwoInnoSetupInstallers()
     {
         var workflow = Read(Workflow);
         foreach (var asset in new[]
                  {
                      "\"UpdateAgent.Agent-Setup-$version-x64.exe\"",
                      "\"UpdateAgent.LabManager-Setup-$version-x64.exe\"",
-                     "\"UpdateAgent.Agent-$version-x64.msi\"",
-                     "$innoAssets.Count -ne 2", "$msiAssets.Count -ne 1",
+                     "$innoAssets.Count -ne 2",
                      "gh release upload $tag @assets --clobber",
                  })
         {
             Assert.Contains(asset, workflow, StringComparison.Ordinal);
         }
 
+        Assert.DoesNotContain("\"UpdateAgent.Agent-$version-x64.msi\"", workflow, StringComparison.Ordinal);
+        Assert.DoesNotContain("build-msi.ps1", workflow, StringComparison.Ordinal);
         Assert.DoesNotContain("tauri", workflow, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(".msix", workflow, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(".appx", workflow, StringComparison.OrdinalIgnoreCase);
@@ -166,7 +167,7 @@ public sealed class Improvement09TauriCleanupTests
         var release = Read("docs/RELEASE.md");
         Assert.Contains("UpdateAgent.Agent-Setup-<버전>-x64.exe", release, StringComparison.Ordinal);
         Assert.Contains("UpdateAgent.LabManager-Setup-<버전>-x64.exe", release, StringComparison.Ordinal);
-        Assert.Contains("UpdateAgent.Agent-<버전>-x64.msi", release, StringComparison.Ordinal);
+        Assert.DoesNotContain("UpdateAgent.Agent-<버전>-x64.msi", release, StringComparison.Ordinal);
         Assert.DoesNotContain("Tauri", release, StringComparison.OrdinalIgnoreCase);
     }
 

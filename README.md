@@ -123,8 +123,8 @@ dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj
 > 로컬에 남아 있는 실험 폴더는 Git에서 무시되며 빌드·배포 경로가 아닙니다.
 > 교사용 관리 콘솔은 시스템 Edge/Chrome의 `--app=` 단독 창으로 계속 실행됩니다.
 
-MSI는 솔루션 빌드에 포함되지 않습니다(일반 빌드에 WiX 복원을 강제하지 않기 위해).
-설치 프로그램이 필요하면 `publish.ps1` 후 `build-inno.ps1`(권장) 또는 `build-msi.ps1`을 실행합니다.
+MSI는 솔루션 빌드와 릴리스 워크플로에 포함되지 않습니다(일반 빌드에 WiX 복원을 강제하지 않기 위해).
+설치 프로그램이 필요하면 `publish.ps1` 후 `build-inno.ps1`(권장)을 실행합니다. MSI가 필요한 경우에만 `build-msi.ps1`을 수동으로 실행하며, GitHub Release에는 첨부되지 않습니다.
 
 에이전트만 빠르게 빌드하려면 저장소 루트의 `build.bat`을 더블클릭하거나 실행합니다.
 `Directory.Build.props`의 버전을 읽어 설치 파일 이름에 버전을 붙이고, 버전별 폴더에 모은 뒤 탐색기를 엽니다.
@@ -394,7 +394,7 @@ LabManager 대시보드에 업데이트 팝업을 표시합니다. 설치 파일
 # 태그(v*.*.*) push 시 GitHub Actions가 설치 파일을 빌드해 Release에 첨부
 ```
 
-- 릴리스 자산은 Inno Setup 설치 파일 2개(`*Setup*.exe`)와 MSI 1개, 총 3개만 허용합니다.
+- 릴리스 자산은 Inno Setup 설치 파일 2개(`*Setup*.exe`)만 허용합니다. MSI는 릴리스 파이프라인에서 생성·첨부하지 않습니다.
 - SHA-256은 릴리스 노트에 기록합니다.
 - 상세 절차와 문제 해결: [`docs/RELEASE.md`](docs/RELEASE.md)
 

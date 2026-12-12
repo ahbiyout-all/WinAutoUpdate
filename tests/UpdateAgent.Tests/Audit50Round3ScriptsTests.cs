@@ -131,15 +131,15 @@ public sealed class Audit50Round3ScriptsTests
         var text = Read(".github/workflows/release.yml");
 
         Assert.Contains("if ($env:GITHUB_REF_NAME -cne $tag)", text);
-        Assert.Contains("if ($info.productVersion -ne $version)", text);
+        Assert.Contains("if ($innoInfo.productVersion -ne $version)", text);
         Assert.Contains("표시되지 않은 변경 {0}건은 이 릴리스 노트에서 확인 불가", text);
 
         Assert.Contains("UpdateAgent.Agent-Setup-$version-x64.exe", text);
         Assert.Contains("UpdateAgent.LabManager-Setup-$version-x64.exe", text);
-        Assert.Contains("UpdateAgent.Agent-$version-x64.msi", text);
-        Assert.Contains("$assets = @($innoAssets + $msiAssets)", text);
-        Assert.Contains("if ($extension -notin @('.exe', '.msi'))", text);
-        Assert.Contains("$expectedNames = @($expectedInnoNames + $expectedMsiName)", text);
+        Assert.DoesNotContain("UpdateAgent.Agent-$version-x64.msi", text);
+        Assert.Contains("$assets = @($innoAssets)", text);
+        Assert.Contains("if ($extension -ne '.exe')", text);
+        Assert.Contains("$expectedNames = @($expectedInnoNames)", text);
         Assert.Contains("gh release upload $tag @assets --clobber", text);
 
         var notesStart = text.IndexOf("Prepare release notes", StringComparison.Ordinal);
