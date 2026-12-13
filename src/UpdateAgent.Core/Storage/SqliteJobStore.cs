@@ -148,6 +148,25 @@ public sealed class SqliteJobStore : IJobStore
         return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
+    /// <summary>현재 값이 기대값과 같을 때만 비운다. 그 사이 새로 저장된 값을 지우지 않는다.</summary>
+    public async Task<bool> ClearSettingIfUnchangedAsync(
+        string key, string expectedValue, CancellationToken cancellationToken = default)
+    {
+        var cleared = false;
+        await ExecuteWithBusyRetryAsync(async () =>
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "UPDATE settings SET value = '', updated_at = $ts WHERE key = $key AND value = $expected;";
+            command.Parameters.AddWithValue("$key", key);
+            command.Parameters.AddWithValue("$expected", expectedValue);
+            command.Parameters.AddWithValue("$ts", UtcClock.FormatNow());
+            cleared = await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }, cancellationToken);
+        return cleared;
+    }
+
     public async Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default)
     {
         await ExecuteWithBusyRetryAsync(async () =>

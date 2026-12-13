@@ -140,16 +140,26 @@ if ($null -eq $agent) {
 
 if ($PSBoundParameters.ContainsKey('LabManagerUrl')) {
     $normalized = $LabManagerUrl.Trim().TrimEnd('/')
-    $uri = $null
-    if (-not [Uri]::TryCreate($normalized, [UriKind]::Absolute, [ref]$uri) -or
-        ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
-        throw 'LabManagerUrl must be an absolute http/https URL without credentials.'
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        # Empty URL follows the tray disconnect semantics: clear the server and go local-only.
+        Set-JsonProperty $agent "LabManagerUrl" ""
+        Set-JsonProperty $agent "CheckInEnabled" $false
+        $changes.Add("LabManagerUrl=(none, local-only)")
     }
-    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
-        throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to the config.'
+    else {
+        $uri = $null
+        if (-not [Uri]::TryCreate($normalized, [UriKind]::Absolute, [ref]$uri) -or
+            ($uri.Scheme -ne 'http' -and $uri.Scheme -ne 'https')) {
+            throw 'LabManagerUrl must be an absolute http/https URL without credentials.'
+        }
+        if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+            throw 'LabManagerUrl must not contain userinfo (user:password@host); credentials are never written to the config.'
+        }
+        Set-JsonProperty $agent "LabManagerUrl" $normalized
+        # A no-server install may have stored CheckInEnabled=false; setting a URL must re-enable check-in.
+        Set-JsonProperty $agent "CheckInEnabled" $true
+        $changes.Add("LabManagerUrl=$normalized")
     }
-    Set-JsonProperty $agent "LabManagerUrl" $normalized
-    $changes.Add("LabManagerUrl=$normalized")
 }
 
 if ($PSBoundParameters.ContainsKey('SessionHelperPath')) {

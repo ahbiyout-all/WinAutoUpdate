@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using UpdateAgent.Core.Maestro;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Windows;
 using UpdateAgent.Core.Windows.AutoLogon;
@@ -171,11 +172,15 @@ public sealed class LocalUpdateTrigger
         }
 
         // 업데이트 설정에서 컴퓨터 복구 프로그램 사용 확인을 껐다면 이 PC는 복구 프로그램을
-        // 사용하지 않는 것으로 보고 시작 전 Maestro 확인을 생략한다.
-        var skipRecoveryCheck = request.Options is { CheckRecoveryProgram: false };
+        // 사용하지 않는 것으로 보고 시작 전 Maestro 확인을 생략한다. 단, 복구 프로그램이
+        // 실제로 감지되면 설정만으로 확인을 위조하지 않고 확인을 요구한다(fail-closed).
+        var recoverySettingOff = request.Options is { CheckRecoveryProgram: false };
+        var skipRecoveryCheck = recoverySettingOff && CanSkipRecoveryCheck(DetectMaestroSafely());
         if (!skipRecoveryCheck && policy.RequireMaestroManualConfirmation && !request.MaestroConfirmed)
         {
-            return Fail("Maestro를 수동 복구 모드로 전환하고 확인해야 작업을 시작할 수 있습니다.");
+            return Fail(recoverySettingOff
+                ? "컴퓨터 복구 프로그램이 감지되어 사용 확인을 생략할 수 없습니다. Maestro 복원 보호 해제를 확인해야 합니다."
+                : "Maestro를 수동 복구 모드로 전환하고 확인해야 작업을 시작할 수 있습니다.");
         }
 
         var confirmed = skipRecoveryCheck || request.MaestroConfirmed || !policy.RequireMaestroManualConfirmation;
@@ -430,8 +435,16 @@ public sealed class LocalUpdateTrigger
 
         // agent.json은 reloadOnChange로 다시 읽히지만 파일 감지에는 잠시 걸릴 수 있다.
         // 응답을 돌려주기 전에 새 설정이 options에 반영될 때까지 짧게 기다려,
-        // 뒤이은 즉시 체크인이 새 주소로 동작하게 한다.
-        await WaitForServerConfigReloadAsync(appliedUrl, cancellationToken).ConfigureAwait(false);
+        // 뒤이은 즉시 체크인이 새 주소로 동작하게 한다. 반영되지 않으면 성공으로 속이지 않는다.
+        var appliedLive = await WaitForServerConfigReloadAsync(appliedUrl, cancellationToken).ConfigureAwait(false);
+        if (!appliedLive)
+        {
+            _logger.LogWarning("LabManager 서버 주소가 파일에는 저장됐지만 실시간 설정에 적용되지 않았습니다.");
+            return Fail(
+                "서버 주소는 파일에 저장했지만 즉시 적용되지 않았습니다. " +
+                "환경 변수(Agent__LabManagerUrl 등)가 agent.json 설정을 덮고 있거나 새 설정이 유효하지 않을 수 있습니다. " +
+                "서비스를 다시 시작하거나 환경 변수를 확인하세요.");
+        }
 
         return new LocalControlResponse
         {
@@ -442,18 +455,45 @@ public sealed class LocalUpdateTrigger
         };
     }
 
-    private async Task WaitForServerConfigReloadAsync(string appliedUrl, CancellationToken cancellationToken)
+    /// <summary>설정에서 복구 프로그램 확인을 껐고 실제 감지에서도 복구 프로그램이 없을 때만 생략할 수 있다.</summary>
+    internal static bool CanSkipRecoveryCheck(MaestroDetectionResult maestro) =>
+        !maestro.Installed && !maestro.DetectionFailed;
+
+    private static MaestroDetectionResult DetectMaestroSafely()
     {
-        if (_optionsMonitor is null) return;
+        try
+        {
+            return new MaestroDetector().Detect();
+        }
+        catch
+        {
+            // 감지 실패는 "없음"이 아니라 확인 불가로 취급한다(fail-closed).
+            return MaestroDetectionResult.Failed;
+        }
+    }
+
+    private async Task<bool> WaitForServerConfigReloadAsync(string appliedUrl, CancellationToken cancellationToken)
+    {
+        if (_optionsMonitor is null) return true;
 
         var clearing = appliedUrl.Length == 0;
         for (var i = 0; i < 30; i++)
         {
-            var current = _optionsMonitor.CurrentValue;
+            AgentOptions current;
+            try
+            {
+                current = _optionsMonitor.CurrentValue;
+            }
+            catch (OptionsValidationException)
+            {
+                // 새 설정이 유효성 검사를 통과하지 못해 모니터가 거부한 경우다.
+                return false;
+            }
+
             var matches = clearing
                 ? string.IsNullOrWhiteSpace(current.LabManagerUrl) && !current.CheckInEnabled
                 : string.Equals(current.LabManagerUrl?.TrimEnd('/'), appliedUrl, StringComparison.OrdinalIgnoreCase);
-            if (matches) return;
+            if (matches) return true;
 
             try
             {
@@ -461,9 +501,11 @@ public sealed class LocalUpdateTrigger
             }
             catch (OperationCanceledException)
             {
-                return;
+                return false;
             }
         }
+
+        return false;
     }
 
     /// <summary>상태 앱에서 Windows 자동 로그온을 해제한다.</summary>

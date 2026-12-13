@@ -370,9 +370,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             _pauseReason = reason;
             _manualPause = reason == PauseReason.Manual;
             _pausedSince ??= UtcClock.Now;
+            var acted = false;
 
             if (_activeContext is not null && !_activeContext.IsTerminal)
             {
+                acted = true;
                 // 재부팅이 이미 예약됐으면 상태만 Paused로 바꿔서는 막을 수 없다. 예약을 취소한다.
                 if (_activeContext.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting)
                 {
@@ -413,10 +415,12 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     context.PauseUntil = PauseDeadline(context.Policy);
                     await PersistAsync(context, cancellationToken);
                     _current = context.ToDetail();
+                    acted = true;
                 }
             }
 
-            return _current?.Summary;
+            // 실제로 일시중지한 작업이 없을 때 지난 종료 요약으로 성공을 보고하지 않는다.
+            return acted ? _current?.Summary : null;
         }
         finally
         {
@@ -523,8 +527,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 // ignore
             }
 
+            var acted = false;
             if (_activeContext is not null && !_activeContext.IsTerminal)
             {
+                acted = true;
                 if (!_isRunning)
                 {
                     MarkCancelled(_activeContext);
@@ -541,10 +547,12 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     MarkCancelled(context);
                     await PersistAsync(context, cancellationToken);
                     _current = context.ToDetail();
+                    acted = true;
                 }
             }
 
-            return _current?.Summary;
+            // 실제로 취소한 작업이 없을 때 지난 종료 요약으로 성공을 보고하지 않는다.
+            return acted ? _current?.Summary : null;
         }
         finally
         {

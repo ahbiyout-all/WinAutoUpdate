@@ -29,7 +29,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.95"
+  #define AppVersion "0.1.96"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -1066,13 +1066,6 @@ begin
   IniPath := ResolveInstallConfigFile;
   if FileExists(IniPath) then
     Log('Loading agent install settings from: ' + IniPath);
-  if FileHasUtf8Bom(IniPath) then
-  begin
-    AgentConfigWriteFailed := True;
-    AgentConfigError := InstallConfigFileName + '에 UTF-8 BOM이 있습니다. ' +
-      'BOM 없이 저장한 뒤 [Agent] 섹션을 확인하세요.';
-    Exit;
-  end;
 
   Url := InstallSetting(IniPath, 'LabManagerUrl', '/LabManagerUrl=');
 
@@ -1088,6 +1081,16 @@ begin
       Log('LabManager URL was left empty in the install wizard; installing without a server.')
     else
       Log('LabManager URL was confirmed or edited in the install wizard.');
+  end;
+
+  { BOM 검사는 실제로 INI가 값의 출처일 때만 적용한다. 명령줄 값이 있거나 대화형 화면에서
+    최종 값을 확정했으면 INI를 읽지 않으므로 BOM이 있어도 중단하지 않는다. }
+  if WizardSilent and (not CmdParamExists('/LabManagerUrl=')) and FileHasUtf8Bom(IniPath) then
+  begin
+    AgentConfigWriteFailed := True;
+    AgentConfigError := InstallConfigFileName + '에 UTF-8 BOM이 있습니다. ' +
+      'BOM 없이 저장한 뒤 [Agent] 섹션을 확인하세요.';
+    Exit;
   end;
 
   ExistingConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
@@ -1234,7 +1237,7 @@ begin
     I := Length(Obj);
     while (I > 0) and (Obj[I] <> '}') do Dec(I);
     if I = 0 then Exit;
-    if I = 2 then
+    if Trim(Copy(Obj, 2, I - 2)) = '' then
       Obj := '{' + KeyPattern + ':' + NewValue + '}'
     else
       Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +
@@ -1285,7 +1288,7 @@ begin
     I := Length(Obj);
     while (I > 0) and (Obj[I] <> '}') do Dec(I);
     if I = 0 then Exit;
-    if I = 2 then
+    if Trim(Copy(Obj, 2, I - 2)) = '' then
       Obj := '{' + KeyPattern + ':' + NewValue + '}'
     else
       Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +

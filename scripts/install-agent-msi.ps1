@@ -413,6 +413,8 @@ if ($null -eq $agent) {
 }
 
 Set-JsonProperty $agent "LabManagerUrl" $LabManagerUrl
+# Re-enable check-in: a previous no-server install may have stored CheckInEnabled=false.
+Set-JsonProperty $agent "CheckInEnabled" $true
 Set-JsonProperty $agent "SessionHelperPath" $sessionHelperPath
 
 if (-not (Test-Path -LiteralPath $sessionHelperPath)) {

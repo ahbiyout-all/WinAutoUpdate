@@ -441,6 +441,14 @@ public sealed class LabStore
                 await settingCommand.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            // 무결성 기준선도 함께 지운다. 같은 ID 재등록 시 옛 지문과 비교해 허위 "설정 변경"이 뜨면 안 된다.
+            await using (var integrityCommand = connection.CreateCommand())
+            {
+                integrityCommand.CommandText = "DELETE FROM settings WHERE key = $key;";
+                integrityCommand.Parameters.AddWithValue("$key", "agent-integrity:" + canonicalId);
+                await integrityCommand.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             // 폐기한 PC의 설치 목록도 함께 지운다. 같은 ID 재등록 시 옛 목록이 되살아나면 안 된다.
             await using (var installedCleanup = connection.CreateCommand())
             {
@@ -1463,8 +1471,19 @@ public sealed class LabStore
         var reference = (now ?? UtcTimestamps.Now).ToUniversalTime();
         var nowText = UtcTimestamps.Format(reference);
         var candidates = new List<AgentCommand>();
+        var expired = new List<AgentCommand>();
 
         await using var connection = await OpenAsync(cancellationToken);
+        // 선택~거부 확정~비밀 폐기를 하나의 쓰기 트랜잭션으로 묶는다. 전달(TakePendingCommandsAsync)과
+        // 겹쳐 만료 직전 명령이 배달되면서 거부되는 경합을 막는다.
+        await using (var begin = connection.CreateCommand())
+        {
+            begin.CommandText = "BEGIN IMMEDIATE;";
+            await begin.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        try
+        {
         await using (var select = connection.CreateCommand())
         {
             select.CommandText = """
@@ -1496,8 +1515,16 @@ public sealed class LabStore
             }
         }
 
-        var expired = new List<AgentCommand>(candidates.Count);
-        if (candidates.Count == 0) return expired;
+        expired = new List<AgentCommand>(candidates.Count);
+        if (candidates.Count == 0)
+        {
+            await using (var commit = connection.CreateCommand())
+            {
+                commit.CommandText = "COMMIT;";
+                await commit.ExecuteNonQueryAsync(cancellationToken);
+            }
+            return expired;
+        }
 
         await using var update = connection.CreateCommand();
         update.CommandText = """
@@ -1534,6 +1561,28 @@ public sealed class LabStore
                 purge.Parameters.AddWithValue($"$id{i}", ids[i]);
             }
             await purge.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+            await using (var commit = connection.CreateCommand())
+            {
+                commit.CommandText = "COMMIT;";
+                await commit.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+        catch
+        {
+            try
+            {
+                await using var rollback = connection.CreateCommand();
+                rollback.CommandText = "ROLLBACK;";
+                await rollback.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // 이미 커밋됐거나 연결이 끊긴 경우 롤백 실패는 무시한다.
+            }
+
+            throw;
         }
 
         // 만료된 StartJob에 연결된 Pending 작업도 함께 실패로 정리한다.

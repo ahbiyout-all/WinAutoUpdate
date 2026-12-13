@@ -722,7 +722,15 @@ async function monitorJobCommand(jobId, action) {
     const response = await fetch(
       `/api/admin/jobs/${encodeURIComponent(jobId)}/${action}`,
       { method: 'POST' });
-    if (!response.ok) throw new Error(`${label} 실패 (${response.status})`);
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const body = await response.json();
+        const messages = [...new Set([body.error, ...(body.errors || [])].filter(Boolean))];
+        detail = messages.length > 0 ? `: ${messages.join(' / ')}` : '';
+      } catch {}
+      throw new Error(`${label} 실패 (${response.status})${detail}`);
+    }
     setError('');
     connect();
   } catch (error) {

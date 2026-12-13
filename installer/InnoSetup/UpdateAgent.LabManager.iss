@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.95"
+  #define AppVersion "0.1.96"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -762,7 +762,7 @@ begin
     I := Length(Obj);
     while (I > 0) and (Obj[I] <> '}') do Dec(I);
     if I = 0 then Exit;
-    if I = 2 then
+    if Trim(Copy(Obj, 2, I - 2)) = '' then
       Obj := '{' + KeyPattern + ':' + NewValue + '}'
     else
       Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +

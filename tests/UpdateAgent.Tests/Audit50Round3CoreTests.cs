@@ -166,6 +166,32 @@ public sealed class Audit50Round3CoreTests
         Assert.Equal(UpdateJobState.Paused, summary?.State);
     }
 
+    [Fact]
+    public async Task PauseAndCancel_WithoutJob_ReturnNull()
+    {
+        var runner = new UpdateJobRunner(
+            new FakeWua(),
+            new FakeStore(),
+            new FakePreflight(),
+            new FakeMaestro(),
+            new FakeReboot(),
+            new FakeSessions(),
+            NullJobProgressSink.Instance,
+            NullLogger<UpdateJobRunner>.Instance,
+            new UpdateJobRunnerOptions
+            {
+                AgentId = "agent-round3",
+                AgentName = "Round3",
+                DryRun = true,
+                OsOverride = Windows11,
+            });
+        await using var owned = runner;
+        await runner.InitializeAsync();
+
+        Assert.Null(await runner.PauseAsync(PauseReason.Manual));
+        Assert.Null(await runner.CancelAsync());
+    }
+
     private static UpdateJobRunner CreateRunner(
         IJobStore store,
         IUserSessionProbe? sessions = null,

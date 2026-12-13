@@ -293,9 +293,26 @@ public partial class ManualUpdateOptionsWindow : Window
 
     private void PolicyAllowedButton_Click(object sender, RoutedEventArgs e)
     {
-        var effective = BuildSelection().LimitTo(_teacherPolicy, _os)
-            with { PresetId = UpdatePolicyPresets.Custom };
-        ApplyOptions(effective);
+        // 범위 체크만 교사 정책 허용 범위로 맞춘다. 재부팅/오버레이 등 나머지 선호는 건드리지 않는다.
+        _applyingPreset = true;
+        try
+        {
+            SecurityCheck.IsChecked = _teacherPolicy.IncludeSecurity && SecurityCheck.IsChecked == true;
+            CriticalCheck.IsChecked = _teacherPolicy.IncludeCritical && CriticalCheck.IsChecked == true;
+            ImportantCheck.IsChecked = _teacherPolicy.IncludeImportant && ImportantCheck.IsChecked == true;
+            OptionalCheck.IsChecked = _teacherPolicy.IncludeOptional && OptionalCheck.IsChecked == true;
+            DriversCheck.IsChecked = _teacherPolicy.IncludeDrivers && DriversCheck.IsChecked == true;
+            DefinitionsCheck.IsChecked = _teacherPolicy.IncludeDefinitionUpdates && DefinitionsCheck.IsChecked == true;
+        }
+        finally
+        {
+            _applyingPreset = false;
+        }
+
+        ValidationText.Text = "";
+        SelectPreset(UpdatePolicyPresets.Custom, applyValues: false);
+        RefreshPolicyLimitNote();
+        RefreshScopeSummary();
     }
 
     private void SelectAllScopesButton_Click(object sender, RoutedEventArgs e) => SetAllScopes(true);

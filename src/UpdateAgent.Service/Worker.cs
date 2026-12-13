@@ -44,6 +44,7 @@ public sealed class Worker : BackgroundService
     private readonly ILogger<Worker> _logger;
 
     private DateTimeOffset? _firstSeen;
+    private string? _lastSnapshotRaw;
     private int _checkInRequested;
     private int _autoLogonClearGate;
     private volatile CancellationTokenSource? _pollDelayCts;
@@ -189,7 +190,19 @@ public sealed class Worker : BackgroundService
             while (!stoppingToken.IsCancellationRequested)
             {
                 Interlocked.Exchange(ref _checkInRequested, 0);
-                await CheckInAsync(stoppingToken);
+                try
+                {
+                    await CheckInAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    // 옵션 다시 읽기 실패처럼 체크인 앞부분에서 던지는 예외가 루프를 죽이지 않게 한다.
+                    _logger.LogError(ex, "체크인 처리 중 오류가 발생했습니다.");
+                }
 
                 if (Volatile.Read(ref _checkInRequested) == 1) continue;
 
@@ -348,6 +361,7 @@ public sealed class Worker : BackgroundService
 
             // 서버가 설치 업데이트 스냅샷 수령을 확정하면 대기 중인 사본을 지운다.
             // 확정 전에는 다음 체크인에 다시 실려 보내므로 응답이 끊겨도 목록이 유실되지 않는다.
+            // 체크인 중 새로 저장된 스냅샷을 지우지 않도록 보낸 원본 값과 같을 때만 지운다.
             var pendingSnapshotAt = request.Telemetry.InstalledUpdates?.ScannedAt;
             if (pendingSnapshotAt is { } pendingAt &&
                 response.InstalledUpdatesSnapshotScannedAt is { } acknowledgedAt &&
@@ -355,8 +369,24 @@ public sealed class Worker : BackgroundService
             {
                 try
                 {
-                    await _store.SetSettingAsync(
-                        CommandExecutor.InstalledUpdatesSettingKey, "", cancellationToken);
+                    if (_store is SqliteJobStore sqlite && _lastSnapshotRaw is not null)
+                    {
+                        await sqlite.ClearSettingIfUnchangedAsync(
+                            CommandExecutor.InstalledUpdatesSettingKey, _lastSnapshotRaw, cancellationToken);
+                    }
+                    else
+                    {
+                        var currentJson = await _store.GetSettingAsync(
+                            CommandExecutor.InstalledUpdatesSettingKey, cancellationToken);
+                        InstalledUpdatesSnapshot? current = string.IsNullOrWhiteSpace(currentJson)
+                            ? null
+                            : UpdateAgentJson.Deserialize<InstalledUpdatesSnapshot>(currentJson);
+                        if (current is not null && current.ScannedAt == pendingAt)
+                        {
+                            await _store.SetSettingAsync(
+                                CommandExecutor.InstalledUpdatesSettingKey, "", cancellationToken);
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -455,6 +485,7 @@ public sealed class Worker : BackgroundService
         {
             var snapshotJson = await _store.GetSettingAsync(
                 CommandExecutor.InstalledUpdatesSettingKey, cancellationToken);
+            _lastSnapshotRaw = snapshotJson;
             if (!string.IsNullOrWhiteSpace(snapshotJson))
             {
                 installedSnapshot = UpdateAgentJson.Deserialize<InstalledUpdatesSnapshot>(snapshotJson);

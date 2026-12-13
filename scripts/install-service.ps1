@@ -176,6 +176,7 @@ if ($null -eq $agent) {
 }
 
 Set-JsonProperty $agent "LabManagerUrl" $LabManagerUrl
+Set-JsonProperty $agent "CheckInEnabled" $true
 Set-JsonProperty $agent "SessionHelperPath" $SessionHelperPath
 Set-JsonProperty $agent "OverlayEnabled" (-not $DisableOverlay)
 Set-JsonProperty $agent "DryRun" ([bool]$DryRun)

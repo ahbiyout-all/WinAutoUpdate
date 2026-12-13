@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using UpdateAgent.Guards;
@@ -93,8 +95,17 @@ public sealed class AgentServerConfigStore
                 }
 
                 var tempPath = _configPath + ".tmp";
-                File.WriteAllText(tempPath, json + "\n");
-                File.Move(tempPath, _configPath, overwrite: true);
+                try
+                {
+                    File.WriteAllText(tempPath, json + "\n");
+                    ApplyConfigAcl(tempPath);
+                    File.Move(tempPath, _configPath, overwrite: true);
+                }
+                finally
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                    catch { /* 정리 실패는 원본 오류를 가리지 않는다. */ }
+                }
                 return true;
             }
             catch (Exception ex)
@@ -102,6 +113,34 @@ public sealed class AgentServerConfigStore
                 error = $"서버 주소 설정 저장에 실패했습니다: {ex.Message}";
                 return false;
             }
+        }
+    }
+
+    /// <summary>교체되는 파일의 ACL을 유지한다(기존 파일이 없으면 관리자 전체/SYSTEM 읽기).</summary>
+    private void ApplyConfigAcl(string tempPath)
+    {
+        try
+        {
+            if (File.Exists(_configPath))
+            {
+                new FileInfo(tempPath).SetAccessControl(new FileInfo(_configPath).GetAccessControl());
+                return;
+            }
+
+            var security = new FileSecurity();
+            security.SetAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                FileSystemRights.FullControl,
+                AccessControlType.Allow));
+            security.SetAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                FileSystemRights.Read,
+                AccessControlType.Allow));
+            new FileInfo(tempPath).SetAccessControl(security);
+        }
+        catch
+        {
+            // ACL 적용 실패가 저장 자체를 막지 않는다(디렉터리 ACL이 상속된다).
         }
     }
 

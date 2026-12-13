@@ -81,13 +81,18 @@ public sealed class UserSessionProbe : IUserSessionProbe
                 if (state is not (WtsActive or WtsConnected)) continue;
 
                 var user = QueryString(info.SessionID, WtsUserName);
+                if (user is null)
+                {
+                    return UserSessionProbeResult.Failed(
+                        $"WTS 세션 {info.SessionID}의 사용자 이름을 확인할 수 없습니다.");
+                }
                 if (string.IsNullOrWhiteSpace(user)) continue;
 
                 results.Add(new InteractiveSession
                 {
                     SessionId = info.SessionID,
                     UserName = user,
-                    DomainName = QueryString(info.SessionID, WtsDomainName),
+                    DomainName = QueryString(info.SessionID, WtsDomainName) ?? "",
                     IsActive = state == WtsActive,
                 });
             }
@@ -111,13 +116,14 @@ public sealed class UserSessionProbe : IUserSessionProbe
         return probe.ProbeFailed || probe.Sessions.Count > 0;
     }
 
-    private static string QueryString(int sessionId, int infoClass)
+    /// <summary>문의 실패는 null로 구분한다(빈 사용자 이름과 섞지 않는다).</summary>
+    private static string? QueryString(int sessionId, int infoClass)
     {
         IntPtr buffer = IntPtr.Zero;
         try
         {
             if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, infoClass, out buffer, out var bytes))
-                return "";
+                return null;
             return bytes <= 1 ? "" : Marshal.PtrToStringUni(buffer) ?? "";
         }
         finally

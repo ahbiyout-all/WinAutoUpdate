@@ -621,7 +621,11 @@ public sealed class CommandExecutor
                 try
                 {
                     var snapshot = await _installedUpdates.GetSnapshotAsync(cancellationToken);
-                    await PersistInstalledUpdatesSnapshotAsync(snapshot, cancellationToken);
+                    if (!await PersistInstalledUpdatesSnapshotAsync(snapshot, cancellationToken))
+                    {
+                        return Fail(command,
+                            "설치 내역 확인은 완료했지만 스냅샷 저장에 실패했습니다. 잠시 후 다시 시도하세요.");
+                    }
                     return Ok(command,
                         $"설치된 업데이트 확인 완료: 전체 {snapshot.TotalCount}건 · " +
                         $"제거 가능 {snapshot.RemovableCount}건 · 제거 불가 {snapshot.NonRemovableCount}건");
@@ -813,8 +817,8 @@ public sealed class CommandExecutor
         return message.Length > 450 ? message[..450] : message;
     }
 
-    /// <summary>확인한 설치 목록을 다음 체크인까지 보관한다. 저장 실패는 로그만 남긴다.</summary>
-    private async Task PersistInstalledUpdatesSnapshotAsync(
+    /// <summary>확인한 설치 목록을 다음 체크인까지 보관한다. 저장 성공 여부를 돌려준다.</summary>
+    private async Task<bool> PersistInstalledUpdatesSnapshotAsync(
         InstalledUpdatesSnapshot snapshot, CancellationToken cancellationToken)
     {
         try
@@ -823,6 +827,7 @@ public sealed class CommandExecutor
                 InstalledUpdatesSettingKey,
                 UpdateAgentJson.Serialize(snapshot),
                 cancellationToken);
+            return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -831,6 +836,7 @@ public sealed class CommandExecutor
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "설치 업데이트 스냅샷 저장 실패");
+            return false;
         }
     }
 

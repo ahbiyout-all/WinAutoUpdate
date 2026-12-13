@@ -317,14 +317,29 @@ if (-not $AgentOnly) {
     $requiredSources += $labManagerTraySource
 }
 
+function Get-PublishedThreePartVersion {
+    param([Parameter(Mandatory)][string]$ExePath)
+    if (-not (Test-Path -LiteralPath $ExePath)) { return $null }
+    $fileVersion = (Get-Item -LiteralPath $ExePath).VersionInfo.FileVersion
+    if ([string]::IsNullOrWhiteSpace($fileVersion)) { return $null }
+    $parts = $fileVersion.Trim() -split '\.'
+    if ($parts.Count -lt 3) { return $null }
+    return ($parts[0..2] -join '.')
+}
+
+$publishedServiceExe = Join-Path $serviceSource "UpdateAgent.Service.exe"
+$publishedVersion = Get-PublishedThreePartVersion -ExePath $publishedServiceExe
+
 if (-not $NoPublish) {
     $needsPublish = -not (Test-Path -LiteralPath $PublishRoot)
     foreach ($source in $requiredSources) {
         if (-not (Test-Path -LiteralPath $source)) { $needsPublish = $true }
     }
+    # 게시 폴더가 있어도 버전이 다르면 예전 바이너리를 새 버전으로 포장하지 않도록 다시 게시한다.
+    if ($publishedVersion -ne $ProductVersion) { $needsPublish = $true }
 
     if ($needsPublish) {
-        Write-Host "Publish output is missing. Running scripts\publish.ps1..." -ForegroundColor Cyan
+        Write-Host "Publish output is missing or stale. Running scripts\publish.ps1..." -ForegroundColor Cyan
         # $LASTEXITCODE is only set by native commands; clear the value left by
         # the earlier ISCC probe before invoking a PowerShell script.
         $global:LASTEXITCODE = 0
@@ -336,6 +351,11 @@ if (-not $NoPublish) {
             throw "publish.ps1 failed (exit code $LASTEXITCODE)."
         }
     }
+}
+
+$currentPublishedVersion = Get-PublishedThreePartVersion -ExePath $publishedServiceExe
+if ($currentPublishedVersion -ne $ProductVersion) {
+    throw "Publish output version ($currentPublishedVersion) does not match product version ($ProductVersion). Run scripts\publish.ps1 first, or omit -NoPublish."
 }
 
 Assert-PublishFolder $serviceSource "UpdateAgent.Service.exe"

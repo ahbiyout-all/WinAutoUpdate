@@ -125,6 +125,14 @@ public sealed class Release0147TokenAndIpTests
         Assert.Contains(
             "<ProductVersion Condition=\"'$(ProductVersion)' == ''\">" + version + "</ProductVersion>",
             Read("installer/UpdateAgent.Agent.Installer/UpdateAgent.Agent.Installer.wixproj"));
+
+        // 현재 버전을 서술하는 문서도 같은 값이어야 한다(릴리스 체크리스트의 동기화 대상).
+        var nextStage = Read("docs/NEXT-STAGE-FEATURES.md");
+        Assert.Contains("현재 버전은 `v" + version + "`입니다.", nextStage);
+        Assert.Contains(", 현재 v" + version + ")", nextStage);
+        Assert.Contains("`v" + version + "`", Read("docs/IMPROVEMENT-ROADMAP.md"));
+        Assert.Contains("<Version>" + version + "</Version>", Read("docs/RELEASE.md"));
+        Assert.Contains("UpdateAgent.Agent-" + version + "-x64.msi", Read("docs/MSI.md"));
     }
 
     [Fact]

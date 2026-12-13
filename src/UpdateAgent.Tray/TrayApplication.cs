@@ -33,6 +33,7 @@ internal sealed class TrayApplication : ApplicationContext
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
     private string _configuredServerUrl = "";
+    private bool _serverUrlKnown;
     private bool _connectionRefreshInFlight;
     private bool _controlInFlight;
     private bool _serverUrlInFlight;
@@ -199,6 +200,7 @@ internal sealed class TrayApplication : ApplicationContext
             if (response.Success)
             {
                 _configuredServerUrl = response.Connection?.LabManagerUrl ?? "";
+                _serverUrlKnown = true;
             }
             if (_connectionLabel == "연결됨" &&
                 response.Connection?.LabManagerUrl is { } connectionUrl &&
@@ -445,6 +447,18 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (_disposed || _serverUrlInFlight) return;
 
+        // 현재 주소를 아직 확인하지 못했는데 빈 창을 열면, 저장 시 의도치 않게 서버 연결이 해제된다.
+        if (!_serverUrlKnown)
+        {
+            RefreshStatus();
+            MessageBox.Show(
+                "서버 주소를 아직 확인하지 못했습니다. 잠시 후 다시 시도하세요.\n서비스가 실행 중인지 확인하세요.",
+                _title,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
         DialogResult answer;
         string url;
         using (var form = new ServerUrlSettingForm(_configuredServerUrl))
@@ -487,6 +501,7 @@ internal sealed class TrayApplication : ApplicationContext
             if (response.Success)
             {
                 _configuredServerUrl = url;
+                _serverUrlKnown = true;
                 _icon.ShowBalloonTip(3000, _title, response.Message, ToolTipIcon.Info);
             }
             else

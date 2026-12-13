@@ -388,6 +388,11 @@ app.MapPut("/api/admin/agents/{agentId}/policy", async (
         });
     }
 
+    if (!request.Policy.HasAnyUpdateCategory)
+    {
+        return Results.BadRequest(new { error = "업데이트 범위를 하나 이상 선택하세요." });
+    }
+
     var effective = await agentPolicies.SaveAsync(agentId, request.Policy, agent.Agent.Os, cancellationToken);
     await labStore.AddAuditAsync(
         "teacher", "agent-policy", $"{agent.Agent.MachineName}/{agentId}",
@@ -790,6 +795,15 @@ app.MapPost("/api/admin/agents/{agentId}/commands", async (
         return Results.BadRequest(new
         {
             error = "Windows 자동 로그온 설정은 /auto-logon/configure API를 사용하세요.",
+        });
+    }
+
+    // 작업 시작/에이전트 업데이트/설치 제거는 전용 API의 검증(범위·해시·스냅샷 확인)을 거친 것만 허용한다.
+    if (request.Type is CommandType.StartJob or CommandType.UpdateAgent or CommandType.RemoveInstalledUpdates)
+    {
+        return Results.BadRequest(new
+        {
+            error = "작업 시작/에이전트 업데이트/설치 제거는 전용 API를 사용하세요.",
         });
     }
 
@@ -1525,6 +1539,12 @@ app.MapPut("/api/admin/policy", async (
         });
     }
 
+    // 빈 범위를 기본 정책으로 저장하면 이후 저장 정책 시작이 모두 거부되므로 저장 시점에 막는다.
+    if (!policy.HasAnyUpdateCategory)
+    {
+        return Results.BadRequest(new { error = "업데이트 범위를 하나 이상 선택하세요." });
+    }
+
     var stored = policy;
     await labStore.SetSettingAsync(
         AgentPolicyService.DefaultSettingKey, UpdateAgentJson.Serialize(stored), cancellationToken);
@@ -1650,6 +1670,19 @@ static async Task<IResult> SendJobCommandAsync(
     if (job.Summary.IsTerminal)
     {
         return Results.BadRequest(new { error = "이미 종료된 작업입니다." });
+    }
+
+    // 아직 발송되지 않은 예약 작업은 에이전트에 보낼 명령이 순서상 앞서 소비돼 버리므로 거부한다.
+    if (type is CommandType.PauseJob or CommandType.ResumeJob)
+    {
+        var schedule = await store.GetRolloutScheduleAsync(jobId, cancellationToken);
+        if (schedule is { DispatchedAt: null, CancelledAt: null })
+        {
+            return Results.BadRequest(new
+            {
+                error = "아직 시작되지 않은 예약 작업입니다. 취소로 중단하세요.",
+            });
+        }
     }
 
     var previousState = job.Summary.State;

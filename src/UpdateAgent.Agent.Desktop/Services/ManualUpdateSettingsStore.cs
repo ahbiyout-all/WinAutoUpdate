@@ -12,6 +12,7 @@ namespace UpdateAgent.Agent.Desktop.Services;
 public sealed class ManualUpdateSettingsStore
 {
     private readonly string _path;
+    private readonly object _gate = new();
 
     public ManualUpdateSettingsStore()
         : this(DefaultPath)
@@ -46,23 +47,37 @@ public sealed class ManualUpdateSettingsStore
     public bool TrySave(ManualUpdateOptions options, out string error)
     {
         error = "";
+        string? tempPath = null;
         try
         {
-            var directory = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(directory))
+            lock (_gate)
             {
-                Directory.CreateDirectory(directory);
-            }
+                var directory = Path.GetDirectoryName(_path);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
 
-            var tempPath = _path + ".tmp";
-            File.WriteAllText(tempPath, UpdateAgentJson.Serialize(Normalize(options)));
-            File.Move(tempPath, _path, overwrite: true);
-            return true;
+                // 상태 창을 여러 개 열어도 임시 파일이 서로 겹치지 않도록 이름을 유일하게 만든다.
+                tempPath = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(tempPath, UpdateAgentJson.Serialize(Normalize(options)));
+                File.Move(tempPath, _path, overwrite: true);
+                tempPath = null;
+                return true;
+            }
         }
         catch (Exception ex)
         {
             error = ex.Message;
             return false;
+        }
+        finally
+        {
+            if (tempPath is not null)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                catch { /* 정리 실패는 원본 오류를 가리지 않는다. */ }
+            }
         }
     }
 

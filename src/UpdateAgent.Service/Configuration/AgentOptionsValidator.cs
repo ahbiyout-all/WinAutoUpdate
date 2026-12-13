@@ -21,6 +21,13 @@ public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
                 $"PollIntervalSeconds는 {CheckInRetryPolicy.DefaultMaxDelaySeconds}초 이하여야 합니다.");
         }
 
+        // 로컬 전용 모드여도 무효한 명령 상한은 허용하지 않는다. 나중에 주소만 채우면
+        // 실시간 다시 읽기에서 옵션이 깨져 Worker가 멈출 수 있으므로 시작 시점에 막는다.
+        if (options.MaxCommandsPerCheckIn is < 1 or > 100)
+        {
+            return ValidateOptionsResult.Fail("MaxCommandsPerCheckIn은 1~100이어야 합니다.");
+        }
+
         // 로컬 전용 모드(CheckInEnabled=false)에서는 주소가 필요하지 않다.
         if (!options.CheckInEnabled)
         {
@@ -40,12 +47,6 @@ public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
         {
             return ValidateOptionsResult.Fail(
                 "LabManagerUrl은 사용자 정보가 없는 http(s) 절대 주소여야 합니다.");
-        }
-
-        // 음수/0이면 Worker의 Take()가 예외를 던져 원격 명령을 영구히 처리하지 못한다.
-        if (options.MaxCommandsPerCheckIn is < 1 or > 100)
-        {
-            return ValidateOptionsResult.Fail("MaxCommandsPerCheckIn은 1~100이어야 합니다.");
         }
 
         return ValidateOptionsResult.Success;

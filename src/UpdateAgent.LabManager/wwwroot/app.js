@@ -138,7 +138,8 @@ async function api(path, options = {}) {
     let message = `요청 실패 (${response.status})`;
     try {
       const body = await response.json();
-      message = body.error || message;
+      const messages = [...new Set([body.error, ...(body.errors || [])].filter(Boolean))];
+      message = messages.length > 0 ? messages.join(' / ') : message;
     } catch {}
     throw new Error(message);
   }
@@ -377,6 +378,12 @@ function renderOsMix(selector, capability) {
 const fieldSel = (prefix, key) => `#${prefix}${POLICY_IDS[key]}`;
 const capabilityForPrefix = (prefix) => prefix === 'p-' ? startCapability : agentPolicyCapability;
 
+// 0도 유효한 값이다. 숫자가 아니거나 범위를 벗어나면 0~10으로 제한한다(기본 5).
+function clampMaxReboots(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.min(10, Math.max(0, Math.trunc(parsed))) : 5;
+}
+
 function readPolicyForm(prefix) {
   const checked = (key) => !!$(fieldSel(prefix, key))?.checked;
   return {
@@ -389,7 +396,7 @@ function readPolicyForm(prefix) {
     includeFeatureUpdates: checked('feature'),
     getLatestUpdatesImmediately: checked('latestUpdates'),
     receiveOtherMicrosoftProductUpdates: checked('microsoftProducts'),
-    maxRebootCount: Number($(fieldSel(prefix, 'maxReboots'))?.value) || 5,
+    maxRebootCount: clampMaxReboots($(fieldSel(prefix, 'maxReboots'))?.value),
     maxRuntimeHours: 12,
     pauseOnUserLogon: checked('pauseUser'),
     rebootPolicy: checked('rebootNever') ? 'never' : 'auto',
@@ -415,8 +422,9 @@ function writePolicyForm(prefix, policy) {
   set('drivers', policy.includeDrivers);
   set('definitions', policy.includeDefinitionUpdates);
   set('feature', policy.includeFeatureUpdates);
-  set('latestUpdates', policy.getLatestUpdatesImmediately);
-  set('microsoftProducts', policy.receiveOtherMicrosoftProductUpdates);
+  // 프리셋에는 최신 업데이트/타사 제품 값이 없으므로 프리셋 선택만으로 덮어쓰지 않는다.
+  if (policy.getLatestUpdatesImmediately !== undefined) set('latestUpdates', policy.getLatestUpdatesImmediately);
+  if (policy.receiveOtherMicrosoftProductUpdates !== undefined) set('microsoftProducts', policy.receiveOtherMicrosoftProductUpdates);
   set('overlay', policy.overlayEnabled);
   set('pauseUser', policy.pauseOnUserLogon);
   set('rebootNever', policy.rebootPolicy === 'never');
@@ -618,7 +626,10 @@ function activeBulkJobRecords(action) {
   return jobs;
 }
 
+let bulkBusy = false;
+
 function setBulkBusy(busy) {
+  bulkBusy = busy;
   document.querySelectorAll('#bulk-actions button').forEach((button) => {
     if (busy) button.disabled = true;
   });
@@ -629,7 +640,7 @@ function updateBulkActions() {
   const summary = bulkTargetSummary();
   const hasTargets = summary.total > 0;
   document.querySelectorAll('[data-bulk-action]').forEach((button) => {
-    button.disabled = !hasTargets;
+    button.disabled = bulkBusy || !hasTargets;
   });
 
   const jobCounts = {
@@ -639,7 +650,7 @@ function updateBulkActions() {
     'force-stop': activeBulkJobRecords('force-stop').length,
   };
   document.querySelectorAll('[data-bulk-job-action]').forEach((button) => {
-    button.disabled = (jobCounts[button.dataset.bulkJobAction] || 0) === 0;
+    button.disabled = bulkBusy || (jobCounts[button.dataset.bulkJobAction] || 0) === 0;
   });
 
   const targetCount = $('#bulk-target-count');
@@ -2242,13 +2253,18 @@ function wireEvents() {
   $('#detail-pause-button')?.addEventListener('click', async () => {
     if (!detailJob) return;
     const action = String(detailJob.state || '').toLowerCase() === 'paused' ? 'resume' : 'pause';
-    await jobCommand(detailJob, action);
+    try { await jobCommand(detailJob, action); }
+    catch (error) { toast(error.message || '요청에 실패했습니다.', 'error'); }
   });
   $('#detail-cancel-button')?.addEventListener('click', async () => {
-    if (detailJob) await jobCommand(detailJob, 'cancel');
+    if (!detailJob) return;
+    try { await jobCommand(detailJob, 'cancel'); }
+    catch (error) { toast(error.message || '요청에 실패했습니다.', 'error'); }
   });
   $('#detail-force-button')?.addEventListener('click', async () => {
-    if (detailJob) await jobCommand(detailJob, 'force-stop');
+    if (!detailJob) return;
+    try { await jobCommand(detailJob, 'force-stop'); }
+    catch (error) { toast(error.message || '요청에 실패했습니다.', 'error'); }
   });
   $('#installed-close')?.addEventListener('click', closeInstalledUpdates);
   $('#installed-reload')?.addEventListener('click', async () => {
