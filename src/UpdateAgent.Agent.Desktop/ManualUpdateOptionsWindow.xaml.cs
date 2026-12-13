@@ -1,15 +1,20 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using UpdateAgent.Core.Windows;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Agent.Desktop;
 
-/// <summary>학생이 수동 업데이트를 시작하기 전 프리셋과 세부 옵션을 고르는 창.</summary>
+/// <summary>
+/// 학생이 다음 업데이트 시작에 쓸 설정을 미리 고르는 창(업데이트 설정).
+/// 실제 시작은 저장된 설정을 사용해 별도의 확인 창에서 진행한다.
+/// </summary>
 public partial class ManualUpdateOptionsWindow : Window
 {
     private readonly OsInfo _os;
     private readonly UpdatePolicy _teacherPolicy;
+    private readonly Dictionary<CheckBox, string> _scopeBaseContents = new();
     private bool _applyingPreset;
 
     public ManualUpdateOptions Options { get; private set; } = new();
@@ -17,22 +22,17 @@ public partial class ManualUpdateOptionsWindow : Window
     /// <summary>정책 제한을 적용하기 전, 화면에서 사용자가 고른 값.</summary>
     public ManualUpdateOptions SelectedOptions { get; private set; } = new();
 
-    public bool MaestroConfirmed => MaestroCheck.IsChecked == true;
-
-    private readonly bool _configureOnly;
-
-    public ManualUpdateOptionsWindow(UpdatePolicy teacherPolicy, bool configureOnly = false, ManualUpdateOptions? initial = null)
+    public ManualUpdateOptionsWindow(UpdatePolicy teacherPolicy, ManualUpdateOptions? initial = null)
     {
         InitializeComponent();
-        _configureOnly = configureOnly;
-        if (_configureOnly)
+
+        foreach (var check in new[]
+                 {
+                     SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
+                     DriversCheck, DefinitionsCheck,
+                 })
         {
-            StartButton.Content = "적용";
-            MaestroGroup.Visibility = Visibility.Collapsed;
-        }
-        else
-        {
-            Title = "수동 업데이트 시작";
+            _scopeBaseContents[check] = check.Content as string ?? "";
         }
 
         _os = WindowsOsInfoProvider.GetCurrent();
@@ -87,7 +87,6 @@ public partial class ManualUpdateOptionsWindow : Window
         }
         OverlayCheck.Checked += OverlayCheck_Changed;
         OverlayCheck.Unchecked += OverlayCheck_Changed;
-        MaestroCheck.Checked += (_, _) => ValidationText.Text = "";
 
         if (initial is not null)
         {
@@ -125,6 +124,7 @@ public partial class ManualUpdateOptionsWindow : Window
         ValidationText.Text = "";
         SelectPreset(UpdatePolicyPresets.Custom, applyValues: false);
         RefreshPolicyLimitNote();
+        RefreshScopeSummary();
     }
 
     private void SelectPreset(string presetId, bool applyValues = true)
@@ -183,6 +183,7 @@ public partial class ManualUpdateOptionsWindow : Window
             SelectOverlayMode(options.OverlayMode);
             NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
             MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
+            RecoveryCheck.IsChecked = options.CheckRecoveryProgram;
         }
         finally
         {
@@ -191,6 +192,7 @@ public partial class ManualUpdateOptionsWindow : Window
 
         SelectPreset(options.PresetId ?? UpdatePolicyPresets.Custom, applyValues: false);
         RefreshPolicyLimitNote();
+        RefreshScopeSummary();
     }
 
     /// <summary>현재 화면에서 선택한 값을 그대로 모은다(교사 정책 제한 전).</summary>
@@ -211,6 +213,7 @@ public partial class ManualUpdateOptionsWindow : Window
             OverlayMode = OverlayCheck.IsChecked == true ? SelectedOverlayMode : OverlayMode.Hidden,
             PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
             MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,
+            CheckRecoveryProgram = RecoveryCheck.IsChecked != false,
         };
 
     private OverlayMode SelectedOverlayMode =>
@@ -241,10 +244,79 @@ public partial class ManualUpdateOptionsWindow : Window
         RefreshPolicyLimitNote();
     }
 
+    /// <summary>항목명에 교사 정책 제외 여부를 함께 표시한다.</summary>
+    private void SetPolicyBlockedLabel(CheckBox check, bool blocked)
+    {
+        if (!_scopeBaseContents.TryGetValue(check, out var baseContent)) return;
+        check.Content = blocked ? baseContent + " (교사 정책 제외)" : baseContent;
+    }
+
+    /// <summary>선택한 업데이트 범위를 세어 요약 문구에 즉시 반영한다.</summary>
+    private void RefreshScopeSummary()
+    {
+        var selected = 0;
+        foreach (var check in new[]
+                 {
+                     SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
+                     DriversCheck, DefinitionsCheck, FeatureCheck, LatestUpdatesCheck,
+                 })
+        {
+            if (check.IsChecked == true) selected++;
+        }
+
+        if (selected == 0)
+        {
+            ScopeSummaryText.Text = "선택된 업데이트 범위: 없음 — 하나 이상 선택해야 합니다.";
+            ScopeSummaryText.Foreground = Brushes.Firebrick;
+        }
+        else
+        {
+            ScopeSummaryText.Text = $"선택된 업데이트 범위: {selected}개";
+            ScopeSummaryText.Foreground = Brushes.Gray;
+        }
+    }
+
+    private void SelectAllScopesButton_Click(object sender, RoutedEventArgs e) => SetAllScopes(true);
+
+    private void ClearScopesButton_Click(object sender, RoutedEventArgs e) => SetAllScopes(false);
+
+    private void SetAllScopes(bool value)
+    {
+        _applyingPreset = true;
+        try
+        {
+            foreach (var check in new[]
+                     {
+                         SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
+                         DriversCheck, DefinitionsCheck, FeatureCheck, LatestUpdatesCheck,
+                         MicrosoftProductsCheck,
+                     })
+            {
+                check.IsChecked = value;
+            }
+        }
+        finally
+        {
+            _applyingPreset = false;
+        }
+
+        ValidationText.Text = "";
+        SelectPreset(UpdatePolicyPresets.Custom, applyValues: false);
+        RefreshPolicyLimitNote();
+        RefreshScopeSummary();
+    }
+
     /// <summary>선택한 항목 중 교사 정책 때문에 실제 작업에서 빠지는 항목을 알려준다.</summary>
     private void RefreshPolicyLimitNote()
     {
         var selection = BuildSelection();
+        SetPolicyBlockedLabel(SecurityCheck, !_teacherPolicy.IncludeSecurity);
+        SetPolicyBlockedLabel(CriticalCheck, !_teacherPolicy.IncludeCritical);
+        SetPolicyBlockedLabel(ImportantCheck, !_teacherPolicy.IncludeImportant);
+        SetPolicyBlockedLabel(OptionalCheck, !_teacherPolicy.IncludeOptional);
+        SetPolicyBlockedLabel(DriversCheck, !_teacherPolicy.IncludeDrivers);
+        SetPolicyBlockedLabel(DefinitionsCheck, !_teacherPolicy.IncludeDefinitionUpdates);
+
         var blocked = new List<string>();
         if (selection.IncludeOptional && !_teacherPolicy.IncludeOptional) blocked.Add("선택적 업데이트");
         if (selection.IncludeDrivers && !_teacherPolicy.IncludeDrivers) blocked.Add("드라이버");
@@ -276,12 +348,6 @@ public partial class ManualUpdateOptionsWindow : Window
 
     private void StartButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_configureOnly && !MaestroConfirmed)
-        {
-            ValidationText.Text = "Maestro 복원 보호를 수동 복구/해제로 전환하고 확인해야 합니다.";
-            return;
-        }
-
         var raw = BuildSelection();
         var selected = raw.LimitTo(_teacherPolicy, _os);
 
@@ -293,10 +359,9 @@ public partial class ManualUpdateOptionsWindow : Window
             return;
         }
 
-        // 옵션 적용 모드에서는 사용자가 고른 값을 그대로 저장해 다음 시작 창에 미리 채운다.
-        // 실제 '업데이트 시작'에서는 교사 정책 상한을 적용한 값만 서비스로 보낸다.
+        // 설정 창에서는 사용자가 고른 값을 그대로 저장한다. 교사 정책 상한은 실제 시작 시 적용한다.
         SelectedOptions = raw;
-        Options = _configureOnly ? raw : selected;
+        Options = raw;
         DialogResult = true;
         Close();
     }

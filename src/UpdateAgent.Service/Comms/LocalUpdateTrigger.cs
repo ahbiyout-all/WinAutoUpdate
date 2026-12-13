@@ -150,8 +150,8 @@ public sealed class LocalUpdateTrigger
         catch (Exception ex)
         {
             var errorId = Guid.NewGuid().ToString("N")[..8];
-            _logger.LogError(ex, "학생 수동 업데이트 옵션 적용 실패: {ErrorId}", errorId);
-            return Fail("수동 업데이트 옵션을 적용하지 못했습니다.");
+            _logger.LogError(ex, "학생 업데이트 설정 적용 실패: {ErrorId}", errorId);
+            return Fail("업데이트 설정을 적용하지 못했습니다.");
         }
 
         // UI 검증은 우회될 수 있으므로 서비스에서도 최종 정책 기준으로 빈 범위 요청을 거부한다.
@@ -170,12 +170,19 @@ public sealed class LocalUpdateTrigger
                 policy.RebootPolicy);
         }
 
-        if (policy.RequireMaestroManualConfirmation && !request.MaestroConfirmed)
+        // 업데이트 설정에서 컴퓨터 복구 프로그램 사용 확인을 껐다면 이 PC는 복구 프로그램을
+        // 사용하지 않는 것으로 보고 시작 전 Maestro 확인을 생략한다.
+        var skipRecoveryCheck = request.Options is { CheckRecoveryProgram: false };
+        if (!skipRecoveryCheck && policy.RequireMaestroManualConfirmation && !request.MaestroConfirmed)
         {
             return Fail("Maestro를 수동 복구 모드로 전환하고 확인해야 작업을 시작할 수 있습니다.");
         }
 
-        var confirmed = request.MaestroConfirmed || !policy.RequireMaestroManualConfirmation;
+        var confirmed = skipRecoveryCheck || request.MaestroConfirmed || !policy.RequireMaestroManualConfirmation;
+        if (skipRecoveryCheck)
+        {
+            _logger.LogInformation("컴퓨터 복구 프로그램 사용 확인이 꺼져 있어 시작 전 복구 확인을 생략합니다.");
+        }
         _logger.LogInformation(
             "학생 요청으로 업데이트 작업 시작: confirmed={Confirmed}, by={ConfirmedBy}",
             confirmed,

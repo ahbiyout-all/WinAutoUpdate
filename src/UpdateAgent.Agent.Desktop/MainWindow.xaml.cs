@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using UpdateAgent.Agent.Desktop.Services;
+using UpdateAgent.Core.Windows;
 using UpdateAgent.Guards;
 using UpdateAgent.Shared.Models;
 
@@ -331,8 +332,8 @@ public partial class MainWindow : Window
         AutoLogonClearButton.IsEnabled = available && hasConfiguration && !_autoLogonInFlight;
     }
 
-    /// <summary>옵션 버튼: 업데이트를 시작하지 않고 다음 시작에 쓸 옵션만 저장한다.</summary>
-    private async Task ConfigureManualOptionsAsync()
+    /// <summary>설정 버튼: 업데이트를 시작하지 않고 다음 시작에 쓸 설정을 저장한다.</summary>
+    private async Task ConfigureUpdateSettingsAsync()
     {
         if (_startRequestInFlight) return;
 
@@ -345,18 +346,17 @@ public partial class MainWindow : Window
         {
             var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
             if (_closing) return;
-            var optionsWindow = new ManualUpdateOptionsWindow(
-                teacherPolicy, configureOnly: true, initial: _manualOptions) { Owner = this };
+            var optionsWindow = new ManualUpdateOptionsWindow(teacherPolicy, _manualOptions) { Owner = this };
             if (optionsWindow.ShowDialog() != true) return;
 
             _manualOptions = optionsWindow.Options;
             MessageBox.Show(
-                "수동 업데이트 옵션을 적용했습니다.\n\n" +
-                $"옵션: {DescribeOptions(_manualOptions)}\n\n" +
+                "업데이트 설정을 적용했습니다.\n\n" +
+                $"설정: {DescribeOptions(_manualOptions)}\n\n" +
                 "교사 정책에서 제한된 항목은 실제 시작 시 자동으로 제외됩니다.\n" +
-                "다음 '업데이트 시작'에서 이 옵션을 미리 채웁니다. " +
-                "실제 시작 시 Maestro 복원 보호 해제 확인은 다시 필요합니다.",
-                "수동 업데이트 옵션",
+                "다음 '업데이트 시작'에서 이 설정을 사용합니다. " +
+                "컴퓨터 복구 프로그램 확인이 켜져 있으면 시작할 때 다시 한 번 확인합니다.",
+                "업데이트 설정",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
@@ -368,8 +368,8 @@ public partial class MainWindow : Window
         {
             if (_closing) return;
             MessageBox.Show(
-                "수동 업데이트 옵션을 적용하지 못했습니다.\n\n" + ex.Message,
-                "수동 업데이트 옵션",
+                "업데이트 설정을 적용하지 못했습니다.\n\n" + ex.Message,
+                "업데이트 설정",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -400,14 +400,28 @@ public partial class MainWindow : Window
         {
             var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
             if (_closing) return;
-            var optionsWindow = new ManualUpdateOptionsWindow(
-                teacherPolicy, initial: _manualOptions) { Owner = this };
-            if (optionsWindow.ShowDialog() != true) return;
 
-            var options = optionsWindow.Options;
-            var maestroConfirmed = optionsWindow.MaestroConfirmed;
-            // 다음 창에는 정책으로 잘리기 전의 선택을 복원해 프리셋 체크 상태를 유지한다.
-            _manualOptions = optionsWindow.SelectedOptions;
+            // 업데이트 시작은 저장된 설정으로만 동작한다. 범위 등은 '업데이트 설정'에서 미리 정하고,
+            // 시작 창에서는 설정 요약과 컴퓨터 복구 프로그램 확인만 표시한다.
+            var os = WindowsOsInfoProvider.GetCurrent();
+            var savedOptions = _manualOptions ?? ManualUpdateOptions.FromPolicy(teacherPolicy, os: os);
+            var options = savedOptions.LimitTo(teacherPolicy, os);
+            if (!options.HasAnyUpdateCategory)
+            {
+                MessageBox.Show(
+                    "교사 정책상 이번 작업에 적용할 수 있는 업데이트 범위가 없습니다.\n" +
+                    "'업데이트 설정'에서 범위를 확인하세요.",
+                    "업데이트 시작 실패",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            var confirmWindow = new UpdateStartConfirmWindow(options, options.CheckRecoveryProgram) { Owner = this };
+            if (confirmWindow.ShowDialog() != true) return;
+
+            var maestroConfirmed = confirmWindow.MaestroConfirmed;
+            _manualOptions = savedOptions;
 
             // 실제 작업을 시작하기 전에 사용자에게 안내(30초)를 제공한다.
             // "지금 시작"을 누르면 기다리지 않고 바로 시작한다.
@@ -447,7 +461,7 @@ public partial class MainWindow : Window
         {
             if (_closing) return;
             MessageBox.Show(
-                "수동 업데이트를 시작하지 못했습니다.\n\n" + ex.Message,
+                "업데이트를 시작하지 못했습니다.\n\n" + ex.Message,
                 "업데이트 시작 실패",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
@@ -467,7 +481,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>정책이 변경돼 실제 적용값이 달라질 수 있으므로 프리셋 이름 대신 요청한 항목을 표시한다.</summary>
-    private static string DescribeOptions(ManualUpdateOptions options)
+    internal static string DescribeOptions(ManualUpdateOptions options)
     {
         var categories = new List<string>();
         if (options.IncludeSecurity) categories.Add("보안");
@@ -477,6 +491,8 @@ public partial class MainWindow : Window
         if (options.IncludeDrivers) categories.Add("드라이버");
         if (options.IncludeDefinitionUpdates) categories.Add("정의 업데이트");
         if (options.IncludeFeatureUpdates) categories.Add("기능 업데이트");
+        if (options.GetLatestUpdatesImmediately) categories.Add("최신 업데이트 즉시 받기");
+        if (options.ReceiveOtherMicrosoftProductUpdates) categories.Add("다른 Microsoft 제품");
 
         var reboot = options.PreventAutomaticReboot
             ? "자동 재부팅 끔"
@@ -486,7 +502,8 @@ public partial class MainWindow : Window
             : options.OverlayMode == OverlayMode.NotificationPanel
                 ? "오른쪽 위 알림판"
                 : "전체 화면 잠금";
-        return $"범위 {string.Join(", ", categories)} · {reboot} · {overlay}";
+        var scope = categories.Count == 0 ? "없음" : string.Join(", ", categories);
+        return $"범위 {scope} · {reboot} · {overlay}";
     }
 
     /// <summary>서버가 시작한 작업을 포함해 현재 작업을 이 PC에서 취소/일시중지/재개한다.</summary>
@@ -798,7 +815,7 @@ public partial class MainWindow : Window
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
-    private void OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureManualOptionsAsync();
+    private void OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureUpdateSettingsAsync();
 
     private void StartButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();
 

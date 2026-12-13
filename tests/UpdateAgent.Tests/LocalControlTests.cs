@@ -190,6 +190,18 @@ public sealed class LocalControlTests
     }
 
     [Fact]
+    public void ManualUpdateOptions_LimitTo_PreservesRecoveryProgramCheckSetting()
+    {
+        var options = new ManualUpdateOptions { CheckRecoveryProgram = false };
+
+        var applied = options.LimitTo(UpdatePolicy.Default, Windows11);
+
+        Assert.False(applied.CheckRecoveryProgram);
+        Assert.True(new ManualUpdateOptions().CheckRecoveryProgram);
+        Assert.True(ManualUpdateOptions.FromPolicy(UpdatePolicy.Default, os: Windows11).CheckRecoveryProgram);
+    }
+
+    [Fact]
     public void CancelJobCommandPayload_Force_RoundTripsThroughSharedJson()
     {
         var json = UpdateAgentJson.Serialize(new CancelJobCommandPayload { Force = true });
@@ -258,6 +270,30 @@ public sealed class LocalControlTests
         Assert.False(response.Success);
         Assert.Contains("Maestro", response.Message);
         Assert.False(called);
+    }
+
+    [Fact]
+    public async Task LocalUpdateTrigger_SkipsRecoveryCheckWhenSettingIsOff()
+    {
+        var called = false;
+        var usedConfirmed = false;
+        var trigger = CreateTrigger((_, confirmed, _, _) =>
+        {
+            called = true;
+            usedConfirmed = confirmed;
+            return Task.FromResult(Started());
+        });
+
+        var response = await trigger.HandleAsync(new LocalControlRequest
+        {
+            Action = LocalControlActions.StartUpdate,
+            MaestroConfirmed = false,
+            Options = new ManualUpdateOptions { CheckRecoveryProgram = false },
+        });
+
+        Assert.True(response.Success, response.Message);
+        Assert.True(called);
+        Assert.True(usedConfirmed);
     }
 
     [Fact]
@@ -474,7 +510,7 @@ public sealed class LocalControlTests
         });
 
         Assert.False(response.Success);
-        Assert.Contains("수동 업데이트 옵션", response.Message);
+        Assert.Contains("업데이트 설정", response.Message);
         Assert.False(called);
     }
 

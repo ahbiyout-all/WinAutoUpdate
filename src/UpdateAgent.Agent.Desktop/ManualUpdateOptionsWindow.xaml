@@ -1,7 +1,7 @@
 <Window x:Class="UpdateAgent.Agent.Desktop.ManualUpdateOptionsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="수동 업데이트 옵션" Height="620" Width="520"
+        Title="업데이트 설정" Height="620" Width="520"
         MinHeight="520" MinWidth="460" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner">
 
@@ -14,7 +14,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="수동 업데이트 옵션 선택" FontSize="20" FontWeight="SemiBold" />
+            <TextBlock Text="업데이트 설정" FontSize="20" FontWeight="SemiBold" />
             <TextBlock x:Name="OsText" Text="" Foreground="#666666" Margin="0,4,0,0" />
             <TextBlock Text="전체 화면 잠금을 선택하면 설치 중 마우스·키보드가 차단되고 PC가 여러 번 재부팅될 수 있습니다."
                        Foreground="#9A6700" Margin="0,4,0,0" TextWrapping="Wrap" />
@@ -35,6 +35,7 @@
                 </GroupBox>
 
                 <GroupBox Header="업데이트 범위" Padding="10" Margin="0,0,0,10">
+                    <StackPanel>
                     <WrapPanel>
                         <CheckBox x:Name="SecurityCheck" Content="보안 업데이트" Margin="0,0,12,6" />
                         <CheckBox x:Name="CriticalCheck" Content="중요 업데이트" Margin="0,0,12,6" />
@@ -52,6 +53,15 @@
                                   IsChecked="False" Margin="0,0,12,6"
                                   ToolTip="Office 등 다른 Microsoft 제품 업데이트도 받도록 Microsoft Update 서비스를 등록합니다." />
                     </WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Button Content="전체 선택" Width="90" Height="26" Margin="0,0,8,0"
+                                Click="SelectAllScopesButton_Click" />
+                        <Button Content="전체 해제" Width="90" Height="26"
+                                Click="ClearScopesButton_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="ScopeSummaryText" Text="" Foreground="#666666"
+                               TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
                 </GroupBox>
 
                 <GroupBox Header="동작" Padding="10" Margin="0,0,0,10">
@@ -66,13 +76,13 @@
                     </StackPanel>
                 </GroupBox>
 
-                <GroupBox x:Name="MaestroGroup" Header="Maestro 복원 보호 해제 확인" Padding="10">
+                <GroupBox Header="컴퓨터 복구 프로그램 확인" Padding="10">
                     <StackPanel>
-                        <TextBlock TextWrapping="Wrap"
-                                   Text="1. Maestro Network 7에서 '매 부팅 자동 복구'를 '수동 복구/해제'로 전환합니다.&#x0a;2. 이 단계를 건너뛰면 재부팅 후 설치된 업데이트가 사라집니다.&#x0a;3. 작업 중 Maestro의 Windows Update 기능은 수동으로 실행하지 마세요." />
-                        <CheckBox x:Name="MaestroCheck"
-                                  Content="위 절차를 완료했고 Maestro 복원 보호가 해제된 것을 확인했습니다."
-                                  Margin="0,8,0,0" />
+                        <CheckBox x:Name="RecoveryCheck"
+                                  Content="업데이트 시작 시 컴퓨터 복구 프로그램 사용 여부를 확인"
+                                  ToolTip="켜 두면 업데이트를 시작할 때 Maestro 복원 보호 해제 확인을 요구합니다." />
+                        <TextBlock TextWrapping="Wrap" Foreground="#666666" Margin="20,4,0,0"
+                                   Text="이 PC에서 복구 프로그램(MaestroNetwork 7 등)을 사용하지 않으면 끄고 적용하세요. 끄면 업데이트 시작 시 복구 보호 해제 확인을 생략합니다." />
                     </StackPanel>
                 </GroupBox>
             </StackPanel>
@@ -82,7 +92,7 @@
                    TextWrapping="Wrap" Margin="0,8,0,0" />
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-            <Button x:Name="StartButton" Content="업데이트 시작" Width="110" Height="32"
+            <Button x:Name="StartButton" Content="적용" Width="110" Height="32"
                     Margin="0,0,8,0" IsDefault="True" Click="StartButton_Click" />
             <Button Content="취소" Width="90" Height="32" IsCancel="True" />
         </StackPanel>

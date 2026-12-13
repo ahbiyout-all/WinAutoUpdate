@@ -1,7 +1,7 @@
 namespace UpdateAgent.Shared.Models;
 
 /// <summary>
-/// 학생용 상태 앱에서 수동 업데이트를 시작하기 전 선택하는 옵션.
+/// 학생용 상태 앱의 '업데이트 설정'에서 미리 정해 두는 옵션.
 /// 서비스는 이 값 중 허용된 필드만 캐시된 정책에 덮어쓴다. v0.1.56부터 기능 업데이트도
 /// 학생이 명시적으로 선택할 수 있다(기본 꺼짐). Maestro 확인 요구·로그온 일시중지는 계속 보호한다.
 /// </summary>
@@ -40,6 +40,12 @@ public sealed record ManualUpdateOptions
 
     /// <summary>최대 자동 재부팅 횟수. 0~10으로 제한한다.</summary>
     public int MaxRebootCount { get; init; } = 5;
+
+    /// <summary>
+    /// 컴퓨터 복구 프로그램(Maestro) 사용 확인 여부. true면 업데이트 시작 시 복원 보호 해제
+    /// 확인을 요구하고, false면 이 PC는 복구 프로그램을 사용하지 않는 것으로 보고 확인을 생략한다.
+    /// </summary>
+    public bool CheckRecoveryProgram { get; init; } = true;
 
     /// <summary>하나 이상의 업데이트 범위가 선택되었는지. 아무것도 고르지 않은 작업은 시작하지 않는다.</summary>
     public bool HasAnyUpdateCategory =>
@@ -137,6 +143,7 @@ public sealed record ManualUpdateOptions
             OverlayMode = overlayAllowed ? OverlayMode : global::UpdateAgent.Shared.Models.OverlayMode.Hidden,
             PreventAutomaticReboot = allowed.RebootPolicy == RebootPolicy.Never || PreventAutomaticReboot,
             MaxRebootCount = Math.Min(Clamp(allowed.MaxRebootCount), Clamp(MaxRebootCount)),
+            CheckRecoveryProgram = CheckRecoveryProgram,
         };
     }
 

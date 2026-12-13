@@ -1,63 +1,98 @@
 namespace UpdateAgent.Tests;
 
 /// <summary>
-/// 학생용 상태 창의 '수동 업데이트 옵션'과 '업데이트 시작'이 같은 동작을 하지 않도록 고정한다.
-/// 옵션 버튼은 시작 없이 옵션만 적용하고, 시작 버튼만 실제 작업을 요청해야 한다.
+/// 학생용 상태 창의 '업데이트 설정'과 '업데이트 시작'이 분리되었는지 고정한다.
+/// 설정 버튼은 시작 없이 설정만 저장하고, 시작 버튼은 저장된 설정 + 복구 확인만으로 시작한다.
 /// </summary>
 public sealed class AgentDesktopManualOptionsTests
 {
     [Fact]
-    public void OptionsButton_ConfiguresWithoutStarting()
+    public void SettingsButton_ConfiguresWithoutStarting()
     {
         var mainWindow = ReadSource("src", "UpdateAgent.Agent.Desktop", "MainWindow.xaml.cs");
+        var mainXaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "MainWindow.xaml");
 
         Assert.Contains(
-            "OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureManualOptionsAsync();",
+            "OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureUpdateSettingsAsync();",
             mainWindow);
         Assert.Contains(
             "StartButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();",
             mainWindow);
-        Assert.Contains("configureOnly: true", mainWindow);
+        Assert.Contains("new ManualUpdateOptionsWindow(teacherPolicy, _manualOptions)", mainWindow);
+        Assert.Contains("Content=\"업데이트 설정\"", mainXaml);
+        Assert.DoesNotContain("수동 업데이트 옵션", mainWindow);
         Assert.DoesNotContain(
             "OptionsButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();",
             mainWindow);
     }
 
     [Fact]
-    public void OptionsWindow_ConfigureOnlySkipsMaestroGate()
+    public void StartFlow_UsesSettingsWithOnlyRecoveryConfirmation()
+    {
+        var mainWindow = ReadSource("src", "UpdateAgent.Agent.Desktop", "MainWindow.xaml.cs");
+        var confirmWindow = ReadSource("src", "UpdateAgent.Agent.Desktop", "UpdateStartConfirmWindow.xaml.cs");
+        var confirmXaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "UpdateStartConfirmWindow.xaml");
+
+        // 시작은 저장된 설정을 정책 상한으로 제한한 값만 사용한다(창에서 범위 편집 없음).
+        Assert.Contains(
+            "var options = savedOptions.LimitTo(teacherPolicy, os);",
+            mainWindow);
+        Assert.Contains(
+            "new UpdateStartConfirmWindow(options, options.CheckRecoveryProgram)",
+            mainWindow);
+        Assert.Contains("HasAnyUpdateCategory", mainWindow);
+
+        // 확인 창은 복구 프로그램 확인만 다룬다.
+        Assert.Contains("MaestroConfirmed => !_recoveryCheckRequired || MaestroCheck.IsChecked == true", confirmWindow);
+        Assert.Contains("컴퓨터 복구 프로그램 확인", confirmXaml);
+        Assert.DoesNotContain("업데이트 범위", confirmXaml);
+    }
+
+    [Fact]
+    public void SettingsWindow_HasRecoveryProgramUseCheck()
     {
         var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
         var xaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml");
 
-        Assert.Contains("private readonly bool _configureOnly;", window);
-        Assert.Contains("if (!_configureOnly && !MaestroConfirmed)", window);
-        Assert.Contains("MaestroGroup.Visibility = Visibility.Collapsed", window);
-        // 적용 모드에서도 선택한 범주가 없으면 저장하지 않는다.
+        Assert.Contains("x:Name=\"RecoveryCheck\"", xaml);
+        Assert.Contains("컴퓨터 복구 프로그램 확인", xaml);
+        Assert.Contains("RecoveryCheck.IsChecked = options.CheckRecoveryProgram;", window);
+        Assert.Contains("CheckRecoveryProgram = RecoveryCheck.IsChecked != false,", window);
+        // 설정 창 자체는 시작 게이트를 갖지 않는다(확인 없음, 범위 검증만).
         Assert.Contains("HasAnyUpdateCategory", window);
+        Assert.DoesNotContain("MaestroCheck", window);
+    }
+
+    [Fact]
+    public void SettingsWindow_ScopeCheckIsStrengthened()
+    {
+        var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
+        var xaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml");
+
+        // 선택 수 실시간 요약 + 전체 선택/해제.
+        Assert.Contains("x:Name=\"ScopeSummaryText\"", xaml);
+        Assert.Contains("Content=\"전체 선택\"", xaml);
+        Assert.Contains("Content=\"전체 해제\"", xaml);
+        Assert.Contains("선택된 업데이트 범위: 없음 — 하나 이상 선택해야 합니다.", window);
+        Assert.Contains("RefreshScopeSummary();", window);
+
+        // 교사 정책에서 제외되는 항목명은 화면에서 바로 알려준다.
+        Assert.Contains("(교사 정책 제외)", window);
         Assert.Contains("x:Name=\"PolicyLimitText\"", xaml);
     }
 
     [Fact]
-    public void OptionsWindow_PresetsApplyBeforeTeacherPolicyLimit()
+    public void SettingsWindow_PresetsApplyBeforeTeacherPolicyLimit()
     {
         var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
 
         // 프리셋을 고르면 체크 상태가 그대로 바뀌어야 한다(적용 단계에서 미리 잘라내지 않음).
         Assert.DoesNotContain("var options = source.LimitTo", window);
         Assert.Contains("RefreshPolicyLimitNote();", window);
-        // 실제 시작에만 교사 정책 상한을 적용한다.
+        // 범위 검증에만 정책 상한 적용 결과를 쓰고, 저장값은 화면 선택 그대로다.
         Assert.Contains("var selected = raw.LimitTo(_teacherPolicy, _os);", window);
         Assert.Contains("SelectedOptions = raw;", window);
-        Assert.Contains("Options = _configureOnly ? raw : selected;", window);
-    }
-
-    [Fact]
-    public void OptionsWindow_StartModeKeepsMaestroConfirmation()
-    {
-        var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
-
-        Assert.Contains("MaestroConfirmed => MaestroCheck.IsChecked == true", window);
-        Assert.Contains("Title = \"수동 업데이트 시작\";", window);
+        Assert.Contains("Options = raw;", window);
     }
 
     private static string ReadSource(params string[] parts)
