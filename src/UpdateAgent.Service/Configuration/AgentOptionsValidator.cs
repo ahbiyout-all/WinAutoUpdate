@@ -27,7 +27,13 @@ public sealed class AgentOptionsValidator : IValidateOptions<AgentOptions>
             return ValidateOptionsResult.Success;
         }
 
-        // 체크인이 켜져 있는데 주소가 비면 조용히 로컬 모드로 바뀌지 않게 중단한다.
+        // 주소가 비어 있으면 서버 없이 설치된 경우로 보고 로컬 전용 모드로 동작한다.
+        // 원격 체크인은 RemoteEnabled가 false라 수행되지 않고, 이후 설정으로 주소를 넣으면 다시 시작된다.
+        if (string.IsNullOrWhiteSpace(options.LabManagerUrl))
+        {
+            return ValidateOptionsResult.Success;
+        }
+
         if (!UrlGuard.IsHttpUrl(options.LabManagerUrl, out var uri) ||
             uri is null ||
             !string.IsNullOrEmpty(uri.UserInfo))

@@ -3,7 +3,7 @@
 ;
 ;  설치 흐름
 ;    0) 일반 설치: 각 단계 시작 전 안내 화면을 표시하고 몇 초 후 자동 진행
-;    1) LabManager 서버 주소 확인/수정(agent-install.ini 자동 읽기, 수동 입력 가능)
+;    1) LabManager 서버 주소 확인/수정(agent-install.ini 자동 읽기, 수동 입력 가능, 비워 두면 서버 없이 설치)
 ;    2) 라이선스 고지
 ;    3) 설치 직전 기존 설치 자동 감지 후 무인 제거(Inno/MSI, 설정 파일은 백업/복원)
 ;    4) 개별 파일(Unpacked Multi-File) 설치
@@ -13,10 +13,13 @@
 ;
 ;  무인 설치(/VERYSILENT)에서는 안내 화면, 서버 주소 화면과 대기 시간을 생략한다.
 ;  대화형 설치에서는 서버 주소 화면의 값이 명령줄/INI보다 최우선으로 적용된다.
+;  서버 주소는 필수가 아니다. 주소가 없으면 서버 없이(로컬 전용 모드) 설치되고,
+;  설치 후 트레이 아이콘의 "서버 주소 설정..."에서 언제든 주소를 넣거나 비울 수 있다.
 ;
 ;  무인 설치
 ;    UpdateAgent.Agent-Setup-<version>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ;    선택: /LabManagerUrl=http://<teacher-ip>:5080
+;    (주소는 선택이다. 인자가 없거나 /LabManagerUrl= 로 비우면 서버 없이 설치한다.)
 ;    또는 설치 exe와 같은 폴더의 agent-install.ini([Agent] 섹션)를 자동으로 읽는다.
 ;      [Agent]
 ;      LabManagerUrl=http://<교사-PC-IP>:5080
@@ -26,7 +29,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.92"
+  #define AppVersion "0.1.93"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -121,7 +124,6 @@ Filename: "{app}\Tray\UpdateAgent.Tray.exe"; Parameters: "--mode=agent"; Working
 var
   OldInnoUninstall: String;
   OldMsiProduct: String;
-  FirstInstall: Boolean;
   AgentConfigFile: String;
   AgentConfigBackup: String;
   AgentConfigRestoreNeeded: Boolean;
@@ -130,6 +132,7 @@ var
   AgentConfigRequested: Boolean;
   AgentConfigSkipWrite: Boolean;
   AgentConfigUrl: String;
+  AgentConfigNoServer: Boolean;
   LastAgentBackupCleanupError: String;
   RunHiddenStarted: Boolean;
   ServiceRecoveryDisabled: Boolean;
@@ -147,6 +150,7 @@ const
 
 procedure ValidateAgentConfigRequest; forward;
 function IsValidExistingAgentConfig(const Path: String): Boolean; forward;
+function IsExistingAgentConfigStructure(const Path: String): Boolean; forward;
 function CmdParamExists(const Prefix: String): Boolean; forward;
 function ResolveInstallConfigFile: String; forward;
 function InstallSetting(const IniPath, Key, CmdPrefix: String): String; forward;
@@ -202,7 +206,9 @@ begin
   end;
 
   if SourceText = '' then
-    SubCaption := '읽은 주소가 없습니다. LabManager URL을 직접 입력하세요. 예: http://192.168.0.10:5080'
+    SubCaption := '읽은 주소가 없습니다. LabManager URL을 입력하거나 비워 두세요. ' +
+      '비워 두면 서버 없이 설치되며, 설치 후 트레이 아이콘에서 서버 주소를 설정할 수 있습니다. ' +
+      '예: http://192.168.0.10:5080'
   else
     SubCaption := SourceText + '에서 읽은 주소: ' + InitialUrl + '. 필요하면 수정하세요.';
 
@@ -734,6 +740,34 @@ begin
     (Length(Trim(GetJsonStringValue(Text, 'LabManagerUrl'))) > 0);
 end;
 
+{ 서버 주소가 비어 있어도(서버 없이 설치됨) agent.json 형태가 갖춰졌으면 기존 설정으로 본다.
+  업그레이드에서 다른 설정(SessionHelperPath 등)을 지우지 않고 유지하기 위함이다. }
+function IsExistingAgentConfigStructure(const Path: String): Boolean;
+var
+  Lines: TArrayOfString;
+  Text: String;
+  I: Integer;
+begin
+  Result := False;
+  if not FileExists(Path) then Exit;
+  if not LoadStringsFromFile(Path, Lines) then Exit;
+
+  Text := '';
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    if (I = 0) and (Length(Lines[0]) > 0) and (Lines[0][1] = #65279) then
+      Text := Text + Copy(Lines[0], 2, Length(Lines[0]) - 1)
+    else
+      Text := Text + Lines[I];
+  end;
+  Text := Trim(Text);
+  if Length(Text) < 2 then Exit;
+
+  Result := (Text[1] = '{') and (Text[Length(Text)] = '}') and
+    (Pos('"Agent"', Text) > 0) and
+    (Pos('"LabManagerUrl"', Text) > 0);
+end;
+
 { 설정 파일이나 명령줄에 URL이 없을 때 기존 설치의 URL을 유지한다. }
 function ReadExistingAgentUrl(const Path: String): String;
 var
@@ -780,16 +814,10 @@ begin
 end;
 
 function InitializeSetup: Boolean;
-var
-  ConfigPath: String;
 begin
   { 종료 → 언인스톨 → 설치 순서는 PrepareToInstall에서 안내와 함께 수행한다. }
   OldInnoUninstall := FindInnoUninstallString;
   OldMsiProduct := FindMsiProductCode;
-  { 레지스트리 잔존 여부가 아니라 재사용 가능한 설정 파일이 있는지로 첫 설치를 판단한다.
-    레지스트리가 남았지만 설정이 없거나 유효하지 않으면 첫 설치로 취급한다. }
-  ConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
-  FirstInstall := not IsValidExistingAgentConfig(ConfigPath);
   Result := True;
 end;
 
@@ -1026,13 +1054,13 @@ begin
   AgentConfigSkipWrite := False;
   AgentConfigError := '';
   AgentConfigUrl := '';
+  AgentConfigNoServer := False;
 
-  { 명시적으로 빈 값이 오면 INI 값으로 조용히 되돌리지 않고 fail-closed로 중단한다. }
+  { 명시적으로 빈 값이 오면 서버 없이 설치하는 것으로 확정한다(INI 값으로 되돌리지 않는다). }
   if CmdParamExists('/LabManagerUrl=') and (Trim(CmdParamValue('/LabManagerUrl=')) = '') then
   begin
-    AgentConfigWriteFailed := True;
-    AgentConfigError := '/LabManagerUrl= 값이 비어 있습니다. URL을 지정하거나 인자를 생략하세요.';
-    Exit;
+    AgentConfigNoServer := True;
+    Log('Explicit empty /LabManagerUrl entered; installing without a LabManager server.');
   end;
 
   IniPath := ResolveInstallConfigFile;
@@ -1049,25 +1077,32 @@ begin
   Url := InstallSetting(IniPath, 'LabManagerUrl', '/LabManagerUrl=');
 
   { 대화형 설치에서는 서버 주소 화면에서 확인/수정한 값이 최종 적용된다.
-    사용자가 값을 지웠으면 조용히 기본값/기존 값으로 돌아가지 않고 중단한다. }
+    사용자가 값을 비웠으면 서버 없이(로컬 전용 모드) 설치한다. 주소는 설치 후
+    트레이 아이콘의 "서버 주소 설정..."에서 언제든 넣거나 비울 수 있다. }
   if (not WizardSilent) and (ServerUrlPage <> nil) then
   begin
     WizardUrl := WizardLabManagerUrl;
-    if WizardUrl = '' then
-    begin
-      AgentConfigWriteFailed := True;
-      AgentConfigError := 'LabManager 서버 주소를 입력하세요. 서버 주소 화면에서 값을 확인하세요.';
-      Exit;
-    end;
+    AgentConfigNoServer := WizardUrl = '';
     Url := WizardUrl;
-    Log('LabManager URL was confirmed or edited in the install wizard.');
+    if AgentConfigNoServer then
+      Log('LabManager URL was left empty in the install wizard; installing without a server.')
+    else
+      Log('LabManager URL was confirmed or edited in the install wizard.');
   end;
 
   ExistingConfigPath := ExpandConstant('{commonappdata}\UpdateAgent\agent.json');
-  CanKeepExisting := (not FirstInstall) and IsValidExistingAgentConfig(ExistingConfigPath);
+  CanKeepExisting := IsExistingAgentConfigStructure(ExistingConfigPath);
 
   if Url = '' then
   begin
+    { 명시적으로 서버 없이 설치하기로 확정된 경우 }
+    if AgentConfigNoServer then
+    begin
+      AgentConfigRequested := True;
+      Log('Installing without a LabManager server (local-only mode).');
+      Exit;
+    end;
+
     if FileExists(IniPath) and
        LoadStringsFromFile(IniPath, IniLines) and (GetArrayLength(IniLines) > 0) then
     begin
@@ -1085,13 +1120,10 @@ begin
       Exit;
     end;
 
-    AgentConfigWriteFailed := True;
-    if FirstInstall then
-      AgentConfigError := 'LabManagerUrl이 없습니다. ' + InstallConfigFileName + ' 또는 ' +
-        '/LabManagerUrl=http://<교사-PC-IP>:5080 을 지정하세요.'
-    else
-      AgentConfigError := '기존 설치가 감지되었지만 유효한 agent.json과 설치 설정이 없습니다. ' +
-        InstallConfigFileName + ' 또는 명령줄 인자를 확인하세요.';
+    { 주소가 어디에도 없고 유지할 기존 설정도 없으면 서버 없이 첫 설치한다. }
+    AgentConfigNoServer := True;
+    AgentConfigRequested := True;
+    Log('No LabManager URL supplied; installing without a server (local-only mode).');
     Exit;
   end;
 
@@ -1213,6 +1245,57 @@ begin
   Result := True;
 end;
 
+{ 기존 agent.json의 다른 설정은 유지하면서 불리언 속성 하나만 교체/추가한다. }
+function SetJsonBoolValue(var Text: String; const Key: String; Value: Boolean): Boolean;
+var
+  StartPos, EndPos, P, ColonPos, ValueEnd, I: Integer;
+  Obj, KeyPattern, NewValue: String;
+  Found: Boolean;
+begin
+  Result := False;
+  FindAgentObject(Text, StartPos, EndPos, Found);
+  if not Found then Exit;
+
+  Obj := Copy(Text, StartPos, EndPos - StartPos + 1);
+  KeyPattern := '"' + Key + '"';
+  NewValue := BoolText(Value);
+  P := Pos(KeyPattern, Obj);
+
+  if P > 0 then
+  begin
+    ColonPos := P + Length(KeyPattern);
+    while (ColonPos <= Length(Obj)) and (Obj[ColonPos] <> ':') do Inc(ColonPos);
+    if ColonPos > Length(Obj) then Exit;
+    Inc(ColonPos);
+    while (ColonPos <= Length(Obj)) and
+          (Obj[ColonPos] in [' ', #9, #13, #10]) do Inc(ColonPos);
+    if ColonPos > Length(Obj) then Exit;
+
+    ValueEnd := ColonPos;
+    while (ValueEnd <= Length(Obj)) and
+          (((Obj[ValueEnd] >= 'a') and (Obj[ValueEnd] <= 'z')) or
+           ((Obj[ValueEnd] >= 'A') and (Obj[ValueEnd] <= 'Z'))) do Inc(ValueEnd);
+    if ValueEnd = ColonPos then Exit;
+
+    Obj := Copy(Obj, 1, ColonPos - 1) + NewValue +
+      Copy(Obj, ValueEnd, Length(Obj) - ValueEnd + 1);
+  end
+  else
+  begin
+    I := Length(Obj);
+    while (I > 0) and (Obj[I] <> '}') do Dec(I);
+    if I = 0 then Exit;
+    if I = 2 then
+      Obj := '{' + KeyPattern + ':' + NewValue + '}'
+    else
+      Obj := Copy(Obj, 1, I - 1) + ',' + KeyPattern + ':' + NewValue +
+        Copy(Obj, I, Length(Obj) - I + 1);
+  end;
+
+  Text := Copy(Text, 1, StartPos - 1) + Obj + Copy(Text, EndPos + 1, Length(Text) - EndPos);
+  Result := True;
+end;
+
 { 임시 백업에는 에이전트 설정이 들어 있다. 복원 성공 후에는 반드시 삭제하고,
   읽기 전용 속성이나 일시적 잠금으로 실패하면 짧게 재시도한 뒤 설치를 중단한다. }
 function RemoveAgentConfigBackup(const Path: String): Boolean;
@@ -1264,7 +1347,7 @@ begin
   ForceDirectories(ExtractFileDir(ConfigPath));
 
   ConfigText := '';
-  if IsValidExistingAgentConfig(ConfigPath) and LoadStringsFromFile(ConfigPath, ExistingLines) then
+  if IsExistingAgentConfigStructure(ConfigPath) and LoadStringsFromFile(ConfigPath, ExistingLines) then
   begin
     for I := 0 to GetArrayLength(ExistingLines) - 1 do
     begin
@@ -1285,7 +1368,8 @@ begin
       end;
     end
     else if (not SetJsonStringValue(ConfigText, 'LabManagerUrl', AgentConfigUrl)) or
-       (not SetJsonStringValue(ConfigText, 'SessionHelperPath', SessionHelper)) then
+       (not SetJsonStringValue(ConfigText, 'SessionHelperPath', SessionHelper)) or
+       (not SetJsonBoolValue(ConfigText, 'CheckInEnabled', not AgentConfigNoServer)) then
     begin
       AgentConfigWriteFailed := True;
       AgentConfigError := '기존 에이전트 설정을 갱신할 수 없습니다: ' + ConfigPath;
@@ -1302,12 +1386,13 @@ begin
       AgentConfigError := '기존 에이전트 설정이 없어 SessionHelperPath만 갱신할 수 없습니다: ' + ConfigPath;
       Exit;
     end;
-    SetArrayLength(Lines, 5);
+    SetArrayLength(Lines, 6);
     Lines[0] := '{';
     Lines[1] := '  "Agent": {';
     Lines[2] := '    "LabManagerUrl": "' + JsonEscape(AgentConfigUrl) + '",';
-    Lines[3] := '    "SessionHelperPath": "' + JsonEscape(SessionHelper) + '"';
-    Lines[4] := '  }' + #13#10 + '}';
+    Lines[3] := '    "CheckInEnabled": ' + BoolText(not AgentConfigNoServer) + ',';
+    Lines[4] := '    "SessionHelperPath": "' + JsonEscape(SessionHelper) + '"';
+    Lines[5] := '  }' + #13#10 + '}';
   end;
 
   { 원본을 자르지 않는다. 같은 폴더의 임시 파일에 빈 파일 → ACL → 내용 순으로 쓴 뒤에만

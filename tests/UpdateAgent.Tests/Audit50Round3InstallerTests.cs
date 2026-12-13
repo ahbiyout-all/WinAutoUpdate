@@ -35,14 +35,45 @@ public sealed class Audit50Round3InstallerTests
     }
 
     [Fact]
-    public void AgentInstaller_ExplicitEmptyCommandLineValuesFailClosed()
+    public void AgentInstaller_ExplicitEmptyCommandLineInstallsWithoutServer()
     {
         var text = Read("installer/InnoSetup/UpdateAgent.Agent.iss");
 
         Assert.Contains(
             "if CmdParamExists('/LabManagerUrl=') and (Trim(CmdParamValue('/LabManagerUrl=')) = '') then",
             text);
+        Assert.Contains("AgentConfigNoServer := True;", text);
+        Assert.DoesNotContain(
+            "AgentConfigError := '/LabManagerUrl= 값이 비어 있습니다.", text);
         Assert.DoesNotContain("AgentTokenFile", text);
+    }
+
+    [Fact]
+    public void AgentInstaller_AllowsInstallingWithoutServerUrl()
+    {
+        var text = Read("installer/InnoSetup/UpdateAgent.Agent.iss");
+
+        // 대화형 화면에서 주소를 비우면 중단하지 않고 로컬 전용으로 설치한다.
+        Assert.DoesNotContain("LabManager 서버 주소를 입력하세요. 서버 주소 화면에서 값을 확인하세요.", text);
+        Assert.Contains("AgentConfigNoServer := WizardUrl = '';", text);
+        Assert.Contains("비워 두면 서버 없이 설치되며, 설치 후 트레이 아이콘에서 서버 주소를 설정할 수 있습니다.", text);
+
+        // 주소가 어디에도 없을 때 첫 설치도 서버 없이 진행한다.
+        Assert.Contains("No LabManager URL supplied; installing without a server (local-only mode).", text);
+
+        // 서버 없이 설치하면 빈 주소와 함께 CheckInEnabled=false를 기록한다.
+        Assert.Contains("function SetJsonBoolValue(var Text: String; const Key: String; Value: Boolean): Boolean;", text);
+        Assert.Contains(
+            "(not SetJsonBoolValue(ConfigText, 'CheckInEnabled', not AgentConfigNoServer))", text);
+        Assert.Contains(
+            "Lines[3] := '    \"CheckInEnabled\": ' + BoolText(not AgentConfigNoServer) + ',';", text);
+
+        // 주소가 비어 있던 기존 설정도 업그레이드에서 구조를 유지한 채 재사용한다.
+        Assert.Contains("function IsExistingAgentConfigStructure(const Path: String): Boolean;", text);
+        Assert.Contains(
+            "CanKeepExisting := IsExistingAgentConfigStructure(ExistingConfigPath);", text);
+        Assert.Contains(
+            "if IsExistingAgentConfigStructure(ConfigPath) and LoadStringsFromFile(ConfigPath, ExistingLines) then", text);
     }
 
     [Fact]
@@ -60,7 +91,6 @@ public sealed class Audit50Round3InstallerTests
             "    Result := WizardSilent;",
             text);
         Assert.Contains("WizardUrl := WizardLabManagerUrl;", text);
-        Assert.Contains("LabManager 서버 주소를 입력하세요. 서버 주소 화면에서 값을 확인하세요.", text);
         Assert.Contains("SourceText := InstallConfigFileName;", text);
         Assert.Contains("SourceText := '명령줄'", text);
     }
@@ -73,6 +103,17 @@ public sealed class Audit50Round3InstallerTests
         var cleanupCalls = Count(text, "RemoveAgentConfigBackup(TempPath)");
         Assert.True(cleanupCalls >= 5, $"TempPath cleanup calls: {cleanupCalls}");
         Assert.Contains("LastAgentBackupCleanupError := '임시 Agent 설정 백업을 삭제하지 못했습니다: '", text);
+    }
+
+    [Fact]
+    public void AgentService_ReloadsAgentJsonForLaterServerSettings()
+    {
+        var program = Read("src/UpdateAgent.Service/Program.cs");
+
+        Assert.Contains(
+            "AddJsonFile(UpdateAgentConstants.ConfigFilePath, optional: true, reloadOnChange: true)",
+            program);
+        Assert.Contains("new AgentServerConfigStore()", program);
     }
 
     [Fact]

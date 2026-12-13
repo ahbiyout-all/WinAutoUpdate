@@ -28,11 +28,14 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem? _pauseResumeItem;
     private readonly ToolStripMenuItem? _cancelItem;
     private readonly ToolStripMenuItem? _windowsUpdatePauseItem;
+    private readonly ToolStripMenuItem? _serverUrlItem;
     private readonly MonitorLaunchPipeServer? _monitorPipe;
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
+    private string _configuredServerUrl = "";
     private bool _connectionRefreshInFlight;
     private bool _controlInFlight;
+    private bool _serverUrlInFlight;
     private bool _jobPaused;
     private bool _windowsUpdatePaused;
     private int _windowsUpdateMaxPauseDays = 35;
@@ -68,9 +71,12 @@ internal sealed class TrayApplication : ApplicationContext
             _cancelItem.Click += (_, _) => _ = ControlJobAsync(cancel: true);
             _windowsUpdatePauseItem = new ToolStripMenuItem("Windows 업데이트 일시중지") { Enabled = false };
             _windowsUpdatePauseItem.Click += (_, _) => _ = ToggleWindowsUpdatePauseAsync();
+            _serverUrlItem = new ToolStripMenuItem("서버 주소 설정...");
+            _serverUrlItem.Click += (_, _) => OpenServerUrlSetting();
             menu.Items.Add(_pauseResumeItem);
             menu.Items.Add(_cancelItem);
             menu.Items.Add(_windowsUpdatePauseItem);
+            menu.Items.Add(_serverUrlItem);
         }
 
         if (mode == TrayMode.LabManager)
@@ -190,6 +196,10 @@ internal sealed class TrayApplication : ApplicationContext
             _connectionLabel = response.Success && response.Connection is { } connection
                 ? DescribeConnection(connection)
                 : "확인 불가";
+            if (response.Success)
+            {
+                _configuredServerUrl = response.Connection?.LabManagerUrl ?? "";
+            }
             if (_connectionLabel == "연결됨" &&
                 response.Connection?.LabManagerUrl is { } connectionUrl &&
                 Uri.TryCreate(connectionUrl, UriKind.Absolute, out var connectionUri) &&
@@ -426,6 +436,75 @@ internal sealed class TrayApplication : ApplicationContext
         finally
         {
             _controlInFlight = false;
+            if (!_disposed) RefreshStatus();
+        }
+    }
+
+    /// <summary>서버 주소 설정 창을 열고, 저장하면 서비스에 새 주소를 전달한다.</summary>
+    private void OpenServerUrlSetting()
+    {
+        if (_disposed || _serverUrlInFlight) return;
+
+        DialogResult answer;
+        string url;
+        using (var form = new ServerUrlSettingForm(_configuredServerUrl))
+        {
+            answer = form.ShowDialog();
+            url = form.UrlValue;
+        }
+
+        if (answer != DialogResult.OK || _disposed) return;
+
+        if (url.Length > 0 &&
+            (!UrlGuard.IsHttpUrl(url, out var uri) || uri is null || !string.IsNullOrEmpty(uri.UserInfo)))
+        {
+            MessageBox.Show(
+                "LabManagerUrl은 사용자 정보가 없는 http(s) 절대 주소여야 합니다.\n예: http://192.168.0.10:5080",
+                _title,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return;
+        }
+
+        _ = SaveServerUrlAsync(url);
+    }
+
+    /// <summary>서버 주소를 서비스에 저장한다. 빈 문자열이면 서버 연결 해제(로컬 전용)이다.</summary>
+    private async Task SaveServerUrlAsync(string url)
+    {
+        if (_disposed || _serverUrlInFlight) return;
+        _serverUrlInFlight = true;
+        if (_serverUrlItem is not null) _serverUrlItem.Enabled = false;
+        try
+        {
+            var response = await new LocalControlPipeClient().SendAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.SetLabManagerUrl,
+                LabManagerUrl = url,
+            }).ConfigureAwait(true);
+            if (_disposed) return;
+
+            if (response.Success)
+            {
+                _configuredServerUrl = url;
+                _icon.ShowBalloonTip(3000, _title, response.Message, ToolTipIcon.Info);
+            }
+            else
+            {
+                MessageBox.Show(response.Message, _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch
+        {
+            if (!_disposed)
+            {
+                MessageBox.Show("서비스에 연결할 수 없습니다.", _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _serverUrlInFlight = false;
+            if (_serverUrlItem is not null) _serverUrlItem.Enabled = true;
             if (!_disposed) RefreshStatus();
         }
     }

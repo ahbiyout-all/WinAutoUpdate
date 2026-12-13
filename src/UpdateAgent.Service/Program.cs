@@ -49,8 +49,10 @@ try
 
     // MSI 배포용 머신 설정: %ProgramData%\UpdateAgent\agent.json
     // appsettings.json보다 우선하고, 환경 변수보다는 낮은 우선순위를 유지한다.
+    // reloadOnChange=true: 서버 주소 없이 설치한 에이전트에서 트레이로 주소를 넣으면
+    // 서비스를 재시작하지 않고 IOptionsMonitor 소비자가 새 설정을 읽는다.
     builder.Configuration
-        .AddJsonFile(UpdateAgentConstants.ConfigFilePath, optional: true, reloadOnChange: false)
+        .AddJsonFile(UpdateAgentConstants.ConfigFilePath, optional: true, reloadOnChange: true)
         .AddEnvironmentVariables();
 
     builder.Services.Configure<AgentOptions>(
@@ -138,7 +140,9 @@ try
             (reason, ct) => runner.PauseAsync(reason, ct),
             selfUpdateConfirmation,
             ct => runner.ResumeFromPauseAsync(ct),
-            sp.GetRequiredService<AutoLogonService>());
+            sp.GetRequiredService<AutoLogonService>(),
+            new AgentServerConfigStore(),
+            sp.GetRequiredService<IOptionsMonitor<AgentOptions>>());
         return new LocalControlPipeServer((request, ct) =>
         {
             if (string.Equals(request.Action, LocalControlActions.GetStatus, StringComparison.OrdinalIgnoreCase))

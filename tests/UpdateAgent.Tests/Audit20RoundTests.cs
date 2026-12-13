@@ -63,7 +63,6 @@ public sealed class Audit20RoundTests
     }
 
     [Theory]
-    [InlineData("")]
     [InlineData("not-a-url")]
     [InlineData("ftp://192.168.0.10")]
     public void AgentValidator_RejectsInvalidUrlWhenRemoteEnabled(string url)
@@ -75,6 +74,22 @@ public sealed class Audit20RoundTests
         };
 
         Assert.True(new AgentOptionsValidator().Validate(null, options).Failed);
+    }
+
+    // 서버 주소 없이 설치한 에이전트는 주소가 비어 있어도 로컬 전용으로 시작할 수 있어야 한다.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void AgentValidator_AllowsEmptyUrlAsLocalOnly(string url)
+    {
+        var options = new AgentOptions
+        {
+            CheckInEnabled = true,
+            LabManagerUrl = url,
+        };
+
+        Assert.True(new AgentOptionsValidator().Validate(null, options).Succeeded);
+        Assert.False(options.RemoteEnabled);
     }
 
     // 로컬 전용 모드에서는 원격 인증이 없으므로 주소 검사를 하지 않는다.

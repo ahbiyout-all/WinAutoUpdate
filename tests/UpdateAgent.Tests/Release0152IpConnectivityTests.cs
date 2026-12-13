@@ -98,7 +98,6 @@ public sealed class Release0152IpConnectivityTests
     [Theory]
     [InlineData("http://user:pass@192.168.0.10:5080")]
     [InlineData("http://")]
-    [InlineData("")]
     public void Validator_RejectsUnsafeLabManagerUrl(string url)
     {
         var options = new AgentOptions
@@ -155,7 +154,7 @@ public sealed class Release0152IpConnectivityTests
         Assert.Contains("사용자 정보(user:password@)", installer);
         Assert.Contains("function HasUrlUserInfo", installer);
         Assert.DoesNotContain("http://labmanager:5080", installer);
-        Assert.Contains("/LabManagerUrl=http://<교사-PC-IP>:5080", installer);
+        Assert.Contains("/LabManagerUrl=http://<teacher-ip>:5080", installer);
     }
 
     [Fact]

@@ -188,6 +188,8 @@ build.bat
 # 학생 PC (관리자 PowerShell, Inno Setup 권장)
 .\UpdateAgent.Agent-Setup-<버전>-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART `
   /LabManagerUrl=http://<교사-PC-IP>:5080
+# 서버 주소는 선택입니다. /LabManagerUrl을 생략하면 서버 없이(로컬 전용으로) 설치되고,
+# 이후 트레이 아이콘의 "서버 주소 설정..."에서 주소를 넣을 수 있습니다.
 
 # 학생 PC (관리자 PowerShell, MSI 대안)
 .\scripts\install-agent-msi.ps1 -MsiPath <MSI 경로> -LabManagerUrl "http://<교사-PC-IP>:5080" -ConfirmMaestro

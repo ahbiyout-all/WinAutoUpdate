@@ -143,6 +143,18 @@ public sealed class ServiceAndTrayTests
     }
 
     [Fact]
+    public void AgentTray_CanSetServerUrlLater()
+    {
+        var tray = Read("src/UpdateAgent.Tray/TrayApplication.cs");
+        var form = Read("src/UpdateAgent.Tray/ServerUrlSettingForm.cs");
+
+        Assert.Contains("\"서버 주소 설정...\"", tray);
+        Assert.Contains("LocalControlActions.SetLabManagerUrl", tray);
+        Assert.Contains("new ServerUrlSettingForm(_configuredServerUrl)", tray);
+        Assert.Contains("주소를 비우면 서버 연결을 해제하고 로컬 전용으로 동작합니다.", form);
+    }
+
+    [Fact]
     public void LabManagerInstaller_RegistersServiceAndTray()
     {
         var installer = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");

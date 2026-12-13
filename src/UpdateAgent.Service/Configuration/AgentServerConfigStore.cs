@@ -1,0 +1,135 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using UpdateAgent.Guards;
+using UpdateAgent.Shared;
+
+namespace UpdateAgent.Service.Configuration;
+
+/// <summary>
+/// %ProgramData%\UpdateAgent\agent.json 의 LabManager 서버 주소를 바꾼다.
+/// 트레이의 설정 창이 로컬 제어 파이프로 요청하면 서비스(관리자 권한)가 이 저장소를 쓴다.
+/// 기존 파일의 다른 설정은 그대로 유지하고, 같은 폴더의 임시 파일을 거쳐 원자적으로 교체한다.
+/// </summary>
+public sealed class AgentServerConfigStore
+{
+    private readonly string _configPath;
+    private readonly object _gate = new();
+
+    public AgentServerConfigStore()
+        : this(UpdateAgentConstants.ConfigFilePath)
+    {
+    }
+
+    public AgentServerConfigStore(string configPath)
+    {
+        _configPath = configPath;
+    }
+
+    /// <summary>
+    /// 서버 주소를 설정한다. null/빈 문자열이면 서버 연결 해제(로컬 전용)로 바꾼다.
+    /// 성공 시 appliedUrl은 실제로 저장된 정규화된 주소(해제 시 빈 문자열)이다.
+    /// </summary>
+    public bool TrySetLabManagerUrl(string? url, out string error, out string appliedUrl)
+    {
+        error = "";
+        appliedUrl = "";
+
+        var trimmed = url?.Trim() ?? "";
+        var checkInEnabled = trimmed.Length > 0;
+        if (checkInEnabled)
+        {
+            if (!UrlGuard.IsHttpUrl(trimmed, out var uri) ||
+                uri is null ||
+                !string.IsNullOrEmpty(uri.UserInfo))
+            {
+                error = "LabManagerUrl은 사용자 정보가 없는 http(s) 절대 주소여야 합니다.";
+                return false;
+            }
+
+            appliedUrl = new UriBuilder(uri)
+            {
+                Path = "/",
+                Query = string.Empty,
+                Fragment = string.Empty,
+            }.Uri.AbsoluteUri.TrimEnd('/');
+        }
+
+        lock (_gate)
+        {
+            try
+            {
+                var root = LoadRootForUpdate(out error);
+                if (root is null)
+                {
+                    return false;
+                }
+
+                if (root.TryGetPropertyValue(AgentOptions.SectionName, out var agentNode) &&
+                    agentNode is JsonObject existingAgent)
+                {
+                    root[AgentOptions.SectionName] = existingAgent;
+                }
+                else if (agentNode is null && !root.ContainsKey(AgentOptions.SectionName))
+                {
+                    var created = new JsonObject();
+                    root[AgentOptions.SectionName] = created;
+                    agentNode = created;
+                }
+                else
+                {
+                    error = "기존 agent.json의 Agent 설정 형식이 올바르지 않습니다.";
+                    return false;
+                }
+
+                var agent = (JsonObject)agentNode!;
+                agent[nameof(AgentOptions.LabManagerUrl)] = appliedUrl;
+                agent[nameof(AgentOptions.CheckInEnabled)] = checkInEnabled;
+
+                var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                var directory = Path.GetDirectoryName(_configPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
+                var tempPath = _configPath + ".tmp";
+                File.WriteAllText(tempPath, json + "\n");
+                File.Move(tempPath, _configPath, overwrite: true);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = $"서버 주소 설정 저장에 실패했습니다: {ex.Message}";
+                return false;
+            }
+        }
+    }
+
+    private JsonObject? LoadRootForUpdate(out string error)
+    {
+        error = "";
+        if (!File.Exists(_configPath))
+        {
+            return new JsonObject();
+        }
+
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(File.ReadAllText(_configPath));
+        }
+        catch
+        {
+            error = "기존 agent.json을 읽을 수 없어 서버 주소를 변경하지 않았습니다.";
+            return null;
+        }
+
+        if (parsed is not JsonObject root)
+        {
+            error = "기존 agent.json 형식이 올바르지 않아 서버 주소를 변경하지 않았습니다.";
+            return null;
+        }
+
+        return root;
+    }
+}

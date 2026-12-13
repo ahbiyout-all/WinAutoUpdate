@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using UpdateAgent.Core.Orchestration;
 using UpdateAgent.Core.Windows;
 using UpdateAgent.Core.Windows.AutoLogon;
@@ -46,6 +47,8 @@ public sealed class LocalUpdateTrigger
     private readonly Func<OsInfo> _getOs;
     private readonly SelfUpdateConfirmationService? _selfUpdateConfirmation;
     private readonly AutoLogonService? _autoLogon;
+    private readonly AgentServerConfigStore? _serverConfig;
+    private readonly IOptionsMonitor<AgentOptions>? _optionsMonitor;
     private readonly ILogger<LocalUpdateTrigger> _logger;
 
     public LocalUpdateTrigger(
@@ -58,7 +61,9 @@ public sealed class LocalUpdateTrigger
         PauseJobDelegate? pauseJob = null,
         SelfUpdateConfirmationService? selfUpdateConfirmation = null,
         ResumeJobDelegate? resumeJob = null,
-        AutoLogonService? autoLogon = null)
+        AutoLogonService? autoLogon = null,
+        AgentServerConfigStore? serverConfig = null,
+        IOptionsMonitor<AgentOptions>? optionsMonitor = null)
     {
         _startJob = startJob;
         _policies = policies;
@@ -70,6 +75,8 @@ public sealed class LocalUpdateTrigger
         _selfUpdateConfirmation = selfUpdateConfirmation;
         _resumeJob = resumeJob;
         _autoLogon = autoLogon;
+        _serverConfig = serverConfig;
+        _optionsMonitor = optionsMonitor;
     }
 
     public async Task<LocalControlResponse> HandleAsync(
@@ -119,6 +126,11 @@ public sealed class LocalUpdateTrigger
         if (string.Equals(request.Action, LocalControlActions.ClearAutoLogon, StringComparison.OrdinalIgnoreCase))
         {
             return HandleClearAutoLogon();
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.SetLabManagerUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            return await HandleSetLabManagerUrlAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -387,6 +399,63 @@ public sealed class LocalUpdateTrigger
             var errorId = Guid.NewGuid().ToString("N")[..8];
             _logger.LogError(ex, "자동 로그온 설정 실패: {ErrorId}", errorId);
             return Fail("자동 로그온을 설정하지 못했습니다.");
+        }
+    }
+
+    /// <summary>트레이 설정 창에서 입력한 LabManager 서버 주소를 agent.json에 저장한다.</summary>
+    private async Task<LocalControlResponse> HandleSetLabManagerUrlAsync(
+        LocalControlRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (_serverConfig is null)
+        {
+            return Fail("이 에이전트에서는 서버 주소 설정을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+        }
+
+        if (!_serverConfig.TrySetLabManagerUrl(request.LabManagerUrl, out var error, out var appliedUrl))
+        {
+            return Fail(error);
+        }
+
+        _logger.LogInformation(
+            "LabManager 서버 주소 설정 변경: {AppliedUrl}",
+            appliedUrl.Length == 0 ? "(없음, 로컬 전용)" : appliedUrl);
+
+        // agent.json은 reloadOnChange로 다시 읽히지만 파일 감지에는 잠시 걸릴 수 있다.
+        // 응답을 돌려주기 전에 새 설정이 options에 반영될 때까지 짧게 기다려,
+        // 뒤이은 즉시 체크인이 새 주소로 동작하게 한다.
+        await WaitForServerConfigReloadAsync(appliedUrl, cancellationToken).ConfigureAwait(false);
+
+        return new LocalControlResponse
+        {
+            Success = true,
+            Message = appliedUrl.Length == 0
+                ? "서버 연결을 해제했습니다. 에이전트는 로컬 전용 모드로 동작합니다."
+                : $"LabManager 서버 주소를 저장했습니다 ({appliedUrl}).",
+        };
+    }
+
+    private async Task WaitForServerConfigReloadAsync(string appliedUrl, CancellationToken cancellationToken)
+    {
+        if (_optionsMonitor is null) return;
+
+        var clearing = appliedUrl.Length == 0;
+        for (var i = 0; i < 30; i++)
+        {
+            var current = _optionsMonitor.CurrentValue;
+            var matches = clearing
+                ? string.IsNullOrWhiteSpace(current.LabManagerUrl) && !current.CheckInEnabled
+                : string.Equals(current.LabManagerUrl?.TrimEnd('/'), appliedUrl, StringComparison.OrdinalIgnoreCase);
+            if (matches) return;
+
+            try
+            {
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
     }
 
