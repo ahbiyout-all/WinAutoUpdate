@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly AgentStatusReader _reader = new();
     private readonly LocalPolicyReader _policyReader = new();
     private readonly LocalUpdateClient _updateClient = new();
+    private readonly ManualUpdateSettingsStore _settingsStore = new();
     private readonly DispatcherTimer _autoRefresh = new() { Interval = TimeSpan.FromSeconds(10) };
     private CancellationTokenSource? _startCts;
     private CancellationTokenSource? _controlCts;
@@ -42,6 +43,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // 앱을 다시 열어도 이전에 적용한 업데이트 설정을 사용한다.
+        _manualOptions = _settingsStore.Load();
         _autoRefresh.Tick += (_, _) =>
         {
             if (!_startRequestInFlight && !_closing) _ = RefreshAsync();
@@ -350,12 +353,16 @@ public partial class MainWindow : Window
             if (optionsWindow.ShowDialog() != true) return;
 
             _manualOptions = optionsWindow.Options;
+            var persisted = _settingsStore.TrySave(_manualOptions, out var persistError);
             MessageBox.Show(
                 "업데이트 설정을 적용했습니다.\n\n" +
                 $"설정: {DescribeOptions(_manualOptions)}\n\n" +
                 "교사 정책에서 제한된 항목은 실제 시작 시 자동으로 제외됩니다.\n" +
                 "다음 '업데이트 시작'에서 이 설정을 사용합니다. " +
-                "컴퓨터 복구 프로그램 확인이 켜져 있으면 시작할 때 다시 한 번 확인합니다.",
+                "컴퓨터 복구 프로그램 확인이 켜져 있으면 시작할 때 다시 한 번 확인합니다." +
+                (persisted
+                    ? ""
+                    : $"\n\n단, 설정 파일 저장에 실패해 이 화면을 닫으면 설정이 유지되지 않습니다: {persistError}"),
                 "업데이트 설정",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

@@ -251,29 +251,51 @@ public partial class ManualUpdateOptionsWindow : Window
         check.Content = blocked ? baseContent + " (교사 정책 제외)" : baseContent;
     }
 
-    /// <summary>선택한 업데이트 범위를 세어 요약 문구에 즉시 반영한다.</summary>
+    private static int CountSelectedScopes(ManualUpdateOptions options) =>
+        (options.IncludeSecurity ? 1 : 0) +
+        (options.IncludeCritical ? 1 : 0) +
+        (options.IncludeImportant ? 1 : 0) +
+        (options.IncludeOptional ? 1 : 0) +
+        (options.IncludeDrivers ? 1 : 0) +
+        (options.IncludeDefinitionUpdates ? 1 : 0) +
+        (options.IncludeFeatureUpdates ? 1 : 0) +
+        (options.GetLatestUpdatesImmediately ? 1 : 0);
+
+    /// <summary>선택한 범위와 교사 정책을 적용한 실제 적용 범위를 요약 문구에 즉시 반영한다.</summary>
     private void RefreshScopeSummary()
     {
-        var selected = 0;
-        foreach (var check in new[]
-                 {
-                     SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
-                     DriversCheck, DefinitionsCheck, FeatureCheck, LatestUpdatesCheck,
-                 })
-        {
-            if (check.IsChecked == true) selected++;
-        }
-
+        var raw = BuildSelection();
+        var selected = CountSelectedScopes(raw);
         if (selected == 0)
         {
             ScopeSummaryText.Text = "선택된 업데이트 범위: 없음 — 하나 이상 선택해야 합니다.";
             ScopeSummaryText.Foreground = Brushes.Firebrick;
+            return;
+        }
+
+        var applied = CountSelectedScopes(raw.LimitTo(_teacherPolicy, _os));
+        if (applied == 0)
+        {
+            ScopeSummaryText.Text = $"선택된 범위: {selected}개이나 교사 정책으로 실제 적용되는 범위가 없습니다.";
+            ScopeSummaryText.Foreground = Brushes.Firebrick;
+        }
+        else if (applied < selected)
+        {
+            ScopeSummaryText.Text = $"선택된 범위: {selected}개 · 실제 적용: {applied}개 (교사 정책 제외 항목 있음)";
+            ScopeSummaryText.Foreground = Brushes.Gray;
         }
         else
         {
             ScopeSummaryText.Text = $"선택된 업데이트 범위: {selected}개";
             ScopeSummaryText.Foreground = Brushes.Gray;
         }
+    }
+
+    private void PolicyAllowedButton_Click(object sender, RoutedEventArgs e)
+    {
+        var effective = BuildSelection().LimitTo(_teacherPolicy, _os)
+            with { PresetId = UpdatePolicyPresets.Custom };
+        ApplyOptions(effective);
     }
 
     private void SelectAllScopesButton_Click(object sender, RoutedEventArgs e) => SetAllScopes(true);

@@ -19,6 +19,9 @@ public sealed class AgentDesktopManualOptionsTests
             "StartButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();",
             mainWindow);
         Assert.Contains("new ManualUpdateOptionsWindow(teacherPolicy, _manualOptions)", mainWindow);
+        // 적용한 설정은 파일에 저장돼 앱을 다시 열어도 유지된다.
+        Assert.Contains("_manualOptions = _settingsStore.Load();", mainWindow);
+        Assert.Contains("_settingsStore.TrySave(_manualOptions, out var persistError)", mainWindow);
         Assert.Contains("Content=\"업데이트 설정\"", mainXaml);
         Assert.DoesNotContain("수동 업데이트 옵션", mainWindow);
         Assert.DoesNotContain(
@@ -75,6 +78,15 @@ public sealed class AgentDesktopManualOptionsTests
         Assert.Contains("Content=\"전체 해제\"", xaml);
         Assert.Contains("선택된 업데이트 범위: 없음 — 하나 이상 선택해야 합니다.", window);
         Assert.Contains("RefreshScopeSummary();", window);
+
+        // 실제 적용 범위(교사 정책 제한 후)까지 구분해 표시한다.
+        Assert.Contains("교사 정책으로 실제 적용되는 범위가 없습니다.", window);
+        Assert.Contains("· 실제 적용: {applied}개 (교사 정책 제외 항목 있음)", window);
+        Assert.Contains("CountSelectedScopes(raw.LimitTo(_teacherPolicy, _os))", window);
+
+        // 정책이 허용하는 범위만 남기는 단축 동작.
+        Assert.Contains("Content=\"정책 허용만 선택\"", xaml);
+        Assert.Contains("PolicyAllowedButton_Click", window);
 
         // 교사 정책에서 제외되는 항목명은 화면에서 바로 알려준다.
         Assert.Contains("(교사 정책 제외)", window);

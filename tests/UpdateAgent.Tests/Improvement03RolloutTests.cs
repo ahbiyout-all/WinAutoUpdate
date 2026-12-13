@@ -136,6 +136,44 @@ public sealed class Improvement03RolloutTests
     }
 
     [Fact]
+    public async Task EmptyUpdateScope_RejectsWithoutCreatingJob()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var starts = CreateStartService(store);
+            await AddAgentAsync(store, "pc-1");
+            var policy = new UpdatePolicy
+            {
+                IncludeSecurity = false,
+                IncludeCritical = false,
+                IncludeImportant = false,
+                IncludeOptional = false,
+                IncludeDrivers = false,
+                IncludeDefinitionUpdates = false,
+                IncludeFeatureUpdates = false,
+                GetLatestUpdatesImmediately = false,
+            };
+
+            var result = await starts.StartAsync(Request(["pc-1"], policy), LocalNoon, UtcNoon, default);
+
+            Assert.Contains(result.Errors, e => e.Contains("업데이트 범위가 선택되지 않았습니다"));
+            Assert.Empty(result.Response?.JobIds ?? []);
+            Assert.Empty(await store.GetJobsAsync());
+            Assert.Empty(await store.GetCommandsAsync());
+        });
+    }
+
+    [Fact]
+    public void DashboardStart_RejectsEmptyUpdateScope()
+    {
+        var appJs = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
+
+        Assert.Contains("업데이트 범위를 하나 이상 선택하세요.", appJs);
+        Assert.Contains("!policy.getLatestUpdatesImmediately", appJs);
+        Assert.Contains("업데이트 범위가 선택되지 않았습니다.", Read("src/UpdateAgent.LabManager/Services/JobStartService.cs"));
+    }
+
+    [Fact]
     public async Task OutsideMaintenanceWindow_RejectsBeforeAnySideEffect()
     {
         await WithStoreAsync(async (store, _) =>

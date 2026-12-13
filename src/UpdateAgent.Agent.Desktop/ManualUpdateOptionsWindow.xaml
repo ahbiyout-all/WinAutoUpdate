@@ -56,8 +56,11 @@
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                         <Button Content="전체 선택" Width="90" Height="26" Margin="0,0,8,0"
                                 Click="SelectAllScopesButton_Click" />
-                        <Button Content="전체 해제" Width="90" Height="26"
+                        <Button Content="전체 해제" Width="90" Height="26" Margin="0,0,8,0"
                                 Click="ClearScopesButton_Click" />
+                        <Button Content="정책 허용만 선택" Width="130" Height="26"
+                                Click="PolicyAllowedButton_Click"
+                                ToolTip="교사 정책이 허용하는 범위만 남기고 나머지는 해제합니다." />
                     </StackPanel>
                     <TextBlock x:Name="ScopeSummaryText" Text="" Foreground="#666666"
                                TextWrapping="Wrap" Margin="0,6,0,0" />

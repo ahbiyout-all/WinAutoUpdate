@@ -156,6 +156,14 @@ public sealed class JobStartService
             }
 
             var policy = rollout.ApplyTo(resolved.Policy);
+
+            // 업데이트 범위가 하나도 없으면 실제로 설치할 것이 없으므로 작업을 만들지 않는다.
+            if (!policy.HasAnyUpdateCategory)
+            {
+                errors.Add($"{agent.Agent.MachineName}: 업데이트 범위가 선택되지 않았습니다.");
+                continue;
+            }
+
             var batch = rollout.BatchIndexOf(i);
             compensationBatch = batch;
             var jobId = JobIdGuard.Create(utcNow, Guid.NewGuid());

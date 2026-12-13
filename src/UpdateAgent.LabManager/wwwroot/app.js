@@ -1660,6 +1660,14 @@ async function submitStart() {
   const useSaved = !!$('#p-use-saved-policy')?.checked;
   const policy = useSaved ? null : readPolicyForm('p-');
 
+  // 저장 정책을 쓰지 않는 경우 업데이트 범위가 비어 있으면 시작하지 않는다.
+  if (policy && !policy.includeSecurity && !policy.includeCritical && !policy.includeImportant &&
+      !policy.includeOptional && !policy.includeDrivers && !policy.includeDefinitionUpdates &&
+      !policy.includeFeatureUpdates && !policy.getLatestUpdatesImmediately) {
+    toast('업데이트 범위를 하나 이상 선택하세요.', 'error');
+    return;
+  }
+
   const agentIds = startTargetIds.length > 0 ? [...startTargetIds] : [...selected];
   if (agentIds.length === 0) {
     toast('대상 PC를 선택하세요.', 'error');
