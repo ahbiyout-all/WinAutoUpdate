@@ -26,7 +26,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.91"
+  #define AppVersion "0.1.92"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\agent"
@@ -308,18 +308,25 @@ begin
 end;
 
 { taskkill은 한 번의 호출이 실패하거나 대상이 다시 실행될 수 있다(세션 헬퍼 재실행 등).
-  프로세스가 사라질 때까지 주기적으로 종료를 다시 시도한다. }
-function KillAndWait(const ImageName: String): Boolean;
+  프로세스가 사라질 때까지 주기적으로 종료를 다시 시도한다.
+  서비스 종료 시에는 /T를 쓰지 않는다. 원격 업데이트는 서비스가 설치 프로그램을
+  자식 프로세스로 실행하므로 /T를 쓰면 설치 프로그램 자신까지 종료된다. }
+function KillAndWait(const ImageName: String; KillTree: Boolean): Boolean;
 var
   I: Integer;
+  KillArgs: String;
 begin
   Result := True;
   if not IsProcessRunning(ImageName) then Exit;
   Log('Terminating running app: ' + ImageName);
+  if KillTree then
+    KillArgs := '/F /T /IM "' + ImageName + '"'
+  else
+    KillArgs := '/F /IM "' + ImageName + '"';
   for I := 0 to 29 do
   begin
     if not IsProcessRunning(ImageName) then Exit;
-    RunHidden(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ImageName + '"');
+    RunHidden(ExpandConstant('{sys}\taskkill.exe'), KillArgs);
     Sleep(500);
   end;
   Result := not IsProcessRunning(ImageName);
@@ -425,13 +432,15 @@ begin
   Sleep(800);
 
   Result := True;
-  { 감시자(SessionWatcher)가 헬퍼를 되살리지 않도록 서비스를 먼저 확실히 내린다. }
-  if not KillAndWait('UpdateAgent.Service.exe') then Result := False;
+  { 감시자(SessionWatcher)가 헬퍼를 되살리지 않도록 서비스를 먼저 확실히 내린다.
+    원격 업데이트에서는 이 설치 프로그램이 서비스의 자식 프로세스이므로,
+    서비스 종료에 /T를 쓰면 설치 프로그램 자신까지 함께 종료된다. }
+  if not KillAndWait('UpdateAgent.Service.exe', False) then Result := False;
   if not WaitForServiceStopped then Result := False;
-  if not KillAndWait('UpdateAgent.SessionHelper.exe') then Result := False;
-  if not KillAndWait('UpdateAgent.Tray.exe') then Result := False;
-  if not KillAndWait('UpdateAgent.Agent.Desktop.exe') then Result := False;
-  if not KillAndWait('UpdateAgent.Cli.exe') then Result := False;
+  if not KillAndWait('UpdateAgent.SessionHelper.exe', True) then Result := False;
+  if not KillAndWait('UpdateAgent.Tray.exe', True) then Result := False;
+  if not KillAndWait('UpdateAgent.Agent.Desktop.exe', True) then Result := False;
+  if not KillAndWait('UpdateAgent.Cli.exe', True) then Result := False;
 end;
 
 function ExtractGuid(const S: String): String;

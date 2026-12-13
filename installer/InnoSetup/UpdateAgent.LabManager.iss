@@ -20,7 +20,7 @@
 ; ============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "0.1.91"
+  #define AppVersion "0.1.92"
 #endif
 #ifndef StageRoot
   #define StageRoot "..\..\artifacts\inno\stage\labmanager"
@@ -291,18 +291,25 @@ begin
 end;
 
 { taskkill은 한 번의 호출이 실패하거나 대상이 다시 실행될 수 있다.
-  프로세스가 사라질 때까지 주기적으로 종료를 다시 시도한다. }
-function KillAndWait(const ImageName: String): Boolean;
+  프로세스가 사라질 때까지 주기적으로 종료를 다시 시도한다.
+  서비스 종료 시에는 /T를 쓰지 않는다. 서비스가 설치 프로그램을 자식 프로세스로
+  실행하는 경우 /T를 쓰면 설치 프로그램 자신까지 종료된다. }
+function KillAndWait(const ImageName: String; KillTree: Boolean): Boolean;
 var
   I: Integer;
+  KillArgs: String;
 begin
   Result := True;
   if not IsProcessRunning(ImageName) then Exit;
   Log('Terminating running app: ' + ImageName);
+  if KillTree then
+    KillArgs := '/F /T /IM "' + ImageName + '"'
+  else
+    KillArgs := '/F /IM "' + ImageName + '"';
   for I := 0 to 29 do
   begin
     if not IsProcessRunning(ImageName) then Exit;
-    RunHidden(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM "' + ImageName + '"');
+    RunHidden(ExpandConstant('{sys}\taskkill.exe'), KillArgs);
     Sleep(500);
   end;
   Result := not IsProcessRunning(ImageName);
@@ -559,11 +566,12 @@ begin
   Sleep(800);
 
   Result := True;
-  { 서버 프로세스를 먼저 확실히 내린 뒤 나머지 앱을 정리한다. }
-  if not KillAndWait('UpdateAgent.LabManager.exe') then Result := False;
+  { 서버 프로세스를 먼저 확실히 내린 뒤 나머지 앱을 정리한다.
+    서비스가 설치 프로그램을 자식으로 실행할 수 있으므로 /T는 쓰지 않는다. }
+  if not KillAndWait('UpdateAgent.LabManager.exe', False) then Result := False;
   if not WaitForLabManagerServiceStopped then Result := False;
-  if not KillAndWait('UpdateAgent.Tray.exe') then Result := False;
-  if not KillAndWait('UpdateAgent.LabManager.Desktop.exe') then Result := False;
+  if not KillAndWait('UpdateAgent.Tray.exe', True) then Result := False;
+  if not KillAndWait('UpdateAgent.LabManager.Desktop.exe', True) then Result := False;
 end;
 
 function ExtractExePath(const Command: String): String;

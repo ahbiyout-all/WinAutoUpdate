@@ -37,6 +37,28 @@ public sealed class Audit50Round2BuildScriptTests
     }
 
     [Fact]
+    public void AgentInstaller_KillsServiceWithoutProcessTree()
+    {
+        var text = Read("installer/InnoSetup/UpdateAgent.Agent.iss");
+
+        // 원격 업데이트는 서비스가 설치 프로그램을 자식 프로세스로 실행한다.
+        // 서비스 종료에 /T를 쓰면 설치 프로그램 자신까지 종료되어 설치가 중단된다.
+        Assert.Contains("KillAndWait('UpdateAgent.Service.exe', False)", text);
+        Assert.DoesNotContain("KillAndWait('UpdateAgent.Service.exe', True)", text);
+        Assert.DoesNotContain("KillAndWait('UpdateAgent.Service.exe')", text);
+    }
+
+    [Fact]
+    public void LabManagerInstaller_KillsServiceWithoutProcessTree()
+    {
+        var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");
+
+        Assert.Contains("KillAndWait('UpdateAgent.LabManager.exe', False)", text);
+        Assert.DoesNotContain("KillAndWait('UpdateAgent.LabManager.exe', True)", text);
+        Assert.DoesNotContain("KillAndWait('UpdateAgent.LabManager.exe')", text);
+    }
+
+    [Fact]
     public void LabManagerInstaller_CleansBackupsAndStopsBeforeFirewall()
     {
         var text = Read("installer/InnoSetup/UpdateAgent.LabManager.iss");

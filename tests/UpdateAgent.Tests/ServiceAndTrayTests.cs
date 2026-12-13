@@ -137,7 +137,7 @@ public sealed class ServiceAndTrayTests
         Assert.Contains("Name: \"{commonstartup}\\UpdateAgent 상태\"", installer);
         Assert.Contains("Parameters: \"--mode=agent\"", installer);
         Assert.Contains("Filename: \"{app}\\Tray\\UpdateAgent.Tray.exe\"; Parameters: \"--mode=agent\"; WorkingDir: \"{app}\\Tray\"; Description: \"UpdateAgent 트레이 아이콘\"", installer);
-        Assert.Contains("KillAndWait('UpdateAgent.Tray.exe')", installer);
+        Assert.Contains("KillAndWait('UpdateAgent.Tray.exe', True)", installer);
         Assert.Contains("ServiceName = 'UpdateAgentService'", installer);
         Assert.Contains("EnsureService", installer);
     }
@@ -157,7 +157,7 @@ public sealed class ServiceAndTrayTests
         Assert.Contains("'delete ' + LabManagerServiceName", installer);
         Assert.Contains("Name: \"{commonstartup}\\UpdateAgent LabManager\"", installer);
         Assert.Contains("Parameters: \"--mode=labmanager\"", installer);
-        Assert.Contains("KillAndWait('UpdateAgent.Tray.exe')", installer);
+        Assert.Contains("KillAndWait('UpdateAgent.Tray.exe', True)", installer);
         Assert.Contains("RemoveLegacyLabManagerScheduledTask", installer);
         Assert.Contains("'UpdateAgent LabManager (headless)'", installer);
         Assert.DoesNotContain("Register-ScheduledTask", installer);

@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-13 v0.1.92 — 원격 에이전트 업데이트 시 설치 프로그램이 함께 종료되던 문제 수정
+
+### 변경 내용
+
+- 서버에서 원격 에이전트 업데이트를 하면 설치가 실패하던 원인을 수정했습니다. 에이전트 서비스가 다운로드한 Setup EXE를 자식 프로세스로 실행하는데, 설치 프로그램이 기존 앱을 종료할 때 `taskkill /F /T /IM UpdateAgent.Service.exe`를 사용해 서비스의 **전체 프로세스 트리**를 종료했습니다. 그 결과 설치 프로그램 자신까지 함께 종료되어 설치가 중단됐습니다.
+- Inno Setup의 `KillAndWait`에 `KillTree` 매개변수를 추가했습니다. 서비스를 종료할 때는 `/T` 없이 서비스 프로세스만 종료하고(`False`), SessionHelper·Tray·Desktop·Cli 등 다른 앱은 기존처럼 트리째 종료합니다(`True`).
+- LabManager 설치 프로그램에도 같은 수정을 적용했습니다(서비스가 설치 프로그램을 자식으로 실행하는 경우 대비).
+- 회귀 테스트(`AgentInstaller_KillsServiceWithoutProcessTree`, `LabManagerInstaller_KillsServiceWithoutProcessTree`)로 서비스 종료 호출에 트리 종료가 다시 들어가지 않도록 고정했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release --no-build`: **790개 통과**, 실패 0, 건너뜀 0.
+- `scripts\build-inno.ps1`로 Agent·LabManager 설치 파일 모두 컴파일 성공(두 `.iss`의 UTF-8 BOM 유지 확인).
+
+---
+
 ## 2026-12-12 v0.1.91 — 릴리스 파이프라인에서 MSI 생성 제거
 
 ### 변경 내용
