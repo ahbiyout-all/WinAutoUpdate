@@ -152,6 +152,9 @@ public sealed class ServiceAndTrayTests
         Assert.Contains("LocalControlActions.SetLabManagerUrl", tray);
         Assert.Contains("new ServerUrlSettingForm(_configuredServerUrl)", tray);
         Assert.Contains("주소를 비우면 서버 연결을 해제하고 로컬 전용으로 동작합니다.", form);
+        Assert.Contains("같은 교실 서버 자동 찾기", form);
+        Assert.Contains("LabManagerDiscovery.DiscoverAsync(", form);
+        Assert.Contains("Shown += async", form);
     }
 
     [Fact]

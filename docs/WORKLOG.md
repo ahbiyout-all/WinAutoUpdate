@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-13 v0.1.97 — 에이전트의 같은 교실 LabManager 자동 검색
+
+### 변경 내용
+
+- **같은 교실 서버 자동 찾기**: 트레이의 **서버 주소 설정...** 창에 `같은 교실 서버 자동 찾기` 버튼을 추가했습니다. 주소가 비어 있으면 창을 열 때 자동으로 검색을 시작합니다.
+- **검색 규칙**: 현재 PC의 IPv4 서브넷(프리픽스 /16-/30)에서 프리셋 포트(5080-5084)의 TCP 연결을 확인하고, `/api/health`가 `status=ok`, `product=UpdateAgent`, 비어 있지 않은 `version`, 응답 포트 일치를 모두 만족하는 서버만 후보로 인정합니다.
+- **안전한 선택**: 후보가 1대면 주소를 자동으로 채우고, 2대 이상이면 찾은 서버 목록에서 선택하게 합니다. 어느 경우든 **저장**을 눌러야 `agent.json`과 `CheckInEnabled`가 바뀌므로, 자동 검색만으로 연결이 몰래 바뀌지 않습니다.
+- **검색 범위 제한**: 한 서브넷과 전체 합계 모두 최대 1022개 주소까지만 확인합니다. 더 큰 서브넷은 건너뛰고 직접 입력을 안내해, 큰 망에서 UI가 오래 멈추는 문제를 막습니다.
+- **구현 위치**: `src/UpdateAgent.Core/Comms/LabManagerDiscovery.cs`(자체 C# 구현, 외부 패키지 없음), `src/UpdateAgent.Tray/ServerUrlSettingForm.cs`(검색 UI). 루프백/터널/APIPA 주소는 검색 대상에서 제외하고 게이트웨이가 있는 어댑터를 먼저 확인합니다.
+- **문서**: `README.md`, `docs/INSTALLER.md`, `docs/PILOT.md`, `docs/DEPLOYMENT.md`에 자동 검색 사용법과 제한을 추가했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release --no-build`: **843개 통과**, 실패 0, 건너뜀 0.
+- `LabManagerDiscoveryTests`에서 서브넷 주소 계산(네트워크/브로드캐스트/자기 주소 제외, 상한), 사설 대역 제한, 헬스 응답 검증, 실제 로컬 HTTP 서버를 통한 후보 검색을 확인했습니다.
+- `scripts\build-inno.ps1`로 두 설치 파일(0.1.97) 컴파일 성공. 실제 로컬 네트워크에서 자동 검색을 실행해 예외 없이 506개 주소를 약 9초에 확인하는 것도 점검했습니다.
+
+---
+
 ## 2026-12-13 v0.1.96 — 자아성찰·심층 감사와 오류 수정
 
 ### 감사 범위와 수정 내용
