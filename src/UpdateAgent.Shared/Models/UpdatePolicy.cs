@@ -48,6 +48,18 @@ public sealed record UpdatePolicy
     /// <summary>최대 자동 재부팅 횟수.</summary>
     public int MaxRebootCount { get; init; } = 5;
 
+    /// <summary>
+    /// 업데이트가 모두 끝난 뒤 자동 재부팅하고 다시 업데이트를 확인할지 여부.
+    /// 기본은 꺼짐이며, 학생용 앱의 설정에서 켜면 이 정책에 반영된다.
+    /// </summary>
+    public bool RecheckAfterReboot { get; init; }
+
+    /// <summary>
+    /// 완료 후 다시 확인할 최대 횟수(0~10). 0이면 허용하지 않는다.
+    /// 서버가 상한을 정하고 학생 앱은 그 범위 안에서 반복 횟수를 고른다.
+    /// </summary>
+    public int MaxRecheckCount { get; init; } = 10;
+
     /// <summary>작업 전체 제한 시간(시간). 0이면 제한 없음.</summary>
     public int MaxRuntimeHours { get; init; } = 12;
 
@@ -133,6 +145,12 @@ public sealed record UpdatePolicy
             sanitized = sanitized with { PreStartRebootNoticeSeconds = noticeSeconds };
         }
 
+        var recheckCount = Math.Clamp(MaxRecheckCount, 0, 10);
+        if (recheckCount != MaxRecheckCount)
+        {
+            sanitized = sanitized with { MaxRecheckCount = recheckCount };
+        }
+
         if (os is null) return sanitized;
 
         var effectiveMaxPauseHours = EffectiveMaxPauseHoursFor(os);
@@ -181,6 +199,11 @@ public sealed record UpdatePolicy
             notes.Add(
                 $"시작 전 재부팅 안내 시간을 허용 범위({PreStartRebootNotice.MinimumSeconds}~" +
                 $"{PreStartRebootNotice.MaximumSeconds}초)로 조정했습니다.");
+        }
+
+        if (Math.Clamp(MaxRecheckCount, 0, 10) != MaxRecheckCount)
+        {
+            notes.Add("완료 후 다시 확인 횟수를 허용 범위(0~10회)로 조정했습니다.");
         }
 
         return notes;

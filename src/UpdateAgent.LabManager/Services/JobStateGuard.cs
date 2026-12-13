@@ -91,6 +91,7 @@ internal static class JobStateGuard
             InstalledItems = Math.Max(0, merged.InstalledItems),
             FailedItems = Math.Max(0, merged.FailedItems),
             RebootCount = Math.Max(0, merged.RebootCount),
+            RecheckCount = Math.Max(0, merged.RecheckCount),
             PassesWithoutProgress = Math.Max(0, merged.PassesWithoutProgress),
             AgentName = TextGuard.Truncate(merged.AgentName, TextGuard.MaxLabelLength),
             Phase = TextGuard.Truncate(merged.Phase, TextGuard.MaxLabelLength),

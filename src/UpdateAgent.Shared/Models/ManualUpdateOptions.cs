@@ -42,6 +42,18 @@ public sealed record ManualUpdateOptions
     public int MaxRebootCount { get; init; } = 5;
 
     /// <summary>
+    /// 업데이트가 모두 끝난 뒤 자동 재부팅하고 다시 업데이트를 확인할지 여부.
+    /// 새 업데이트가 없으면 반복을 멈춘다.
+    /// </summary>
+    public bool RecheckAfterReboot { get; init; }
+
+    /// <summary>완료 후 다시 확인할 최대 횟수. 0~10으로 제한한다.</summary>
+    public int MaxRecheckCount { get; init; } = DefaultMaxRecheckCount;
+
+    /// <summary>재확인 횟수 기본값.</summary>
+    public const int DefaultMaxRecheckCount = 3;
+
+    /// <summary>
     /// 컴퓨터 복구 프로그램(Maestro) 사용 확인 여부. true면 업데이트 시작 시 복원 보호 해제
     /// 확인을 요구하고, false면 이 PC는 복구 프로그램을 사용하지 않는 것으로 보고 확인을 생략한다.
     /// </summary>
@@ -86,6 +98,10 @@ public sealed record ManualUpdateOptions
                 : global::UpdateAgent.Shared.Models.OverlayMode.Hidden,
             PreventAutomaticReboot = sanitized.RebootPolicy == RebootPolicy.Never,
             MaxRebootCount = Clamp(sanitized.MaxRebootCount),
+            RecheckAfterReboot = sanitized.RecheckAfterReboot,
+            MaxRecheckCount = sanitized.RecheckAfterReboot
+                ? Clamp(sanitized.MaxRecheckCount)
+                : DefaultMaxRecheckCount,
         };
     }
 
@@ -111,6 +127,8 @@ public sealed record ManualUpdateOptions
             ReceiveOtherMicrosoftProductUpdates = limited.ReceiveOtherMicrosoftProductUpdates,
             RebootPolicy = limited.PreventAutomaticReboot ? RebootPolicy.Never : RebootPolicy.Auto,
             MaxRebootCount = limited.MaxRebootCount,
+            RecheckAfterReboot = limited.RecheckAfterReboot,
+            MaxRecheckCount = limited.MaxRecheckCount,
             OverlayEnabled = limited.OverlayEnabled,
             OverlayMode = limited.OverlayEnabled
                 ? limited.OverlayMode
@@ -124,6 +142,13 @@ public sealed record ManualUpdateOptions
         var allowed = policy.SanitizeFor(os);
         var overlayAllowed = allowed.OverlayEnabled && OverlayEnabled &&
                              allowed.OverlayMode != global::UpdateAgent.Shared.Models.OverlayMode.Hidden;
+        // 재확인은 추가 재부팅을 수반하므로 서버가 자동 재부팅을 금지했거나
+        // 재부팅 상한이 0이면 허용하지 않는다. 학생이 "자동 재부팅 안 함"을 골라도 마찬가지다.
+        var recheckAllowed = allowed.RebootPolicy != RebootPolicy.Never &&
+                             allowed.MaxRebootCount > 0 &&
+                             !PreventAutomaticReboot;
+        var recheckLimit = Clamp(allowed.MaxRecheckCount);
+        var recheckRequested = recheckAllowed && RecheckAfterReboot && recheckLimit > 0;
         return new ManualUpdateOptions
         {
             PresetId = PresetId,
@@ -143,6 +168,10 @@ public sealed record ManualUpdateOptions
             OverlayMode = overlayAllowed ? OverlayMode : global::UpdateAgent.Shared.Models.OverlayMode.Hidden,
             PreventAutomaticReboot = allowed.RebootPolicy == RebootPolicy.Never || PreventAutomaticReboot,
             MaxRebootCount = Math.Min(Clamp(allowed.MaxRebootCount), Clamp(MaxRebootCount)),
+            RecheckAfterReboot = recheckRequested,
+            MaxRecheckCount = recheckRequested
+                ? Math.Min(recheckLimit, Clamp(MaxRecheckCount))
+                : 0,
             CheckRecoveryProgram = CheckRecoveryProgram,
         };
     }

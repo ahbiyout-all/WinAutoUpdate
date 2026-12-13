@@ -19,6 +19,14 @@ public sealed record JobSummary
     public int RebootCount { get; init; }
     public int MaxRebootCount { get; init; } = 5;
 
+    /// <summary>업데이트 완료 후 다시 확인을 위해 수행한 추가 재부팅 횟수.</summary>
+    public int RecheckCount { get; init; }
+
+    /// <summary>
+    /// 재부팅 직후 검색이 완료 후 재확인 회차인지. 재개 시 새 업데이트가 없으면 반복을 멈추는 데 사용한다.
+    /// </summary>
+    public bool RecheckPending { get; init; }
+
     /// <summary>진행 없이 검색을 반복한 횟수. 작업 재시작 후에도 유지한다.</summary>
     public int PassesWithoutProgress { get; init; }
 

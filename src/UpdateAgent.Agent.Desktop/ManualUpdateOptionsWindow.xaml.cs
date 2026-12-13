@@ -57,15 +57,17 @@ public partial class ManualUpdateOptionsWindow : Window
         for (var count = 0; count <= 10; count++)
         {
             MaxRebootsCombo.Items.Add(count);
+            RecheckCountCombo.Items.Add(count);
         }
 
         PresetCombo.SelectionChanged += PresetCombo_SelectionChanged;
         MaxRebootsCombo.SelectionChanged += DetailChanged;
+        RecheckCountCombo.SelectionChanged += DetailChanged;
         foreach (var check in new[]
                  {
                      SecurityCheck, CriticalCheck, ImportantCheck, OptionalCheck,
                      DriversCheck, DefinitionsCheck, FeatureCheck, LatestUpdatesCheck,
-                     MicrosoftProductsCheck, OverlayCheck, NoRebootCheck,
+                     MicrosoftProductsCheck, OverlayCheck, NoRebootCheck, RecheckCheck,
                  })
         {
             check.Checked += DetailChanged;
@@ -73,6 +75,10 @@ public partial class ManualUpdateOptionsWindow : Window
         }
         OverlayCheck.Checked += OverlayCheck_Changed;
         OverlayCheck.Unchecked += OverlayCheck_Changed;
+        NoRebootCheck.Checked += NoRebootCheck_Changed;
+        NoRebootCheck.Unchecked += NoRebootCheck_Changed;
+        RecheckCheck.Checked += RecheckCheck_Changed;
+        RecheckCheck.Unchecked += RecheckCheck_Changed;
 
         if (initial is not null)
         {
@@ -165,6 +171,8 @@ public partial class ManualUpdateOptionsWindow : Window
             SelectOverlayMode(options.OverlayMode);
             NoRebootCheck.IsChecked = options.PreventAutomaticReboot;
             MaxRebootsCombo.SelectedItem = options.MaxRebootCount;
+            RecheckCheck.IsChecked = options.RecheckAfterReboot;
+            RecheckCountCombo.SelectedItem = options.MaxRecheckCount;
             RecoveryCheck.IsChecked = options.CheckRecoveryProgram;
         }
         finally
@@ -172,6 +180,7 @@ public partial class ManualUpdateOptionsWindow : Window
             _applyingPreset = false;
         }
 
+        UpdateRebootControlState();
         SelectPreset(options.PresetId ?? UpdatePolicyPresets.Custom, applyValues: false);
         RefreshScopeSummary();
     }
@@ -194,6 +203,10 @@ public partial class ManualUpdateOptionsWindow : Window
             OverlayMode = OverlayCheck.IsChecked == true ? SelectedOverlayMode : OverlayMode.Hidden,
             PreventAutomaticReboot = NoRebootCheck.IsChecked == true,
             MaxRebootCount = MaxRebootsCombo.SelectedItem is int count ? count : 5,
+            RecheckAfterReboot = RecheckCheck.IsChecked == true && NoRebootCheck.IsChecked != true,
+            MaxRecheckCount = RecheckCountCombo.SelectedItem is int recheckCount
+                ? recheckCount
+                : ManualUpdateOptions.DefaultMaxRecheckCount,
             CheckRecoveryProgram = RecoveryCheck.IsChecked != false,
         };
 
@@ -221,6 +234,37 @@ public partial class ManualUpdateOptionsWindow : Window
     {
         // 화면 표시를 끄면 표시 방식 선택도 함께 비활성화한다.
         OverlayModeCombo.IsEnabled = OverlayCheck.IsChecked == true && _os.SupportsOverlay;
+    }
+
+    private void NoRebootCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_applyingPreset) return;
+        if (NoRebootCheck.IsChecked == true)
+        {
+            // 재확인은 자동 재부팅을 전제로 하므로 함께 끈다.
+            RecheckCheck.IsChecked = false;
+        }
+
+        UpdateRebootControlState();
+    }
+
+    private void RecheckCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_applyingPreset) return;
+        UpdateRebootControlState();
+    }
+
+    /// <summary>자동 재부팅이 꺼져 있으면 재확인 선택을 사용할 수 없게 한다.</summary>
+    private void UpdateRebootControlState()
+    {
+        var autoReboot = NoRebootCheck.IsChecked != true;
+        if (!autoReboot && RecheckCheck.IsChecked == true)
+        {
+            RecheckCheck.IsChecked = false;
+        }
+
+        RecheckCheck.IsEnabled = autoReboot;
+        RecheckCountCombo.IsEnabled = autoReboot && RecheckCheck.IsChecked == true;
     }
 
     private static int CountSelectedScopes(ManualUpdateOptions options) =>

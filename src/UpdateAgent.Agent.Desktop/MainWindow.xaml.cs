@@ -490,13 +490,16 @@ public partial class MainWindow : Window
         var reboot = options.PreventAutomaticReboot
             ? "자동 재부팅 끔"
             : $"자동 재부팅 최대 {options.MaxRebootCount}회";
+        var recheck = options.RecheckAfterReboot
+            ? $"완료 후 재확인 최대 {options.MaxRecheckCount}회"
+            : "완료 후 재확인 안 함";
         var overlay = !options.OverlayEnabled
             ? "화면 표시 안 함"
             : options.OverlayMode == OverlayMode.NotificationPanel
                 ? "오른쪽 위 알림판"
                 : "전체 화면 잠금";
         var scope = categories.Count == 0 ? "없음" : string.Join(", ", categories);
-        return $"범위 {scope} · {reboot} · {overlay}";
+        return $"범위 {scope} · {reboot} · {recheck} · {overlay}";
     }
 
     /// <summary>서버가 시작한 작업을 포함해 현재 작업을 이 PC에서 취소/일시중지/재개한다.</summary>

@@ -82,5 +82,9 @@ public sealed class ManualUpdateSettingsStore
     }
 
     private static ManualUpdateOptions Normalize(ManualUpdateOptions options) =>
-        options with { MaxRebootCount = Math.Clamp(options.MaxRebootCount, 0, 10) };
+        options with
+        {
+            MaxRebootCount = Math.Clamp(options.MaxRebootCount, 0, 10),
+            MaxRecheckCount = Math.Clamp(options.MaxRecheckCount, 0, 10),
+        };
 }

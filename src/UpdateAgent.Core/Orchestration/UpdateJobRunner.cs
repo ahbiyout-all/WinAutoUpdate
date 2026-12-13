@@ -667,10 +667,17 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     }
                 }
 
+                // 이번 검색이 "완료 후 재확인" 회차인지 기억하고 플래그를 소비한다.
+                // 재확인 검색에서 새 업데이트가 없으면 더 재부팅하지 않고 완료한다.
+                var isRecheckScan = context.RecheckPending;
+                context.RecheckPending = false;
+
                 context.State = UpdateJobState.Scanning;
-                context.Phase = "업데이트 검색 중";
+                context.Phase = isRecheckScan ? "완료 후 재확인 중" : "업데이트 검색 중";
                 context.CurrentKb = null;
-                context.Message = "Windows Update에서 설치 가능한 업데이트를 검색합니다.";
+                context.Message = isRecheckScan
+                    ? "재부팅 후 새 업데이트가 있는지 다시 확인합니다."
+                    : "Windows Update에서 설치 가능한 업데이트를 검색합니다.";
                 await PersistAsync(context, cancellationToken);
 
                 WuaScanResult scan = null!;
@@ -740,6 +747,32 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                         context.RebootCount < context.MaxRebootCount)
                     {
                         await RebootAndStopAsync(context, "업데이트 적용을 위해 재부팅합니다.", cancellationToken);
+                        return;
+                    }
+
+                    // 완료 후 재확인: 남은 업데이트와 재부팅 요구가 모두 없을 때,
+                    // 사용자가 설정한 횟수만큼 자동 재부팅한 뒤 다시 검색한다.
+                    // 재확인 검색에서 새 업데이트가 없으면(isRecheckScan) 더 반복하지 않고 완료한다.
+                    // 이번 작업에서 실제로 설치한 항목이 없으면(이미 최신) 쓸데없는 재부팅을 하지 않는다.
+                    if (!_options.DryRun
+                        && !isRecheckScan
+                        && context.InstalledItems > 0
+                        && context.Policy.RecheckAfterReboot
+                        && context.Policy.MaxRecheckCount > 0
+                        && context.RecheckCount < context.Policy.MaxRecheckCount
+                        && context.Policy.RebootPolicy == RebootPolicy.Auto
+                        && context.RebootCount < context.MaxRebootCount)
+                    {
+                        var rebootDelay = RebootDelay.Normalize(context.Policy.RebootDelaySeconds);
+                        await RebootAndStopAsync(
+                            context,
+                            "UpdateAgent: 업데이트 완료 후 다시 확인을 위해 재부팅합니다.",
+                            cancellationToken,
+                            phase: "재확인 재부팅",
+                            noticeMessage:
+                                $"업데이트 완료 후 다시 확인하기 위해 {rebootDelay}초 후 자동 재부팅합니다. " +
+                                $"({context.RecheckCount + 1}/{context.Policy.MaxRecheckCount})",
+                            recheck: true);
                         return;
                     }
 
@@ -1179,13 +1212,21 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         CancellationToken cancellationToken,
         int? delaySeconds = null,
         string? phase = null,
-        string? noticeMessage = null)
+        string? noticeMessage = null,
+        bool recheck = false)
     {
         var effectiveDelaySeconds = RebootDelay.Normalize(
             delaySeconds ?? context.Policy.RebootDelaySeconds);
         var previousRebootCount = context.RebootCount;
+        var previousRecheckCount = context.RecheckCount;
+        var previousRecheckPending = context.RecheckPending;
         var previousRestoreVerified = context.RestoreVerified;
         context.RebootCount++;
+        if (recheck)
+        {
+            context.RecheckCount++;
+            context.RecheckPending = true;
+        }
         context.RestoreVerified = false;
         context.State = UpdateJobState.PendingReboot;
         context.Phase = phase ?? "재부팅 준비";
@@ -1217,6 +1258,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
         {
             context.RebootCount = previousRebootCount;
+            context.RecheckCount = previousRecheckCount;
+            context.RecheckPending = previousRecheckPending;
             context.RestoreVerified = previousRestoreVerified;
             if (_cancelRequested)
             {
@@ -1252,6 +1295,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         {
             // 예약에 실패했으면 횟수를 소비하지 않는다. 재개 시 다시 시도할 수 있다.
             context.RebootCount = previousRebootCount;
+            context.RecheckCount = previousRecheckCount;
+            context.RecheckPending = previousRecheckPending;
             context.RestoreVerified = previousRestoreVerified;
             _logger.LogWarning(ex, "재부팅 예약 실패로 일시중지합니다: {JobId}", context.JobId);
             _pauseReason = PauseReason.Manual;
@@ -1271,6 +1316,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         {
             await CancelScheduledRebootAsync();
             context.RebootCount = previousRebootCount;
+            context.RecheckCount = previousRecheckCount;
+            context.RecheckPending = previousRecheckPending;
             context.RestoreVerified = previousRestoreVerified;
             if (_cancelRequested)
             {
@@ -1333,6 +1380,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         var baseMessage = context.IsDryRun
             ? $"DRY RUN 시뮬레이션 완료(실제 설치 없음): 설치 예정 {context.InstalledItems}건, 실패/제외 {context.FailedItems}건, 재부팅 {context.RebootCount}회."
             : $"업데이트 완료: 설치 {context.InstalledItems}건, 실패/제외 {context.FailedItems}건, 재부팅 {context.RebootCount}회.";
+
+        if (context.RecheckCount > 0)
+        {
+            baseMessage += $" 완료 후 재확인 {context.RecheckCount}회.";
+        }
 
         if (context.RequiresMaestroAttention)
         {
@@ -1641,6 +1693,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         public DateTimeOffset? PauseUntil { get; set; }
         public int RebootCount { get; set; }
         public int MaxRebootCount { get; set; } = 5;
+        public int RecheckCount { get; set; }
+        public bool RecheckPending { get; set; }
         public DateTimeOffset StartedAt { get; set; } = UtcClock.Now;
         public DateTimeOffset UpdatedAt { get; set; } = UtcClock.Now;
         public DateTimeOffset? CompletedAt { get; set; }
@@ -1677,6 +1731,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             FailedItems = FailedItems,
             RebootCount = RebootCount,
             MaxRebootCount = MaxRebootCount,
+            RecheckCount = RecheckCount,
+            RecheckPending = RecheckPending,
             PassesWithoutProgress = PassesWithoutProgress,
             CurrentKb = CurrentKb,
             Message = Message,
@@ -1716,6 +1772,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             PauseUntil = detail.Summary.PauseUntil,
             RebootCount = detail.Summary.RebootCount,
             MaxRebootCount = detail.Summary.MaxRebootCount,
+            RecheckCount = detail.Summary.RecheckCount,
+            RecheckPending = detail.Summary.RecheckPending,
             PassesWithoutProgress = detail.Summary.PassesWithoutProgress,
             StartedAt = detail.Summary.StartedAt,
             UpdatedAt = detail.Summary.UpdatedAt,

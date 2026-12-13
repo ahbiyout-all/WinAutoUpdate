@@ -71,6 +71,13 @@
                         <CheckBox x:Name="NoRebootCheck" Content="자동 재부팅 안 함 (수동)" Margin="0,6,0,0" />
                         <TextBlock Text="최대 재부팅 횟수" Margin="0,8,0,2" />
                         <ComboBox x:Name="MaxRebootsCombo" Width="100" Height="28" HorizontalAlignment="Left" />
+                        <CheckBox x:Name="RecheckCheck"
+                                  Content="업데이트 완료 후 자동 재부팅하고 다시 업데이트 확인"
+                                  Margin="0,10,0,0"
+                                  ToolTip="업데이트가 모두 끝나면 한 번 더 재부팅한 뒤 업데이트를 다시 검색합니다. 새 업데이트가 없으면 반복을 멈춥니다." />
+                        <TextBlock Text="다시 확인 반복 횟수 (최대)" Margin="0,8,0,2" />
+                        <ComboBox x:Name="RecheckCountCombo" Width="100" Height="28" HorizontalAlignment="Left"
+                                  ToolTip="완료 후 자동 재부팅·재확인을 반복할 최대 횟수입니다." />
                     </StackPanel>
                 </GroupBox>
 
