@@ -7,7 +7,7 @@ namespace UpdateAgent.Agent.Desktop.Services;
 /// <summary>
 /// 학생용 앱의 업데이트 설정(범위·동작·복구 프로그램 확인)을 사용자 폴더에 저장한다.
 /// 앱을 다시 열어도 이전에 적용한 설정을 그대로 불러오기 위한 저장소다.
-/// 파일이 없거나 손상됐으면 null을 돌려 호출자가 교사 정책 기본값을 사용하게 한다.
+/// 파일이 없거나 손상됐으면 null을 돌려 호출자가 기본 프리셋 값을 사용하게 한다.
 /// </summary>
 public sealed class ManualUpdateSettingsStore
 {

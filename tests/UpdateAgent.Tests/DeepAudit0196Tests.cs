@@ -157,16 +157,14 @@ public sealed class DeepAudit0196Tests
         Assert.Contains("Trim(Copy(Obj, 2, I - 2)) = ''",
             Read("installer/InnoSetup/UpdateAgent.LabManager.iss"));
 
-        var reader = Read("src/UpdateAgent.Agent.Desktop/Services/LocalPolicyReader.cs");
-        Assert.DoesNotContain("catch", reader);
-
         var tray = Read("src/UpdateAgent.Tray/TrayApplication.cs");
         Assert.Contains("_serverUrlKnown", tray);
         Assert.Contains("서버 주소를 아직 확인하지 못했습니다.", tray);
 
         var settingsWindow = Read("src/UpdateAgent.Agent.Desktop/ManualUpdateOptionsWindow.xaml.cs");
-        Assert.Contains("SecurityCheck.IsChecked = _teacherPolicy.IncludeSecurity", settingsWindow);
-        Assert.DoesNotContain("var effective = BuildSelection().LimitTo", settingsWindow);
+        Assert.Contains("SecurityCheck.IsChecked = options.IncludeSecurity;", settingsWindow);
+        Assert.DoesNotContain("_teacherPolicy", settingsWindow);
+        Assert.DoesNotContain("LimitTo", settingsWindow);
     }
 
     private sealed class FixedMonitor(AgentOptions value) : IOptionsMonitor<AgentOptions>

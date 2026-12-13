@@ -13,12 +13,12 @@ public sealed class AgentDesktopManualOptionsTests
         var mainXaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "MainWindow.xaml");
 
         Assert.Contains(
-            "OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureUpdateSettingsAsync();",
+            "OptionsButton_Click(object sender, RoutedEventArgs e) => ConfigureUpdateSettings();",
             mainWindow);
         Assert.Contains(
             "StartButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();",
             mainWindow);
-        Assert.Contains("new ManualUpdateOptionsWindow(teacherPolicy, _manualOptions)", mainWindow);
+        Assert.Contains("new ManualUpdateOptionsWindow(_manualOptions)", mainWindow);
         // 적용한 설정은 파일에 저장돼 앱을 다시 열어도 유지된다.
         Assert.Contains("_manualOptions = _settingsStore.Load();", mainWindow);
         Assert.Contains("_settingsStore.TrySave(_manualOptions, out var persistError)", mainWindow);
@@ -36,10 +36,11 @@ public sealed class AgentDesktopManualOptionsTests
         var confirmWindow = ReadSource("src", "UpdateAgent.Agent.Desktop", "UpdateStartConfirmWindow.xaml.cs");
         var confirmXaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "UpdateStartConfirmWindow.xaml");
 
-        // 시작은 저장된 설정을 정책 상한으로 제한한 값만 사용한다(창에서 범위 편집 없음).
+        // 시작은 저장된 설정을 그대로 사용한다(창에서 범위 편집 없음). 정책은 서버 명령으로만 적용된다.
         Assert.Contains(
-            "var options = savedOptions.LimitTo(teacherPolicy, os);",
+            "var options = _manualOptions ?? ManualUpdateOptions.FromPreset(UpdatePolicyPresets.Standard, os);",
             mainWindow);
+        Assert.DoesNotContain(".LimitTo(", mainWindow);
         Assert.Contains(
             "new UpdateStartConfirmWindow(options, options.CheckRecoveryProgram)",
             mainWindow);
@@ -79,32 +80,27 @@ public sealed class AgentDesktopManualOptionsTests
         Assert.Contains("선택된 업데이트 범위: 없음 — 하나 이상 선택해야 합니다.", window);
         Assert.Contains("RefreshScopeSummary();", window);
 
-        // 실제 적용 범위(교사 정책 제한 후)까지 구분해 표시한다.
-        Assert.Contains("교사 정책으로 실제 적용되는 범위가 없습니다.", window);
-        Assert.Contains("· 실제 적용: {applied}개 (교사 정책 제외 항목 있음)", window);
-        Assert.Contains("CountSelectedScopes(raw.LimitTo(_teacherPolicy, _os))", window);
-
-        // 정책이 허용하는 범위만 남기는 단축 동작.
-        Assert.Contains("Content=\"정책 허용만 선택\"", xaml);
-        Assert.Contains("PolicyAllowedButton_Click", window);
-
-        // 교사 정책에서 제외되는 항목명은 화면에서 바로 알려준다.
-        Assert.Contains("(교사 정책 제외)", window);
-        Assert.Contains("x:Name=\"PolicyLimitText\"", xaml);
+        // 설정 화면에서는 교사 정책 제한을 미리 표시하거나 적용하지 않는다.
+        Assert.DoesNotContain("교사 정책", window + xaml);
+        Assert.DoesNotContain("(교사 정책 제외)", window);
+        Assert.DoesNotContain("정책 허용만 선택", xaml);
+        Assert.DoesNotContain("PolicyLimitText", xaml);
     }
 
     [Fact]
-    public void SettingsWindow_PresetsApplyBeforeTeacherPolicyLimit()
+    public void SettingsWindow_PresetsApplyDirectlyAndServerCommandPolicyIsNoted()
     {
         var window = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml.cs");
+        var xaml = ReadSource("src", "UpdateAgent.Agent.Desktop", "ManualUpdateOptionsWindow.xaml");
 
         // 프리셋을 고르면 체크 상태가 그대로 바뀌어야 한다(적용 단계에서 미리 잘라내지 않음).
-        Assert.DoesNotContain("var options = source.LimitTo", window);
-        Assert.Contains("RefreshPolicyLimitNote();", window);
-        // 범위 검증에만 정책 상한 적용 결과를 쓰고, 저장값은 화면 선택 그대로다.
-        Assert.Contains("var selected = raw.LimitTo(_teacherPolicy, _os);", window);
-        Assert.Contains("SelectedOptions = raw;", window);
-        Assert.Contains("Options = raw;", window);
+        Assert.Contains("ApplyOptions(ManualUpdateOptions.FromPreset(presetId, _os));", window);
+        Assert.DoesNotContain("LimitTo", window);
+        // 범위 검증과 저장값은 화면 선택 그대로다.
+        Assert.Contains("Options = selected;", window);
+
+        // 정책은 서버가 내리는 명령으로만 적용된다는 점을 화면에 명시한다.
+        Assert.Contains("모든 정책은 서버에서 내리는 명령에 따라 적용됩니다.", xaml);
     }
 
     private static string ReadSource(params string[] parts)

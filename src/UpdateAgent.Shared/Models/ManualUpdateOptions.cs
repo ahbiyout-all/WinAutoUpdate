@@ -2,7 +2,7 @@ namespace UpdateAgent.Shared.Models;
 
 /// <summary>
 /// 학생용 상태 앱의 '업데이트 설정'에서 미리 정해 두는 옵션.
-/// 서비스는 이 값 중 허용된 필드만 캐시된 정책에 덮어쓴다. v0.1.56부터 기능 업데이트도
+/// 서비스는 이 값 중 허용된 필드만 서버 명령으로 캐시된 정책에 덮어쓴다. v0.1.56부터 기능 업데이트도
 /// 학생이 명시적으로 선택할 수 있다(기본 꺼짐). Maestro 확인 요구·로그온 일시중지는 계속 보호한다.
 /// </summary>
 public sealed record ManualUpdateOptions
@@ -30,7 +30,7 @@ public sealed record ManualUpdateOptions
     public bool OverlayEnabled { get; init; } = true;
 
     /// <summary>
-    /// 업데이트 중 화면 표시 방식. <see cref="OverlayEnabled"/>가 false거나 교사 정책이
+    /// 업데이트 중 화면 표시 방식. <see cref="OverlayEnabled"/>가 false거나 캐시된 서버 정책이
     /// 허용하지 않으면 <see cref="OverlayMode.Hidden"/>으로 정규화된다.
     /// </summary>
     public OverlayMode OverlayMode { get; init; } = OverlayMode.FullOverlay;
@@ -90,7 +90,7 @@ public sealed record ManualUpdateOptions
     }
 
     /// <summary>
-    /// 캐시된 교사 정책에 학생 선택 옵션을 반영한다. 학생은 교사 정책이 허용한 범위에서
+    /// 서버 명령으로 캐시된 정책에 학생 선택 옵션을 반영한다. 학생은 서버 정책이 허용한 범위에서
     /// 항목을 줄이거나 자동 재부팅을 꺼 갈 수 있다. 기능 업데이트는 v0.1.56부터 학생이
     /// 명시적으로 선택하면 적용되며, Maestro 확인 요구·오버레이는 계속 보호한다.
     /// </summary>
@@ -118,7 +118,7 @@ public sealed record ManualUpdateOptions
         };
     }
 
-    /// <summary>학생 선택값을 교사 정책 상한으로 제한한다. UI도 이 결과로 표시값을 맞춘다.</summary>
+    /// <summary>학생 선택값을 서버 명령으로 캐시된 정책 상한으로 제한한다(서비스 적용 경로).</summary>
     public ManualUpdateOptions LimitTo(UpdatePolicy policy, OsInfo? os = null)
     {
         var allowed = policy.SanitizeFor(os);

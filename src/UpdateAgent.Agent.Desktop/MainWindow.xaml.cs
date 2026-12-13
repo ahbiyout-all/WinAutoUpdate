@@ -18,7 +18,6 @@ public partial class MainWindow : Window
     private static readonly Brush NeutralBrush = CreateBrush(0x66, 0x66, 0x66);
 
     private readonly AgentStatusReader _reader = new();
-    private readonly LocalPolicyReader _policyReader = new();
     private readonly LocalUpdateClient _updateClient = new();
     private readonly ManualUpdateSettingsStore _settingsStore = new();
     private readonly DispatcherTimer _autoRefresh = new() { Interval = TimeSpan.FromSeconds(10) };
@@ -336,7 +335,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>설정 버튼: 업데이트를 시작하지 않고 다음 시작에 쓸 설정을 저장한다.</summary>
-    private async Task ConfigureUpdateSettingsAsync()
+    private void ConfigureUpdateSettings()
     {
         if (_startRequestInFlight) return;
 
@@ -344,12 +343,9 @@ public partial class MainWindow : Window
         StartButton.IsEnabled = false;
         OptionsButton.IsEnabled = false;
         RefreshButton.IsEnabled = false;
-        _startCts = new CancellationTokenSource();
         try
         {
-            var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
-            if (_closing) return;
-            var optionsWindow = new ManualUpdateOptionsWindow(teacherPolicy, _manualOptions) { Owner = this };
+            var optionsWindow = new ManualUpdateOptionsWindow(_manualOptions) { Owner = this };
             if (optionsWindow.ShowDialog() != true) return;
 
             _manualOptions = optionsWindow.Options;
@@ -357,7 +353,7 @@ public partial class MainWindow : Window
             MessageBox.Show(
                 "업데이트 설정을 적용했습니다.\n\n" +
                 $"설정: {DescribeOptions(_manualOptions)}\n\n" +
-                "교사 정책에서 제한된 항목은 실제 시작 시 자동으로 제외됩니다.\n" +
+                "모든 정책은 서버에서 내리는 명령에 따라 적용됩니다.\n" +
                 "다음 '업데이트 시작'에서 이 설정을 사용합니다. " +
                 "컴퓨터 복구 프로그램 확인이 켜져 있으면 시작할 때 다시 한 번 확인합니다." +
                 (persisted
@@ -366,10 +362,6 @@ public partial class MainWindow : Window
                 "업데이트 설정",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
-        }
-        catch (OperationCanceledException) when (_closing)
-        {
-            // 창을 닫으면서 취소한 요청이므로 결과 창을 띄우지 않는다.
         }
         catch (Exception ex)
         {
@@ -382,13 +374,11 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _startCts?.Dispose();
-            _startCts = null;
             _startRequestInFlight = false;
             if (!_closing)
             {
                 RefreshButton.IsEnabled = true;
-                await RefreshAsync().ConfigureAwait(true);
+                _ = RefreshAsync();
             }
         }
     }
@@ -405,18 +395,15 @@ public partial class MainWindow : Window
         _startCts = new CancellationTokenSource();
         try
         {
-            var teacherPolicy = await _policyReader.ReadAsync(_startCts.Token).ConfigureAwait(true);
-            if (_closing) return;
-
             // 업데이트 시작은 저장된 설정으로만 동작한다. 범위 등은 '업데이트 설정'에서 미리 정하고,
             // 시작 창에서는 설정 요약과 컴퓨터 복구 프로그램 확인만 표시한다.
+            // 정책은 서버가 내리는 명령으로만 적용되며, 이 앱은 로컬 정책을 미리 읽거나 제한하지 않는다.
             var os = WindowsOsInfoProvider.GetCurrent();
-            var savedOptions = _manualOptions ?? ManualUpdateOptions.FromPolicy(teacherPolicy, os: os);
-            var options = savedOptions.LimitTo(teacherPolicy, os);
+            var options = _manualOptions ?? ManualUpdateOptions.FromPreset(UpdatePolicyPresets.Standard, os);
             if (!options.HasAnyUpdateCategory)
             {
                 MessageBox.Show(
-                    "교사 정책상 이번 작업에 적용할 수 있는 업데이트 범위가 없습니다.\n" +
+                    "이번 작업에 적용할 업데이트 범위가 없습니다.\n" +
                     "'업데이트 설정'에서 범위를 확인하세요.",
                     "업데이트 시작 실패",
                     MessageBoxButton.OK,
@@ -428,7 +415,6 @@ public partial class MainWindow : Window
             if (confirmWindow.ShowDialog() != true) return;
 
             var maestroConfirmed = confirmWindow.MaestroConfirmed;
-            _manualOptions = savedOptions;
 
             // 실제 작업을 시작하기 전에 사용자에게 안내(30초)를 제공한다.
             // "지금 시작"을 누르면 기다리지 않고 바로 시작한다.
@@ -822,7 +808,7 @@ public partial class MainWindow : Window
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
-    private void OptionsButton_Click(object sender, RoutedEventArgs e) => _ = ConfigureUpdateSettingsAsync();
+    private void OptionsButton_Click(object sender, RoutedEventArgs e) => ConfigureUpdateSettings();
 
     private void StartButton_Click(object sender, RoutedEventArgs e) => _ = StartUpdateAsync();
 
