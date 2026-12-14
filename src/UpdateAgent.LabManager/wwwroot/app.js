@@ -1873,6 +1873,10 @@ function renderJobDetail(data) {
   const totalText = valueText(job.totalItems);
   const installedText = valueText(job.installedItems);
   const failedText = valueText(job.failedItems);
+  const rolledBackText = Number(job.rolledBackItems) > 0
+    ? ` · 롤백 재설치 ${job.rolledBackItems}` : '';
+  const autoRetryText = Number(job.autoRetryCount) > 0
+    ? ` · 자동 재시도 ${job.autoRetryCount}회` : '';
   const rebootText = job.rebootCount === null || job.rebootCount === undefined ||
     job.maxRebootCount === null || job.maxRebootCount === undefined
     ? ABSENT : `${job.rebootCount}/${job.maxRebootCount}회`;
@@ -1881,8 +1885,8 @@ function renderJobDetail(data) {
     <div class="detail-row"><span>상태</span><span>${chip(label, tone)} ${dryRun} ${escapeHtml(valueText(job.phase))}</span></div>
     <div class="detail-row"><span>진행</span><span>${escapeHtml(percentText)}</span></div>
     <div class="progress"><div style="width:${Math.max(0, Math.min(100, Number(job.progressPercent) || 0))}%"></div></div>
-    <div class="detail-row"><span>항목</span><span>전체 ${escapeHtml(totalText)} · 설치 ${escapeHtml(installedText)} · 실패 ${escapeHtml(failedText)}</span></div>
-    <div class="detail-row"><span>재부팅</span><span>${escapeHtml(rebootText)}</span></div>
+    <div class="detail-row"><span>항목</span><span>전체 ${escapeHtml(totalText)} · 설치 ${escapeHtml(installedText)} · 실패 ${escapeHtml(failedText)}${escapeHtml(rolledBackText)}</span></div>
+    <div class="detail-row"><span>재부팅</span><span>${escapeHtml(rebootText)}${escapeHtml(autoRetryText)}</span></div>
     <div class="detail-row"><span>메시지</span><span>${escapeHtml(valueText(job.message))}</span></div>
     <div class="detail-row"><span>시작</span><span>${escapeHtml(timeText(job.startedAt))}</span></div>
     <div class="detail-row"><span>갱신</span><span>${escapeHtml(timeText(job.updatedAt))}</span></div>

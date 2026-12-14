@@ -128,6 +128,39 @@ public sealed class SelfUpdateResultConfirmationTests
     }
 
     [Fact]
+    public void PruneUpdateLogs_KeepsNewestAndIgnoresServiceLogs()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var baseTime = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+            for (var i = 0; i < 15; i++)
+            {
+                var path = Path.Combine(directory, $"agent-update-0.1.{i}.log");
+                File.WriteAllText(path, "log");
+                File.SetLastWriteTimeUtc(path, baseTime.AddMinutes(i));
+            }
+            // Serilog 서비스 로그는 대상이 아니다.
+            var serviceLog = Path.Combine(directory, "service-20261214.log");
+            File.WriteAllText(serviceLog, "log");
+
+            var deleted = AgentUpdateInstaller.PruneUpdateLogs(directory, keepNewest: 10);
+
+            Assert.Equal(5, deleted);
+            Assert.Equal(11, Directory.GetFiles(directory).Length);
+            Assert.True(File.Exists(Path.Combine(directory, "agent-update-0.1.14.log")));
+            Assert.False(File.Exists(Path.Combine(directory, "agent-update-0.1.4.log")));
+            Assert.True(File.Exists(serviceLog));
+            Assert.Equal(0, AgentUpdateInstaller.PruneUpdateLogs(
+                Path.Combine(directory, "missing")));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void PruneInstallers_KeepsPendingAndNewestFiles()
     {
         var directory = NewTempDirectory();

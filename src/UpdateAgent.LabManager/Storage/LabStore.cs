@@ -103,6 +103,12 @@ public sealed class LabStore
     /// <summary>PC별로 보존하는 종료 작업의 최대 개수. 오래된 종료 작업부터 정리한다.</summary>
     public const int MaxRetainedTerminalJobsPerAgent = 200;
 
+    /// <summary>
+    /// VACUUM으로 공간을 회수할 최소 DB 크기(페이지, 4KB 기준 8MB).
+    /// 작은 DB는 압축 이득이 적고 잠금만 오래 잡을 수 있다.
+    /// </summary>
+    internal const long ReclaimMinPages = 2048;
+
     private readonly int _onlineThresholdSeconds;
     private readonly string _connectionString;
 
@@ -2154,7 +2160,8 @@ public sealed class LabStore
             select.Parameters.AddWithValue("$now", stamp);
             // 창 밖이라 건너뛰는 행이 있어도 다른 작업이 굶지 않도록 넉넉히 읽는다.
             // 실제 발급 수는 아래 루프에서 maxJobs로 제한한다.
-            select.Parameters.AddWithValue("$max", maxJobs * 10);
+            select.Parameters.AddWithValue(
+                "$max", maxJobs > int.MaxValue / 10 ? int.MaxValue : maxJobs * 10);
 
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -2838,7 +2845,54 @@ public sealed class LabStore
             }
         }
 
+        // 삭제만으로는 SQLite 파일이 줄지 않는다. 여유 페이지가 많을 때만 압축해
+        // 오래 운영해도 DB 파일이 최대 크기로 고정되지 않게 한다.
+        await TryReclaimSpaceAsync(connection, cancellationToken);
         return removed;
+    }
+
+    /// <summary>
+    /// 여유 페이지가 전체의 1/4 이상일 때 VACUUM으로 파일 크기를 회수한다.
+    /// 다른 프로세스(트레이/데스크톱)가 DB를 사용 중이면 실패할 수 있으므로 다음 정리에서 다시 시도한다.
+    /// </summary>
+    /// <returns>실제로 압축했으면 true.</returns>
+    internal async Task<bool> TryReclaimSpaceAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken,
+        long minPages = ReclaimMinPages)
+    {
+        try
+        {
+            long pageCount;
+            long freePages;
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "PRAGMA page_count;";
+                pageCount = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken) ?? 0L);
+            }
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "PRAGMA freelist_count;";
+                freePages = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken) ?? 0L);
+            }
+
+            if (pageCount < minPages || freePages * 4 < pageCount) return false;
+
+            await using var vacuum = connection.CreateCommand();
+            vacuum.CommandText = "VACUUM;";
+            vacuum.CommandTimeout = 120;
+            await vacuum.ExecuteNonQueryAsync(cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // 잠금/디스크 부족 등으로 압축하지 못하면 다음 정리에서 다시 시도한다.
+            return false;
+        }
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken)

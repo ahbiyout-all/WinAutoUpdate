@@ -1075,6 +1075,8 @@ public sealed class CommandExecutor
             var pruned = AgentUpdateInstaller.PruneInstallers(
                 Path.GetDirectoryName(pending.InstallerPath) ?? UpdateAgentConstants.DataDirectory,
                 keepPath: null);
+            // 설치 로그도 버전마다 쌓이므로 함께 정리한다.
+            AgentUpdateInstaller.PruneUpdateLogs(UpdateAgentConstants.LogDirectory);
             if (pruned > 0)
             {
                 _logger.LogInformation("이전 에이전트 설치 파일 {Count}개를 정리했습니다.", pruned);

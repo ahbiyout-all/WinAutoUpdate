@@ -215,6 +215,40 @@ internal static class AgentUpdateInstaller
         }
     }
 
+    /// <summary>
+    /// 셀프 업데이트 설치 로그가 무한히 쌓이지 않게 최신 keepNewest개만 남긴다.
+    /// Serilog의 service-*.log는 건드리지 않도록 agent-update-*.log만 대상으로 한다.
+    /// </summary>
+    internal static int PruneUpdateLogs(string logDirectory, int keepNewest = 10)
+    {
+        if (keepNewest < 0) keepNewest = 0;
+        try
+        {
+            if (!Directory.Exists(logDirectory)) return 0;
+
+            var deleted = 0;
+            foreach (var path in Directory.EnumerateFiles(logDirectory, "agent-update-*.log")
+                         .OrderByDescending(File.GetLastWriteTimeUtc)
+                         .Skip(keepNewest))
+            {
+                try
+                {
+                    File.Delete(path);
+                    deleted++;
+                }
+                catch
+                {
+                    // 설치 프로그램이 쓰는 중인 로그는 다음에 지운다.
+                }
+            }
+            return deleted;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     /// <summary>설치 프로그램이 아직 실행 중인지 확인한다. 조회 실패는 "종료됨"으로 취급한다.</summary>
     internal static bool IsInstallerRunning(string? installerPath)
     {
