@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-14 v0.1.100 — 셀프 업데이트 결과 확정·예약 전원 회계·롤백 재검증
+
+### 변경 내용
+
+- **셀프 업데이트 결과 확정**: 원격 에이전트 업데이트 명령은 설치 프로그램을 시작했다는 이유로 성공을 먼저 보고하지 않습니다. 설치 직전 `pending-self-update` 표시를 SQLite 설정에 남기고 명령 ID를 처리 목록에 영속화한 뒤 설치 프로그램을 실행하며, 서비스가 다시 시작된 뒤 현재 버전과 대상 버전을 비교해 성공/실패를 확정합니다. 설치 프로그램이 서비스를 멈추기 전 실패로 단정하지 않도록 60초 유예를 두고, 30분이 지나도 끝나지 않으면 실패로 보고합니다. 설치 로그는 `%ProgramData%\UpdateAgent\logs\agent-update-<버전>.log`에 남기고, 설치 프로그램이 서비스를 재시작하지 않고 끝나는 경우를 대비해 백그라운드 확인 루프도 둡니다.
+- **예약 전원 소유권·회계 일치**: 작업이 직접 예약한 재부팅만 `PowerActionScheduled`로 표시해 취소·일시중지 대상으로 삼습니다. 다른 도구가 이미 예약한 재부팅(1190)은 소유하지 않으며, 일시중지/취소가 소유한 예약을 취소하면 소모한 `RebootCount`와 재확인 `RecheckCount`/`RecheckPending`을 되돌립니다. 서비스 재시작 후에는 소유권 표시를 지워 다른 도구의 새 예약을 취소하지 않습니다.
+- **재부팅 후 롤백 재검증**: 설치 항목이 있는 상태에서 재부팅하면 `RollbackCheckPending`을 남기고, 재개 후 첫 WUA 검색에서 이전에 `Installed`로 기록한 항목이 다시 나타나면 롤백으로 판정해 재설치 큐로 되돌립니다. 반복 롤백은 `MaxItemFailureCount` 상한으로 제외하며, `RolledBackItems` 건수를 요약·완료 메시지에 표시합니다.
+- **모델**: `JobSummary`에 `PowerActionScheduled`·`RollbackCheckPending`·`RolledBackItems`를 추가해 서버와 대시보드가 진행 상태를 볼 수 있게 했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 873개 통과(신규 회귀 테스트 19개 포함).
+- `scripts\build-inno.ps1`로 두 설치 파일(0.1.100) 컴파일 성공.
+
+---
+
 ## 2026-12-13 v0.1.99 — 업데이트 완료 후 자동 재부팅·재확인 옵션
 
 ### 변경 내용

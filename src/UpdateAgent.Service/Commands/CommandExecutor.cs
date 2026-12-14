@@ -23,6 +23,9 @@ public sealed class CommandExecutor
     private const string ProcessedSettingKey = "processed-command-ids";
     private const string PendingResultsSettingKey = "pending-command-results";
 
+    /// <summary>설치 프로그램이 서비스를 재시작할 때까지 남겨 두는 셀프 업데이트 진행 표시.</summary>
+    public const string PendingSelfUpdateSettingKey = "pending-self-update";
+
     /// <summary>확인한 설치 업데이트 스냅샷을 체크인에 실어 보내는 동안 보관하는 설정 키.</summary>
     public const string InstalledUpdatesSettingKey = "installed-updates-snapshot";
     private const int MaxRememberedCommands = 200;
@@ -45,7 +48,8 @@ public sealed class CommandExecutor
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _priorityGate = new(1, 1);
     private readonly object _processedGate = new();
-    private readonly AsyncLocal<bool> _resultPersistedForCurrentCommand = new();
+    private readonly AsyncLocal<bool> _resultHandledForCurrentCommand = new();
+    private Task? _selfUpdateWatch;
     private long _serverOffsetTicks;
     private int _executionRunning;
 
@@ -85,6 +89,8 @@ public sealed class CommandExecutor
     {
         await RestoreProcessedAsync(cancellationToken);
         await RestorePendingResultsAsync(cancellationToken);
+        // 이전 실행에서 시작한 셀프 업데이트가 서비스를 재시작시켰다면 여기서 성공/실패를 확정한다.
+        await ResolvePendingSelfUpdateAsync(cancellationToken);
     }
 
     private async Task RestoreProcessedAsync(CancellationToken cancellationToken)
@@ -335,9 +341,9 @@ public sealed class CommandExecutor
                 result = Fail(command, $"명령 실행 중 오류: {ex.Message}");
             }
 
-            if (_resultPersistedForCurrentCommand.Value)
+            if (_resultHandledForCurrentCommand.Value)
             {
-                _resultPersistedForCurrentCommand.Value = false;
+                _resultHandledForCurrentCommand.Value = false;
             }
             else
             {
@@ -541,6 +547,17 @@ public sealed class CommandExecutor
                     return Fail(command, validationError);
                 }
 
+                // 이전 설치 시도가 아직 진행 중이면 새 설치를 겹쳐 시작하지 않는다.
+                if (await TryLoadPendingSelfUpdateAsync(cancellationToken) is not null)
+                {
+                    await ResolvePendingSelfUpdateAsync(cancellationToken);
+                    if (await TryLoadPendingSelfUpdateAsync(cancellationToken) is { } stillPending)
+                    {
+                        return Fail(command,
+                            $"이전 에이전트 업데이트({stillPending.TargetVersion}) 설치가 아직 진행 중입니다.");
+                    }
+                }
+
                 var options = _options?.CurrentValue;
                 if (options?.DryRun == true)
                 {
@@ -573,6 +590,7 @@ public sealed class CommandExecutor
                         payload.Version, confirmation);
                 }
 
+                var started = false;
                 try
                 {
                     var directory = Path.Combine(UpdateAgentConstants.DataDirectory, "updates");
@@ -591,21 +609,59 @@ public sealed class CommandExecutor
                         return Fail(command, "업데이트 작업 중에는 에이전트 업데이트를 할 수 없습니다.");
                     }
 
-                    using var installer = AgentUpdateInstaller.StartInstaller(installerPath, options?.LabManagerUrl);
+                    // 실행 직전에 해시를 다시 확인해 다운로드 후 변경된 파일로 설치하지 않는다.
+                    AgentUpdateInstaller.VerifyFileHash(installerPath, payload.Sha256);
+
+                    var pending = new PendingSelfUpdate
+                    {
+                        CommandId = command.CommandId,
+                        AgentId = command.AgentId,
+                        TargetVersion = VersionGuard.Normalize(payload.Version),
+                        StartedAt = UtcClock.Now,
+                        Attempts = 1,
+                        InstallerPath = installerPath,
+                    };
+                    if (!await TrySavePendingSelfUpdateAsync(pending, cancellationToken))
+                    {
+                        return Fail(command,
+                            "에이전트 업데이트 진행 상태를 저장하지 못해 설치를 시작하지 않았습니다.");
+                    }
+
+                    // 설치 프로그램이 서비스를 멈추기 전에 명령 처리 상태를 확정한다.
+                    // 결과(성공/실패)는 서비스 재시작 후 버전을 확인해 보낸다.
+                    RememberCommand(command.CommandId);
+                    if (!await PersistProcessedAsync(cancellationToken))
+                    {
+                        await ClearPendingSelfUpdateAsync();
+                        return Fail(command,
+                            "명령 처리 상태를 저장하지 못해 에이전트 업데이트를 시작하지 않았습니다.");
+                    }
+
+                    Directory.CreateDirectory(UpdateAgentConstants.LogDirectory);
+                    var logPath = Path.Combine(
+                        UpdateAgentConstants.LogDirectory,
+                        $"agent-update-{pending.TargetVersion}.log");
+                    using var installer = AgentUpdateInstaller.StartInstaller(
+                        installerPath, options?.LabManagerUrl, logPath);
+                    started = true;
+                    // 설치 프로그램이 서비스를 멈추지 않고 끝나는 경우에도 결과를 확정한다.
+                    StartSelfUpdateWatch();
                     _logger.LogInformation(
-                        "에이전트 업데이트 설치 시작: {Version} ({Path})", payload.Version, installerPath);
-                    var ok = Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
-                    // 설치 프로그램이 서비스를 멈추기 전에 결과를 먼저 확정한다.
-                    await AddResultAsync(ok, cancellationToken);
-                    _resultPersistedForCurrentCommand.Value = true;
-                    return ok;
+                        "에이전트 업데이트 설치 시작: {Version} ({Path}), log={Log}",
+                        payload.Version, installerPath, logPath);
+                    // ExecuteBatch가 지금 성공 결과를 보내지 않도록 표시한다. 설치가 실패해도
+                    // 서버에 성공으로 남지 않게 서비스 재시작 후 결과를 확정한다.
+                    _resultHandledForCurrentCommand.Value = true;
+                    return Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
+                    if (!started) await ClearPendingSelfUpdateAsync();
                     throw;
                 }
                 catch (Exception ex)
                 {
+                    if (!started) await ClearPendingSelfUpdateAsync();
                     _logger.LogWarning(ex, "에이전트 업데이트 실패: {Version}", payload.Version);
                     return Fail(command, $"에이전트 업데이트 실패: {ex.Message}");
                 }
@@ -907,6 +963,141 @@ public sealed class CommandExecutor
             // 결과 메시지/토큰은 남기지 않는다.
             _logger.LogDebug(ex, "대기 중인 명령 결과 저장 실패");
         }
+    }
+
+    private async Task<PendingSelfUpdate?> TryLoadPendingSelfUpdateAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var json = await _store.GetSettingAsync(PendingSelfUpdateSettingKey, cancellationToken);
+            if (string.IsNullOrWhiteSpace(json)) return null;
+
+            var pending = UpdateAgentJson.Deserialize<PendingSelfUpdate>(json);
+            return string.IsNullOrWhiteSpace(pending?.CommandId) ? null : pending;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "에이전트 업데이트 진행 상태를 읽지 못했습니다.");
+            return null;
+        }
+    }
+
+    private async Task<bool> TrySavePendingSelfUpdateAsync(
+        PendingSelfUpdate pending, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _store.SetSettingAsync(
+                PendingSelfUpdateSettingKey,
+                UpdateAgentJson.Serialize(pending),
+                cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "에이전트 업데이트 진행 상태 저장 실패");
+            return false;
+        }
+    }
+
+    private async Task ClearPendingSelfUpdateAsync()
+    {
+        try
+        {
+            await _store.SetSettingAsync(PendingSelfUpdateSettingKey, "", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "에이전트 업데이트 진행 상태를 지우지 못했습니다.");
+        }
+    }
+
+    /// <summary>
+    /// 남아 있는 셀프 업데이트 표시를 확인해 성공/실패 결과를 확정한다.
+    /// 설치가 아직 진행 중이면 백그라운드 확인을 시작하고 반환한다.
+    /// </summary>
+    private async Task ResolvePendingSelfUpdateAsync(CancellationToken cancellationToken)
+    {
+        var pending = await TryLoadPendingSelfUpdateAsync(cancellationToken);
+        if (pending is null) return;
+
+        var running = AgentUpdateInstaller.IsInstallerRunning(pending.InstallerPath);
+        var outcome = SelfUpdateResolver.Resolve(
+            UpdateAgentConstants.AgentVersion, pending, running, UtcClock.Now, out var message);
+
+        if (outcome == SelfUpdateOutcome.Pending)
+        {
+            _logger.LogInformation(
+                "셀프 업데이트 결과 확인 대기: {Version} (installerRunning={Running})",
+                pending.TargetVersion,
+                running);
+            StartSelfUpdateWatch();
+            return;
+        }
+
+        await CompletePendingSelfUpdateAsync(pending, outcome == SelfUpdateOutcome.Succeeded, message);
+    }
+
+    private async Task CompletePendingSelfUpdateAsync(
+        PendingSelfUpdate pending, bool success, string message)
+    {
+        // 결과를 먼저 큐에 넣고 표시를 지운다. 표시를 먼저 지우면 결과 저장 실패 시
+        // 성공/실패가 서버에 영원히 전달되지 않는다.
+        await AddResultAsync(new CommandResult
+        {
+            CommandId = pending.CommandId,
+            AgentId = pending.AgentId,
+            Success = success,
+            Message = message,
+        }, CancellationToken.None);
+        await ClearPendingSelfUpdateAsync();
+        _logger.LogInformation(
+            "셀프 업데이트 결과 확정: {Version}, success={Success}, {Message}",
+            pending.TargetVersion,
+            success,
+            message);
+    }
+
+    /// <summary>
+    /// 설치 프로그램이 서비스를 멈추지 않고 끝난 경우를 대비해 결과를 주기적으로 다시 확인한다.
+    /// 서비스가 재시작되면 InitializeAsync가 먼저 확정하므로 이 루프는 보조 수단이다.
+    /// </summary>
+    private void StartSelfUpdateWatch()
+    {
+        if (_selfUpdateWatch is { IsCompleted: false }) return;
+        _selfUpdateWatch = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(10));
+                    var pending = await TryLoadPendingSelfUpdateAsync(CancellationToken.None);
+                    if (pending is null) return;
+
+                    var running = AgentUpdateInstaller.IsInstallerRunning(pending.InstallerPath);
+                    var outcome = SelfUpdateResolver.Resolve(
+                        UpdateAgentConstants.AgentVersion, pending, running, UtcClock.Now, out var message);
+                    if (outcome == SelfUpdateOutcome.Pending) continue;
+
+                    await CompletePendingSelfUpdateAsync(
+                        pending, outcome == SelfUpdateOutcome.Succeeded, message);
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "셀프 업데이트 결과 확인 루프 종료");
+            }
+        });
     }
 
     private async Task<bool> PersistProcessedAsync(CancellationToken cancellationToken)

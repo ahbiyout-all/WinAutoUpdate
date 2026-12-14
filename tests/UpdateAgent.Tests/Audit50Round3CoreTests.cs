@@ -139,7 +139,8 @@ public sealed class Audit50Round3CoreTests
         {
             Detail = Detail(
                 state: UpdateJobState.Rebooting,
-                policy: UpdatePolicy.Default with { RequireMaestroManualConfirmation = false }),
+                policy: UpdatePolicy.Default with { RequireMaestroManualConfirmation = false },
+                powerScheduled: true),
         };
         var runner = new UpdateJobRunner(
             new FakeWua(),
@@ -216,7 +217,8 @@ public sealed class Audit50Round3CoreTests
         UpdateJobState state = UpdateJobState.Pending,
         UpdatePolicy? policy = null,
         PauseReason pauseReason = PauseReason.None,
-        DateTimeOffset? pauseUntil = null) => new()
+        DateTimeOffset? pauseUntil = null,
+        bool powerScheduled = false) => new()
     {
         Summary = new JobSummary
         {
@@ -225,6 +227,7 @@ public sealed class Audit50Round3CoreTests
             State = state,
             PauseReason = pauseReason,
             PauseUntil = pauseUntil,
+            PowerActionScheduled = powerScheduled,
             StartedAt = UtcClock.Now.AddMinutes(-1),
             UpdatedAt = UtcClock.Now,
         },

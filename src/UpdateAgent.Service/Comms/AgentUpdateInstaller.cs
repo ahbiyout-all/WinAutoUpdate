@@ -167,7 +167,7 @@ internal static class AgentUpdateInstaller
         }
     }
 
-    internal static Process StartInstaller(string installerPath, string? labManagerUrl)
+    internal static Process StartInstaller(string installerPath, string? labManagerUrl, string? logPath = null)
     {
         if (!File.Exists(installerPath))
         {
@@ -182,6 +182,11 @@ internal static class AgentUpdateInstaller
         startInfo.ArgumentList.Add("/VERYSILENT");
         startInfo.ArgumentList.Add("/SUPPRESSMSGBOXES");
         startInfo.ArgumentList.Add("/NORESTART");
+        if (!string.IsNullOrWhiteSpace(logPath))
+        {
+            // 설치 실패 원인(파일 잠금/디스크/권한)을 남긴다. Inno Setup은 /LOG=경로를 지원한다.
+            startInfo.ArgumentList.Add($"/LOG={logPath}");
+        }
         if (!string.IsNullOrWhiteSpace(labManagerUrl) &&
             UrlGuard.IsHttpUrl(labManagerUrl, out var uri) &&
             uri is not null &&
@@ -192,6 +197,38 @@ internal static class AgentUpdateInstaller
 
         return Process.Start(startInfo)
             ?? throw new InvalidOperationException("설치 프로그램을 시작하지 못했습니다.");
+    }
+
+    /// <summary>
+    /// 설치 직전에 파일 해시를 다시 확인한다. 다운로드 검증과 실행 사이에 파일이 바뀌는
+    /// TOCTOU를 줄이고, 손상된 설치 파일로 서비스를 중지하는 일을 막는다.
+    /// </summary>
+    internal static void VerifyFileHash(string installerPath, string? expectedSha256)
+    {
+        var expected = NormalizeSha256(expectedSha256)
+            ?? throw new InvalidOperationException("설치 파일 해시가 없습니다.");
+        using var stream = File.OpenRead(installerPath);
+        var actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("설치 직전 해시 검증에 실패했습니다. 파일이 변경되었습니다.");
+        }
+    }
+
+    /// <summary>설치 프로그램이 아직 실행 중인지 확인한다. 조회 실패는 "종료됨"으로 취급한다.</summary>
+    internal static bool IsInstallerRunning(string? installerPath)
+    {
+        if (string.IsNullOrWhiteSpace(installerPath)) return false;
+        try
+        {
+            var name = Path.GetFileNameWithoutExtension(installerPath);
+            if (string.IsNullOrWhiteSpace(name)) return false;
+            return Process.GetProcessesByName(name).Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>다운로드 최종 주소로 허용되는 호스트인지. GitHub 본체와 githubusercontent.com 하위만 허용한다.</summary>

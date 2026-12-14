@@ -274,6 +274,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             // 캐시된 정책이 오래된/OS 안전 규칙을 어기는 상태로 남아 있어도 재개 시 다시 정규화한다.
             context.Policy = context.Policy.ForExecution(_os);
             context.MaxRebootCount = context.Policy.MaxRebootCount;
+            // 서비스가 다시 시작됐다는 것은 예약 카운트다운 단계를 벗어났다는 뜻이다.
+            // 이 플래그는 실행 중인 작업이 건 예약만 취소하기 위한 소유권 표시이므로,
+            // 재개 후에는 남아 있어도 다른 도구의 예약 전원을 취소하지 않도록 지운다.
+            context.PowerActionScheduled = false;
             _current = detail;
 
             if (context.RebootCount > 0
@@ -375,12 +379,6 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             if (_activeContext is not null && !_activeContext.IsTerminal)
             {
                 acted = true;
-                // 재부팅이 이미 예약됐으면 상태만 Paused로 바꿔서는 막을 수 없다. 예약을 취소한다.
-                if (_activeContext.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting)
-                {
-                    await CancelScheduledRebootAsync();
-                }
-
                 _activeContext.PauseReason = reason;
                 // 마감 시각을 즉시 기록해 둔다. 체크포인트 전에 서비스가 종료돼도
                 // 재시작 시 일시중지 기간이 처음부터 다시 늘어나지 않는다.
@@ -388,6 +386,17 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 _activeContext.Message = reason == PauseReason.Manual
                     ? "교사가 작업을 일시중지했습니다."
                     : "일시중지 중입니다.";
+                // 재부팅이 이미 예약됐으면 상태만 Paused로 바꿔서는 막을 수 없다.
+                // 이 작업이 직접 건 예약만 취소하고, 취소했으면 소모한 횟수도 되돌린다.
+                if (_activeContext.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting
+                    && _activeContext.PowerActionScheduled)
+                {
+                    await CancelScheduledRebootAsync();
+                    RollBackScheduledReboot(_activeContext);
+                    // 실행 루프가 방금 끝난 경우에도 취소/회계 되돌림이 DB에 남게 한다.
+                    await PersistAsync(_activeContext, cancellationToken);
+                }
+
                 // 실행 중이면 현재 항목이 끝난 뒤 러너가 상태를 갱신한다.
                 if (!_isRunning)
                 {
@@ -402,12 +411,15 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 var detail = await _store.GetActiveJobAsync(_options.AgentId, cancellationToken);
                 if (detail is not null)
                 {
-                    if (detail.Summary.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting)
+                    var context = JobContext.FromDetail(detail);
+                    // 다른 도구가 예약한 재부팅은 이 작업의 소유가 아니므로 건드리지 않는다.
+                    if (context.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting
+                        && context.PowerActionScheduled)
                     {
                         await CancelScheduledRebootAsync();
+                        RollBackScheduledReboot(context);
                     }
 
-                    var context = JobContext.FromDetail(detail);
                     context.State = UpdateJobState.Paused;
                     context.Phase = "일시중지";
                     context.PauseReason = reason;
@@ -507,7 +519,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             if (force)
             {
                 // shutdown.exe /a는 이 PC의 모든 예약 종료/재부팅을 취소한다.
-                // 일반 취소가 예약 전원까지 지우지 않도록 강제 중단에서만 호출한다.
+                // 일반 취소는 이 작업이 소유한 예약만 취소해야 다른 도구의 예약을 지우지 않는다.
                 try
                 {
                     await _reboot.CancelRebootAsync(CancellationToken.None);
@@ -531,7 +543,18 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             if (_activeContext is not null && !_activeContext.IsTerminal)
             {
                 acted = true;
-                if (!_isRunning)
+                // 일반 취소라도 이 작업이 직접 예약한 재부팅은 남겨두면 안 된다.
+                // 취소 후에는 소모한 재부팅/재확인 횟수도 되돌린다.
+                if (!force && _activeContext.PowerActionScheduled)
+                {
+                    await CancelScheduledRebootAsync();
+                    RollBackScheduledReboot(_activeContext);
+                }
+
+                // PendingReboot/Rebooting은 런루프가 이미 반환을 준비하는 단계라
+                // 다음 취소 체크포인트가 없다. 여기서 바로 종료 상태를 확정한다.
+                if (!_isRunning
+                    || _activeContext.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting)
                 {
                     MarkCancelled(_activeContext);
                     await PersistAsync(_activeContext, cancellationToken);
@@ -544,6 +567,12 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 if (detail is not null)
                 {
                     var context = JobContext.FromDetail(detail);
+                    if (!force && context.PowerActionScheduled)
+                    {
+                        await CancelScheduledRebootAsync();
+                        RollBackScheduledReboot(context);
+                    }
+
                     MarkCancelled(context);
                     await PersistAsync(context, cancellationToken);
                     _current = context.ToDetail();
@@ -573,8 +602,27 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 이 작업이 예약한 재부팅을 취소한 뒤 소모한 횟수를 되돌린다.
+    /// 실제로 재부팅하지 않았는데 RebootCount만 소모되어 최대 횟수에 일찍 도달하는 것을 막는다.
+    /// </summary>
+    private static void RollBackScheduledReboot(JobContext context)
+    {
+        if (!context.PowerActionScheduled) return;
+        context.PowerActionScheduled = false;
+        context.RebootCount = Math.Max(0, context.RebootCount - 1);
+        if (context.RecheckPending)
+        {
+            context.RecheckPending = false;
+            context.RecheckCount = Math.Max(0, context.RecheckCount - 1);
+        }
+    }
+
     private void MarkCancelled(JobContext context)
     {
+        // 이 작업이 아직 소유한 예약 전원이 있으면 취소된 것으로 보고 횟수도 되돌린다.
+        // 강제 중단 경로는 예약을 이미 취소했을 수 있지만, 플래그가 남아 있으면 여기서 정리한다.
+        RollBackScheduledReboot(context);
         context.State = UpdateJobState.Cancelled;
         context.Phase = _forceCancelled ? "강제 중단됨" : "취소됨";
         context.Message = _forceCancelled
@@ -1221,6 +1269,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         var previousRecheckCount = context.RecheckCount;
         var previousRecheckPending = context.RecheckPending;
         var previousRestoreVerified = context.RestoreVerified;
+        var previousRollbackCheckPending = context.RollbackCheckPending;
         context.RebootCount++;
         if (recheck)
         {
@@ -1228,6 +1277,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.RecheckPending = true;
         }
         context.RestoreVerified = false;
+        // 이번 재부팅으로 적용된 설치 항목이 WUA에서 다시 나타나는지(롤백) 확인한다.
+        // 다음 검색에서 한 번만 소비한다.
+        context.RollbackCheckPending = context.InstalledItems > 0;
+        context.PowerActionScheduled = false;
         context.State = UpdateJobState.PendingReboot;
         context.Phase = phase ?? "재부팅 준비";
         context.Message = noticeMessage ??
@@ -1261,6 +1314,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.RecheckCount = previousRecheckCount;
             context.RecheckPending = previousRecheckPending;
             context.RestoreVerified = previousRestoreVerified;
+            context.RollbackCheckPending = previousRollbackCheckPending;
             if (_cancelRequested)
             {
                 MarkCancelled(context);
@@ -1281,6 +1335,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         try
         {
             await _reboot.ScheduleRebootAsync(effectiveDelaySeconds, reason, cancellationToken);
+            // shutdown.exe 예약에 성공했다. 이 작업이 소유한 예약만 나중에 취소할 수 있도록
+            // 소유권을 저장한다. 서비스가 곧 종료될 수 있어 즉시 저장한다.
+            context.PowerActionScheduled = true;
+            await PersistSafeAsync(context);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1289,6 +1347,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         catch (Exception ex) when (ex.Message.Contains("1190", StringComparison.Ordinal))
         {
             // 이미 다른 재부팅/종료가 예약돼 있다. 그 재부팅 뒤에 재개하면 되므로 실패로 끝내지 않는다.
+            // 이 예약은 우리 소유가 아니므로 취소 대상으로 표시하지 않는다.
             _logger.LogWarning(ex, "재부팅이 이미 예약되어 있어 기존 예약을 사용합니다: {JobId}", context.JobId);
         }
         catch (Exception ex)
@@ -1298,6 +1357,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.RecheckCount = previousRecheckCount;
             context.RecheckPending = previousRecheckPending;
             context.RestoreVerified = previousRestoreVerified;
+            context.RollbackCheckPending = previousRollbackCheckPending;
+            context.PowerActionScheduled = false;
             _logger.LogWarning(ex, "재부팅 예약 실패로 일시중지합니다: {JobId}", context.JobId);
             _pauseReason = PauseReason.Manual;
             _manualPause = true;
@@ -1314,11 +1375,16 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         // 예약 직후에도 다시 확인한다. 그 사이 도착한 취소/일시중지가 있으면 예약을 취소한다.
         if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
         {
-            await CancelScheduledRebootAsync();
+            if (context.PowerActionScheduled)
+            {
+                await CancelScheduledRebootAsync();
+            }
             context.RebootCount = previousRebootCount;
             context.RecheckCount = previousRecheckCount;
             context.RecheckPending = previousRecheckPending;
             context.RestoreVerified = previousRestoreVerified;
+            context.RollbackCheckPending = previousRollbackCheckPending;
+            context.PowerActionScheduled = false;
             if (_cancelRequested)
             {
                 MarkCancelled(context);
@@ -1386,6 +1452,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             baseMessage += $" 완료 후 재확인 {context.RecheckCount}회.";
         }
 
+        if (context.RolledBackItems > 0)
+        {
+            baseMessage += $" 재부팅 후 롤백 감지 {context.RolledBackItems}건.";
+        }
+
         if (context.RequiresMaestroAttention)
         {
             baseMessage += " Maestro에서 '현재 상태 저장' 후 '자동 복구'를 다시 활성화하세요.";
@@ -1415,6 +1486,41 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 continue;
             }
 
+            var index = context.Items.FindIndex(i =>
+                string.Equals(i.UpdateId, existing.UpdateId, StringComparison.OrdinalIgnoreCase));
+
+            // 재부팅 직후 첫 검색에서 "설치됨"으로 기록한 항목이 다시 나타나면
+            // 실제로는 롤백된 것이므로 재설치 큐로 되돌린다. 실패 횟수 상한을 적용해
+            // 같은 항목이 무한히 재부팅/재설치를 반복하지 않게 한다.
+            if (existing.State == UpdateItemState.Installed && context.RollbackCheckPending)
+            {
+                var failureCount = existing.FailureCount + 1;
+                var retry = failureCount < Math.Max(1, context.Policy.MaxItemFailureCount);
+                if (index >= 0)
+                {
+                    context.Items[index] = existing with
+                    {
+                        FailureCount = failureCount,
+                        State = retry ? UpdateItemState.Pending : UpdateItemState.Skipped,
+                        CompletedAt = retry ? null : now,
+                        Error = retry
+                            ? "재부팅 후 WUA에서 다시 검색되었습니다(롤백). 재설치합니다."
+                            : "재부팅 후 WUA에서 다시 검색되었습니다(롤백). 반복 실패로 제외했습니다.",
+                    };
+                }
+
+                context.RolledBackItems++;
+                context.Message = retry
+                    ? $"{existing.KbArticleIds}이(가) 재부팅 후 롤백되어 다시 설치합니다."
+                    : $"{existing.KbArticleIds}이(가) 롤백 후 반복 실패하여 제외했습니다.";
+                _logger.LogWarning(
+                    "재부팅 후 업데이트 롤백 감지: job={JobId}, update={UpdateId}, attempt={Attempt}",
+                    context.JobId,
+                    existing.UpdateId,
+                    failureCount);
+                continue;
+            }
+
             if (existing.State is UpdateItemState.Installed
                 or UpdateItemState.Skipped
                 or UpdateItemState.Cancelled)
@@ -1422,8 +1528,6 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 continue;
             }
 
-            var index = context.Items.FindIndex(i =>
-                string.Equals(i.UpdateId, existing.UpdateId, StringComparison.OrdinalIgnoreCase));
             if (index >= 0)
             {
                 context.Items[index] = existing with
@@ -1467,6 +1571,17 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 CompletedAt = now,
                 Error = "WUA 검색 결과에서 항목이 사라져 설치 여부를 확인할 수 없습니다.",
             };
+        }
+
+        // 롤백 확인은 재부팅 직후 첫 검색에서 한 번만 수행한다. 이후 검색에서 같은 항목이
+        // 다시 나타나도 무한 재설치를 막기 위해 일반 규칙(설치됨 유지)을 적용한다.
+        if (context.RollbackCheckPending)
+        {
+            context.RollbackCheckPending = false;
+            _logger.LogInformation(
+                "재부팅 후 롤백 확인 완료: job={JobId}, rolledBack={Count}",
+                context.JobId,
+                context.RolledBackItems);
         }
     }
 
@@ -1695,6 +1810,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         public int MaxRebootCount { get; set; } = 5;
         public int RecheckCount { get; set; }
         public bool RecheckPending { get; set; }
+        public bool PowerActionScheduled { get; set; }
+        public bool RollbackCheckPending { get; set; }
+        public int RolledBackItems { get; set; }
         public DateTimeOffset StartedAt { get; set; } = UtcClock.Now;
         public DateTimeOffset UpdatedAt { get; set; } = UtcClock.Now;
         public DateTimeOffset? CompletedAt { get; set; }
@@ -1729,10 +1847,13 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             CompletedItems = CompletedItems,
             InstalledItems = InstalledItems,
             FailedItems = FailedItems,
+            RolledBackItems = RolledBackItems,
             RebootCount = RebootCount,
             MaxRebootCount = MaxRebootCount,
             RecheckCount = RecheckCount,
             RecheckPending = RecheckPending,
+            PowerActionScheduled = PowerActionScheduled,
+            RollbackCheckPending = RollbackCheckPending,
             PassesWithoutProgress = PassesWithoutProgress,
             CurrentKb = CurrentKb,
             Message = Message,
@@ -1774,6 +1895,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             MaxRebootCount = detail.Summary.MaxRebootCount,
             RecheckCount = detail.Summary.RecheckCount,
             RecheckPending = detail.Summary.RecheckPending,
+            PowerActionScheduled = detail.Summary.PowerActionScheduled,
+            RollbackCheckPending = detail.Summary.RollbackCheckPending,
+            RolledBackItems = detail.Summary.RolledBackItems,
             PassesWithoutProgress = detail.Summary.PassesWithoutProgress,
             StartedAt = detail.Summary.StartedAt,
             UpdatedAt = detail.Summary.UpdatedAt,
