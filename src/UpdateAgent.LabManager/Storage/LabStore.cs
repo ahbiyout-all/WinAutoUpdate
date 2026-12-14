@@ -2131,6 +2131,8 @@ public sealed class LabStore
 
         var reference = (now ?? UtcTimestamps.Now).ToUniversalTime();
         var stamp = UtcTimestamps.Format(reference);
+        // 유지보수 창은 교사 PC 로컬 시각 기준이다. now가 UTC로 들어와도 로컬로 변환해 비교한다.
+        var localNow = (now ?? DateTimeOffset.Now).ToLocalTime();
         var dispatched = new List<string>();
 
         await using var connection = await OpenAsync(cancellationToken);
@@ -2150,7 +2152,9 @@ public sealed class LabStore
                 LIMIT $max;
                 """;
             select.Parameters.AddWithValue("$now", stamp);
-            select.Parameters.AddWithValue("$max", maxJobs);
+            // 창 밖이라 건너뛰는 행이 있어도 다른 작업이 굶지 않도록 넉넉히 읽는다.
+            // 실제 발급 수는 아래 루프에서 maxJobs로 제한한다.
+            select.Parameters.AddWithValue("$max", maxJobs * 10);
 
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -2168,6 +2172,8 @@ public sealed class LabStore
 
         foreach (var row in rows)
         {
+            if (dispatched.Count >= maxJobs) break;
+
             if (row.JobState is null ||
                 row.JobState == (int)UpdateJobState.Cancelled ||
                 row.JobState == (int)UpdateJobState.Completed ||
@@ -2183,6 +2189,16 @@ public sealed class LabStore
                 skip.Parameters.AddWithValue("$stamp", stamp);
                 skip.Parameters.AddWithValue("$id", row.JobId);
                 await skip.ExecuteNonQueryAsync(cancellationToken);
+                continue;
+            }
+
+            // 유지보수 창은 시작 요청 시점뿐 아니라 예약 배치가 실제로 발급되는 시점에도 적용한다.
+            // 창 밖이면 dispatched_at을 남기지 않으므로 창이 열린 뒤 다음 틱에서 다시 시도한다.
+            var batchPolicy = UpdateAgentJson
+                .Deserialize<StartJobCommandPayload>(row.Payload)?.Policy;
+            if (RolloutConfiguration.TryCreate(batchPolicy, out var rollout, out _) &&
+                !rollout.IsWithinWindow(localNow))
+            {
                 continue;
             }
 

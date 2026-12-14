@@ -128,6 +128,42 @@ public sealed class SelfUpdateResultConfirmationTests
     }
 
     [Fact]
+    public void PruneInstallers_KeepsPendingAndNewestFiles()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var baseTime = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+            var paths = Enumerable.Range(0, 5)
+                .Select(i => Path.Combine(directory, $"UpdateAgent.Agent-Setup-0.1.{i}-x64.exe"))
+                .ToList();
+            for (var i = 0; i < paths.Count; i++)
+            {
+                File.WriteAllText(paths[i], "installer");
+                File.SetLastWriteTimeUtc(paths[i], baseTime.AddMinutes(i));
+            }
+            // 진행 중인 설치 파일은 가장 오래됐어도 남긴다.
+            var keep = paths[0];
+
+            var deleted = AgentUpdateInstaller.PruneInstallers(directory, keep, keepNewest: 2);
+
+            Assert.Equal(2, deleted);
+            Assert.True(File.Exists(keep));
+            Assert.True(File.Exists(paths[4]));
+            Assert.True(File.Exists(paths[3]));
+            Assert.False(File.Exists(paths[1]));
+            Assert.False(File.Exists(paths[2]));
+            // 없는 폴더는 조용히 0을 돌려준다.
+            Assert.Equal(0, AgentUpdateInstaller.PruneInstallers(
+                Path.Combine(directory, "missing"), null));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Initialize_ConfirmsSuccessfulSelfUpdate()
     {
         var directory = NewTempDirectory();

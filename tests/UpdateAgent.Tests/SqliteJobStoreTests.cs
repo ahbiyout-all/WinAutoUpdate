@@ -164,4 +164,33 @@ public sealed class SqliteJobStoreTests : IDisposable
         Assert.False(Summary(UpdateJobState.Rebooting).IsTerminal);
         Assert.False(Summary(UpdateJobState.Paused).IsTerminal);
     }
+
+    [Fact]
+    public async Task SaveJob_PrunesOldTerminalJobsButKeepsActiveJob()
+    {
+        await _store.InitializeAsync();
+        var baseTime = new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.Zero);
+        var active = Job("job-active", UpdateJobState.Installing);
+        await _store.SaveJobAsync(active with
+        {
+            Summary = active.Summary with { UpdatedAt = baseTime },
+        });
+
+        for (var i = 0; i < SqliteJobStore.MaxTerminalJobs + 10; i++)
+        {
+            var job = Job($"job-{i:D3}", UpdateJobState.Completed);
+            await _store.SaveJobAsync(job with
+            {
+                Summary = job.Summary with { UpdatedAt = baseTime.AddMinutes(i + 1) },
+            });
+        }
+
+        var recent = await _store.GetRecentJobsAsync("agent-1", limit: 100);
+        Assert.Equal(SqliteJobStore.MaxTerminalJobs + 1, recent.Count);
+        // 가장 오래된 종료 작업부터 지워지고, 진행 중 작업은 나이와 무관하게 남는다.
+        Assert.Contains(recent, j => j.JobId == "job-active");
+        Assert.Contains(recent, j => j.JobId == $"job-{(SqliteJobStore.MaxTerminalJobs + 9):D3}");
+        Assert.DoesNotContain(recent, j => j.JobId == "job-000");
+        Assert.NotNull(await _store.GetActiveJobAsync("agent-1"));
+    }
 }

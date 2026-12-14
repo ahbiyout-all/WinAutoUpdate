@@ -1068,6 +1068,18 @@ public sealed class CommandExecutor
             Message = message,
         }, CancellationToken.None);
         await ClearPendingSelfUpdateAsync();
+        // 설치가 끝난 파일이 실제로 남아 있을 때만 정리한다(테스트·재설치 환경 보호).
+        // 최신 2개는 다음 시도를 위해 남긴다.
+        if (File.Exists(pending.InstallerPath))
+        {
+            var pruned = AgentUpdateInstaller.PruneInstallers(
+                Path.GetDirectoryName(pending.InstallerPath) ?? UpdateAgentConstants.DataDirectory,
+                keepPath: null);
+            if (pruned > 0)
+            {
+                _logger.LogInformation("이전 에이전트 설치 파일 {Count}개를 정리했습니다.", pruned);
+            }
+        }
         _logger.LogInformation(
             "셀프 업데이트 결과 확정: {Version}, success={Success}, {Message}",
             pending.TargetVersion,

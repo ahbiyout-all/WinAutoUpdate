@@ -231,6 +231,53 @@ internal static class AgentUpdateInstaller
         }
     }
 
+    /// <summary>
+    /// 업데이트 폴더에 쌓인 이전 설치 파일을 정리한다. 진행 중 설치 파일(keepPath)과
+    /// 최신 keepNewest개는 남긴다. 설치 파일은 버전마다 100MB 이상이므로 무한히 쌓이면 안 된다.
+    /// 실행 중인 파일은 삭제가 실패할 수 있으므로 무시하고 다음 시작에서 다시 시도한다.
+    /// </summary>
+    internal static int PruneInstallers(string directory, string? keepPath, int keepNewest = 2)
+    {
+        if (keepNewest < 0) keepNewest = 0;
+        try
+        {
+            if (!Directory.Exists(directory)) return 0;
+
+            var keepFull = string.IsNullOrWhiteSpace(keepPath)
+                ? null
+                : Path.GetFullPath(keepPath);
+            var candidates = Directory
+                .EnumerateFiles(directory, "UpdateAgent.Agent-Setup-*")
+                .Where(path =>
+                    path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                    path.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+                .Where(path => keepFull is null ||
+                    !string.Equals(
+                        Path.GetFullPath(path), keepFull, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .ToList();
+
+            var deleted = 0;
+            foreach (var path in candidates.Skip(keepNewest))
+            {
+                try
+                {
+                    File.Delete(path);
+                    deleted++;
+                }
+                catch
+                {
+                    // 실행 중인 설치 파일은 다음 시작에서 지운다.
+                }
+            }
+            return deleted;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     /// <summary>다운로드 최종 주소로 허용되는 호스트인지. GitHub 본체와 githubusercontent.com 하위만 허용한다.</summary>
     internal static bool IsAllowedFinalHost(Uri? uri)
     {

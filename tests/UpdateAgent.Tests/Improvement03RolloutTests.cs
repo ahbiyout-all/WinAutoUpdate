@@ -279,6 +279,41 @@ public sealed class Improvement03RolloutTests
     }
 
     [Fact]
+    public async Task Dispatch_RespectsMaintenanceWindowAtSendTime()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var starts = CreateStartService(store);
+            var ids = Enumerable.Range(1, 2).Select(i => $"pc-{i}").ToList();
+            foreach (var id in ids) await AddAgentAsync(store, id);
+
+            // 서버 로컬 시각은 UtcNoon을 로컬로 바꾼 값과 같다고 가정한다(디스패처와 같은 변환).
+            var localNoon = UtcNoon.ToLocalTime();
+            var policy = new UpdatePolicy
+            {
+                RolloutBatchSize = 1,
+                RolloutIntervalSeconds = 10,
+                MaintenanceWindowStart = localNoon.AddHours(-1).ToString("HH:mm"),
+                MaintenanceWindowEnd = localNoon.AddHours(1).ToString("HH:mm"),
+            };
+
+            var result = await starts.StartAsync(Request(ids, policy), localNoon, UtcNoon, default);
+            Assert.Equal(StatusCodes.Status200OK, result.StatusCode);
+            Assert.Single(await store.GetCommandsAsync()); // 배치 1
+
+            // 배치 2는 예약 시각이 지났어도 유지보수 창 밖이면 발급하지 않는다.
+            Assert.Empty(await store.DispatchDueRolloutJobsAsync(
+                UtcNoon.AddHours(2), cancellationToken: default));
+            Assert.Single(await store.GetCommandsAsync());
+
+            // 창 안으로 들어오면 다음 틱에서 발급한다.
+            Assert.Single(await store.DispatchDueRolloutJobsAsync(
+                UtcNoon.AddSeconds(10), cancellationToken: default));
+            Assert.Equal(2, (await store.GetCommandsAsync()).Count);
+        });
+    }
+
+    [Fact]
     public async Task Dispatch_IsIdempotentAcrossDuplicateTicksAndRestart()
     {
         await WithStoreAsync(async (store, root) =>

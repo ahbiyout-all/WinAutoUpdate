@@ -19,6 +19,12 @@ public interface IJobStore
 /// <summary>에이전트 로컬 SQLite 저장소. LabManager가 원본이고 이곳은 캐시다.</summary>
 public sealed class SqliteJobStore : IJobStore
 {
+    /// <summary>
+    /// 에이전트 DB에 보존하는 종료 작업 수. 이보다 오래된 종료 작업부터 지워
+    /// 서비스가 오래 돌아도 DB가 무한히 커지지 않게 한다. 진행 중 작업은 대상이 아니다.
+    /// </summary>
+    public const int MaxTerminalJobs = 50;
+
     private readonly string _connectionString;
 
     public SqliteJobStore(string? databasePath = null)
@@ -86,6 +92,28 @@ public sealed class SqliteJobStore : IJobStore
             command.Parameters.AddWithValue("$updated", UtcClock.Format(detail.Summary.UpdatedAt));
             command.Parameters.AddWithValue("$json", UpdateAgentJson.Serialize(detail));
             await command.ExecuteNonQueryAsync(cancellationToken);
+
+            // 종료 작업이 저장될 때만 오래된 이력을 정리한다. 진행 중 작업은
+            // state 조건으로 제외되므로 어떤 경우에도 지워지지 않는다.
+            if (detail.Summary.IsTerminal)
+            {
+                await using var prune = connection.CreateCommand();
+                prune.CommandText = """
+                    DELETE FROM jobs
+                    WHERE state IN ($completed, $failed, $cancelled)
+                      AND job_id NOT IN (
+                          SELECT job_id FROM jobs
+                          WHERE state IN ($completed, $failed, $cancelled)
+                          ORDER BY updated_at DESC
+                          LIMIT $keep
+                      );
+                    """;
+                prune.Parameters.AddWithValue("$completed", (int)UpdateJobState.Completed);
+                prune.Parameters.AddWithValue("$failed", (int)UpdateJobState.Failed);
+                prune.Parameters.AddWithValue("$cancelled", (int)UpdateJobState.Cancelled);
+                prune.Parameters.AddWithValue("$keep", MaxTerminalJobs);
+                await prune.ExecuteNonQueryAsync(cancellationToken);
+            }
         }, cancellationToken);
     }
 
