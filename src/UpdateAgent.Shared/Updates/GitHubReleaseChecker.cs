@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -72,7 +73,7 @@ public sealed class GitHubReleaseChecker
 
             if (!response.IsSuccessStatusCode)
             {
-                return AppUpdateInfo.Failed(current, $"GitHub API 응답 {(int)response.StatusCode}");
+                return AppUpdateInfo.Failed(current, DescribeHttpFailure(response));
             }
 
             await using var stream = await response.Content
@@ -145,6 +146,48 @@ public sealed class GitHubReleaseChecker
     /// <summary>태그/버전 문자열에서 앞의 v와 공백을 제거한다. 규칙은 Guard DLL에 단일 정의되어 있다.</summary>
     public static string NormalizeVersion(string value) =>
         UpdateAgent.Guards.VersionGuard.Normalize(value);
+
+    /// <summary>
+    /// 실패 응답을 사용자가 행동할 수 있는 문구로 바꾼다. GitHub은 인증 없는 호출을
+    /// 시간당 제한하므로(403/429 + X-RateLimit-Remaining: 0), 단순 상태 코드 대신
+    /// 언제 다시 시도할 수 있는지 알려 준다.
+    /// </summary>
+    public static string DescribeHttpFailure(HttpResponseMessage response)
+    {
+        var status = (int)response.StatusCode;
+        var remaining = response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues)
+            ? remainingValues.FirstOrDefault()
+            : null;
+        var rateLimited =
+            response.StatusCode == HttpStatusCode.TooManyRequests ||
+            (response.StatusCode == HttpStatusCode.Forbidden && remaining == "0");
+        if (!rateLimited)
+        {
+            return $"GitHub API 응답 {status}";
+        }
+
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter?.Delta is { } delta && delta > TimeSpan.Zero)
+        {
+            return $"GitHub API 요청 한도 초과 ({status}). " +
+                   $"{Math.Max(1, (int)Math.Ceiling(delta.TotalMinutes))}분 후 다시 시도하세요.";
+        }
+        if (retryAfter?.Date is { } retryAt)
+        {
+            return $"GitHub API 요청 한도 초과 ({status}). " +
+                   $"{retryAt.ToLocalTime():MM-dd HH:mm} 이후 다시 시도하세요.";
+        }
+        if (response.Headers.TryGetValues("X-RateLimit-Reset", out var resetValues) &&
+            long.TryParse(resetValues.FirstOrDefault(), out var resetSeconds) &&
+            resetSeconds > 0)
+        {
+            var resetAt = DateTimeOffset.FromUnixTimeSeconds(resetSeconds).ToLocalTime();
+            return $"GitHub API 요청 한도 초과 ({status}). " +
+                   $"{resetAt:MM-dd HH:mm} 이후 다시 시도하세요.";
+        }
+
+        return $"GitHub API 요청 한도 초과 ({status}). 잠시 후 다시 시도하세요.";
+    }
 
     /// <summary>candidate가 current보다 새 버전인지 판단한다.</summary>
     public static bool IsNewer(string candidate, string current) =>

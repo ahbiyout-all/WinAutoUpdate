@@ -5,6 +5,7 @@ using UpdateAgent.Core.Reboot;
 using UpdateAgent.Core.Storage;
 using UpdateAgent.Core.Windows;
 using UpdateAgent.Core.Windows.AutoLogon;
+using UpdateAgent.Core.Windows.Security;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Guards;
 using UpdateAgent.Service.Comms;
@@ -595,6 +596,14 @@ public sealed class CommandExecutor
                 {
                     var directory = Path.Combine(UpdateAgentConstants.DataDirectory, "updates");
                     Directory.CreateDirectory(directory);
+                    // 설치 파일은 서비스(SYSTEM)가 실행하므로 표준 사용자가 미리 만들거나
+                    // 바꿔치기하지 못하도록 폴더 ACL을 제한한다. 실패하면 해시 검증만으로는
+                    // 실행 직전 교체(TOCTOU)를 막을 수 없으므로 설치를 시작하지 않는다.
+                    if (!ProtectedDirectory.TryProtect(directory))
+                    {
+                        return Fail(command,
+                            "에이전트 업데이트 폴더를 보호하지 못해 설치를 시작하지 않았습니다.");
+                    }
                     using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true })
                     {
                         Timeout = Timeout.InfiniteTimeSpan,

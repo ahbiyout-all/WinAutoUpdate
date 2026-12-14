@@ -185,7 +185,10 @@ function stateInfo(state) {
   return map[String(state).toLowerCase()] || [state, 'gray'];
 }
 
-function jobStateInfo(state) {
+function jobStateInfo(job) {
+  // 문자열 상태와 작업 요약 객체를 모두 받는다. 요약이면 부분 실패(완료+실패 항목)를
+  // 초록 "완료"로만 보여 주지 않고 확인이 필요한 상태로 표시한다.
+  const state = job && typeof job === 'object' ? job.state : job;
   const map = {
     pending: ['대기', 'gray'],
     preflight: ['사전 점검', 'blue'],
@@ -199,7 +202,15 @@ function jobStateInfo(state) {
     failed: ['실패', 'red'],
     cancelled: ['취소됨', 'gray'],
   };
-  return map[String(state).toLowerCase()] || [state, 'gray'];
+  const key = String(state || '').toLowerCase();
+  const [label, tone] = map[key] || [state, 'gray'];
+  const failed = job && typeof job === 'object'
+    ? (Number(job.failedItems) || 0)
+    : 0;
+  if (key === 'completed' && (job?.hasWarnings === true || failed > 0)) {
+    return [failed > 0 ? `완료(실패 ${failed})` : '완료(확인 필요)', 'amber'];
+  }
+  return [label, tone];
 }
 
 function chip(label, tone) {
@@ -737,7 +748,7 @@ function renderAgents() {
 
     const jobCell = el('td');
     if (job) {
-      const [jobLabel, jobTone] = jobStateInfo(job.state);
+      const [jobLabel, jobTone] = jobStateInfo(job);
       jobCell.innerHTML = `${chip(jobLabel, jobTone)}
         <div class="progress mini"><div style="width:${Math.max(0, Math.min(100, Number(job.progressPercent) || 0))}%"></div></div>
         <div class="muted small">${escapeHtml(valueText(job.phase))}</div>`;
@@ -830,7 +841,7 @@ function renderJobs() {
 
   for (const record of jobs) {
     const job = record.summary;
-    const [label, tone] = jobStateInfo(job.state);
+    const [label, tone] = jobStateInfo(job);
     const tr = el('tr');
 
     const pcCell = el('td');
@@ -1852,7 +1863,7 @@ function renderJobDetail(data) {
       pauseButton.textContent = String(job.state || '').toLowerCase() === 'paused' ? '재개' : '일시중지';
     }
   }
-  const [label, tone] = jobStateInfo(job.state);
+  const [label, tone] = jobStateInfo(job);
   $('#detail-title').textContent = `${data.machineName || job.agentName || ''} · ${job.jobId}`;
 
   const dryRun = job.isDryRun === null || job.isDryRun === undefined

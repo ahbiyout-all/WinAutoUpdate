@@ -20,6 +20,12 @@ public sealed record JobSummary
     /// <summary>재부팅 후 WUA에서 다시 검색되어(롤백) 재설치한 항목 수.</summary>
     public int RolledBackItems { get; init; }
 
+    /// <summary>
+    /// 완료됐지만 실패/제외된 항목이 있어 교사 확인이 필요한지.
+    /// 대시보드가 초록 "완료"만 표시해 부분 실패를 놓치지 않도록 한 곳에서 판정한다.
+    /// </summary>
+    public bool HasWarnings => State == UpdateJobState.Completed && FailedItems > 0;
+
     public int RebootCount { get; init; }
     public int MaxRebootCount { get; init; } = 5;
 

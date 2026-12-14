@@ -205,6 +205,46 @@ public sealed class GitHubReleaseCheckerTests
     }
 
     [Fact]
+    public async Task CheckAsync_ReportsGitHubRateLimitWithResetTime()
+    {
+        var reset = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        using var handler = new StubHandler("{}", HttpStatusCode.Forbidden, response =>
+        {
+            response.Headers.Add("X-RateLimit-Remaining", "0");
+            response.Headers.Add("X-RateLimit-Reset", reset.ToUnixTimeSeconds().ToString());
+        });
+        using var http = new HttpClient(handler);
+
+        var info = await new GitHubReleaseChecker(http).CheckAsync(UpdateProduct.Agent);
+
+        Assert.False(info.CheckSucceeded);
+        Assert.Contains("한도", info.Error);
+        Assert.Contains("403", info.Error);
+        Assert.Contains(reset.ToLocalTime().ToString("MM-dd HH:mm"), info.Error);
+    }
+
+    [Fact]
+    public void DescribeHttpFailure_UsesRetryAfterForSecondaryLimits()
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter =
+            new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(2));
+
+        var message = GitHubReleaseChecker.DescribeHttpFailure(response);
+
+        Assert.Contains("429", message);
+        Assert.Contains("2분", message);
+    }
+
+    [Fact]
+    public void DescribeHttpFailure_KeepsGenericStatusForOtherErrors()
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.NotFound);
+
+        Assert.Equal("GitHub API 응답 404", GitHubReleaseChecker.DescribeHttpFailure(response));
+    }
+
+    [Fact]
     public async Task CheckAsync_ReportsFailureOnInvalidJson()
     {
         using var http = new HttpClient(new StubHandler("{not-json", HttpStatusCode.OK));
@@ -218,11 +258,16 @@ public sealed class GitHubReleaseCheckerTests
     {
         private readonly string _content;
         private readonly HttpStatusCode _status;
+        private readonly Action<HttpResponseMessage>? _configure;
 
-        public StubHandler(string content, HttpStatusCode status)
+        public StubHandler(
+            string content,
+            HttpStatusCode status,
+            Action<HttpResponseMessage>? configure = null)
         {
             _content = content;
             _status = status;
+            _configure = configure;
         }
 
         public Uri? RequestUri { get; private set; }
@@ -236,6 +281,7 @@ public sealed class GitHubReleaseCheckerTests
             {
                 Content = new StringContent(_content, Encoding.UTF8, "application/json"),
             };
+            _configure?.Invoke(response);
             return Task.FromResult(response);
         }
     }

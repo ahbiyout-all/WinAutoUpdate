@@ -43,6 +43,9 @@ public sealed class Worker : BackgroundService
     private readonly IOptionsMonitor<AgentOptions> _options;
     private readonly ILogger<Worker> _logger;
 
+    // 같은 작업 상세를 매 체크인마다 다시 보내지 않는다. 서버가 응답한 내용만 확인된 것으로 본다.
+    private readonly CheckInDetailThrottle _detailThrottle = new();
+
     private DateTimeOffset? _firstSeen;
     private string? _lastSnapshotRaw;
     private int _checkInRequested;
@@ -312,6 +315,8 @@ public sealed class Worker : BackgroundService
             var request = await BuildCheckInAsync(cancellationToken);
             var response = await _labManager.CheckInAsync(request, cancellationToken);
             if (response is null) return;
+            // 서버가 요청을 받았다. 다음 체크인부터 같은 작업 상세는 생략할 수 있다.
+            _detailThrottle.MarkAcknowledged();
 
             // 명령 만료는 로컬 시계가 아니라 서버 응답 시각 기준으로 판정한다.
             _commands.UpdateServerTime(response.ServerTime);
@@ -478,6 +483,22 @@ public sealed class Worker : BackgroundService
         }
 
         var current = _runner.Current;
+        // 작업 상세(항목 전체·정책·사전 점검)는 요약이 바뀔 때만 달라진다.
+        // 마지막으로 서버가 확인한 내용과 같으면 보내지 않아 체크인 본문을 줄인다.
+        JobDetail? detailToSend = current;
+        if (current is not null)
+        {
+            var detailJson = UpdateAgentJson.Serialize(current);
+            var now = DateTimeOffset.UtcNow;
+            if (_detailThrottle.ShouldSend(detailJson, now))
+            {
+                _detailThrottle.MarkSent(detailJson, now);
+            }
+            else
+            {
+                detailToSend = null;
+            }
+        }
         var state = DetermineState(current);
 
         InstalledUpdatesSnapshot? installedSnapshot = null;
@@ -529,7 +550,7 @@ public sealed class Worker : BackgroundService
             Timestamp = DateTimeOffset.Now,
             State = state,
             CurrentJob = current?.Summary,
-            CurrentJobDetail = current,
+            CurrentJobDetail = detailToSend,
             CurrentPhase = current?.Summary.Phase,
             UserLoggedOn = sessionProbe.Sessions.Count > 0,
             UserSessionProbeFailed = sessionProbe.ProbeFailed,

@@ -41,6 +41,29 @@ public sealed class UpdateSafetyAccountingTests
         Assert.Equal(2, parsed.RolledBackItems);
     }
 
+    [Theory]
+    [InlineData(UpdateJobState.Completed, 2, true)]
+    [InlineData(UpdateJobState.Completed, 0, false)]
+    [InlineData(UpdateJobState.Failed, 2, false)]
+    [InlineData(UpdateJobState.Cancelled, 1, false)]
+    public void HasWarnings_OnlyForCompletedJobsWithFailedItems(
+        UpdateJobState state, int failedItems, bool expected)
+    {
+        var summary = new JobSummary
+        {
+            JobId = "job-warning",
+            State = state,
+            FailedItems = failedItems,
+        };
+
+        Assert.Equal(expected, summary.HasWarnings);
+        var json = UpdateAgentJson.Serialize(summary);
+        Assert.Contains($"\"hasWarnings\":{(expected ? "true" : "false")}", json);
+        Assert.Equal(
+            expected,
+            UpdateAgentJson.Deserialize<JobSummary>(json)!.HasWarnings);
+    }
+
     [Fact]
     public async Task Cancel_NonForce_CancelsOwnedScheduledRebootAndRollsBackCount()
     {

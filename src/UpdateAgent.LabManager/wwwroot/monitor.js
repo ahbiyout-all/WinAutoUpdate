@@ -65,7 +65,8 @@ function stateInfo(state) {
   return map[String(state).toLowerCase()] || [state, 'gray'];
 }
 
-function jobStateInfo(state) {
+function jobStateInfo(job) {
+  const state = job && typeof job === 'object' ? job.state : job;
   const map = {
     pending: ['대기', 'gray'],
     preflight: ['사전 점검', 'blue'],
@@ -79,7 +80,13 @@ function jobStateInfo(state) {
     failed: ['실패', 'red'],
     cancelled: ['취소됨', 'gray'],
   };
-  return map[String(state).toLowerCase()] || [state, 'gray'];
+  const key = String(state || '').toLowerCase();
+  const [label, tone] = map[key] || [state, 'gray'];
+  const failed = job && typeof job === 'object' ? (Number(job.failedItems) || 0) : 0;
+  if (key === 'completed' && (job?.hasWarnings === true || failed > 0)) {
+    return [failed > 0 ? `완료(실패 ${failed})` : '완료(확인 필요)', 'amber'];
+  }
+  return [label, tone];
 }
 
 function chip(label, tone) {
@@ -493,7 +500,7 @@ function renderActiveJobs(jobs) {
   }
 
   for (const job of active) {
-    const [label, tone] = jobStateInfo(job.state);
+    const [label, tone] = jobStateInfo(job);
     const attentionFlag = unknownFlag(job.requiresMaestroAttention);
     const attention = attentionFlag === UNKNOWN
       ? chip(UNKNOWN, 'gray')

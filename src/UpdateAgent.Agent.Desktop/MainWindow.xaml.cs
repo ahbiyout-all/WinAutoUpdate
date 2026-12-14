@@ -158,7 +158,9 @@ public partial class MainWindow : Window
             {
                 _activeJobState = active.State;
                 ActiveCard.Visibility = Visibility.Visible;
-                ActiveStateText.Text = active.StateLabel + " · " + active.Phase;
+                ActiveStateText.Text = active.StateLabel +
+                    (active.HasWarnings ? " · 일부 실패" : "") +
+                    " · " + active.Phase;
                 ActiveMessageText.Text = string.IsNullOrWhiteSpace(active.Message)
                     ? active.CurrentKb ?? string.Empty
                     : active.Message;
