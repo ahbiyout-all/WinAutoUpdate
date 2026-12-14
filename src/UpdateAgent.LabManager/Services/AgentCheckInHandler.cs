@@ -125,6 +125,7 @@ public static class AgentCheckInHandler
                         RebootCount = Math.Max(0, currentJob.RebootCount),
                         MaxRebootCount = Math.Clamp(currentJob.MaxRebootCount, 0, 1000),
                         RecheckCount = Math.Max(0, currentJob.RecheckCount),
+                        AutoRetryCount = Math.Max(0, currentJob.AutoRetryCount),
                         PassesWithoutProgress = Math.Max(0, currentJob.PassesWithoutProgress),
                     }
                     : null,

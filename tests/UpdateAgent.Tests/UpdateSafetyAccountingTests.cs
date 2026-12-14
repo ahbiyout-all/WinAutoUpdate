@@ -276,6 +276,38 @@ public sealed class UpdateSafetyAccountingTests
         Assert.Equal(1, wua.InstallCount);
     }
 
+    [Fact]
+    public async Task Failure_AutoRetriesOnceAndSucceeds()
+    {
+        var wua = new FailingScanWua(failures: 1);
+        await using var runner = CreateRunner(new FakeStore(), wua: wua);
+        await runner.InitializeAsync();
+
+        await runner.StartAsync(NonManualPolicy(), maestroConfirmed: false);
+        await WaitUntilAsync(() => runner.Current?.Summary.IsTerminal == true);
+
+        var summary = runner.Current!.Summary;
+        Assert.Equal(UpdateJobState.Completed, summary.State);
+        Assert.Equal(1, summary.AutoRetryCount);
+        Assert.Equal(2, wua.ScanCount);
+    }
+
+    [Fact]
+    public async Task Failure_AutoRetryIsLimitedToOne()
+    {
+        var wua = new FailingScanWua(failures: int.MaxValue);
+        await using var runner = CreateRunner(new FakeStore(), wua: wua);
+        await runner.InitializeAsync();
+
+        await runner.StartAsync(NonManualPolicy(), maestroConfirmed: false);
+        await WaitUntilAsync(() => runner.Current?.Summary.IsTerminal == true);
+
+        var summary = runner.Current!.Summary;
+        Assert.Equal(UpdateJobState.Failed, summary.State);
+        Assert.Equal(1, summary.AutoRetryCount);
+        Assert.Equal(2, wua.ScanCount);
+    }
+
     private static UpdatePolicy NonManualPolicy() => UpdatePolicy.Default with
     {
         RequireMaestroManualConfirmation = false,
@@ -298,6 +330,8 @@ public sealed class UpdateSafetyAccountingTests
                 AgentId = "agent-1",
                 AgentName = "PC-TEST",
                 OsOverride = Windows11,
+                // 재시도 대기는 테스트에서 기다리지 않는다.
+                AutoRetryDelay = TimeSpan.Zero,
             });
 
     private static JobDetail Detail(
@@ -405,6 +439,41 @@ public sealed class UpdateSafetyAccountingTests
             Interlocked.Increment(ref _installCount);
             return Task.FromResult(WuaInstallResult.Ok(false));
         }
+
+        public Task<WuaSystemStatus> GetSystemStatusAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new WuaSystemStatus { RebootRequired = false });
+
+        public Task<bool> IsBusyAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
+    /// <summary>지정한 횟수만큼 검색을 실패시키고 그 뒤에는 빈 결과를 돌려주는 WUA.</summary>
+    private sealed class FailingScanWua(int failures) : IWuaClient
+    {
+        private int _scanCount;
+
+        public int ScanCount => Volatile.Read(ref _scanCount);
+
+        public Task<WuaScanResult> ScanAsync(
+            bool includeDrivers, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _scanCount) <= failures)
+            {
+                // 재시도 대상이 아닌 일반 오류로 작업 실패 경로를 타게 한다.
+                throw new WuaException("테스트 검색 오류", unchecked((int)0x80004005));
+            }
+
+            return Task.FromResult(new WuaScanResult());
+        }
+
+        public Task<WuaOperationResult> DownloadAsync(
+            WuaUpdate update, CancellationToken cancellationToken = default) =>
+            Task.FromResult(WuaOperationResult.Ok());
+
+        public Task<WuaInstallResult> InstallAsync(
+            WuaUpdate update, CancellationToken cancellationToken = default) =>
+            Task.FromResult(WuaInstallResult.Ok(false));
 
         public Task<WuaSystemStatus> GetSystemStatusAsync(
             CancellationToken cancellationToken = default) =>

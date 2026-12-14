@@ -18,6 +18,12 @@ public sealed class UpdateJobRunnerOptions
     public string AgentName { get; init; } = Environment.MachineName;
     public bool DryRun { get; init; }
     public OsInfo? OsOverride { get; init; }
+
+    /// <summary>일시 오류로 작업이 실패했을 때 같은 실행에서 자동 재시도할 최대 횟수.</summary>
+    public int MaxAutoRetries { get; init; } = 1;
+
+    /// <summary>자동 재시도 전 대기 시간. Windows Update가 정착할 시간을 준다.</summary>
+    public TimeSpan AutoRetryDelay { get; init; } = TimeSpan.FromMinutes(5);
 }
 
 public sealed record StartJobResult
@@ -701,7 +707,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 if (context.RebootCount > context.MaxRebootCount)
                 {
                     throw new JobFailureException(
-                        $"최대 재부팅 횟수({context.MaxRebootCount}회)를 초과했습니다. 남은 업데이트를 수동으로 확인하세요.");
+                        $"최대 재부팅 횟수({context.MaxRebootCount}회)를 초과했습니다. 남은 업데이트를 수동으로 확인하세요.",
+                        retryable: false);
                 }
 
                 // Windows가 이미 받아 둔 업데이트 때문에 재부팅이 필요하면 검색/설치 전에 먼저 적용한다.
@@ -963,7 +970,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     if (context.RebootCount >= context.MaxRebootCount)
                     {
                         throw new JobFailureException(
-                            $"최대 재부팅 횟수({context.MaxRebootCount}회)에 도달했습니다. 일부 업데이트가 남아 있을 수 있습니다.");
+                            $"최대 재부팅 횟수({context.MaxRebootCount}회)에 도달했습니다. 일부 업데이트가 남아 있을 수 있습니다.",
+                            retryable: false);
                     }
 
                     await RebootAndStopAsync(context, "Windows Update 적용을 위해 자동 재부팅합니다.", cancellationToken);
@@ -1003,6 +1011,31 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
         catch (JobFailureException ex)
         {
+            if (await TryAutoRetryAsync(context, ex, cancellationToken))
+            {
+                // 같은 컨텍스트와 활성 작업 표시를 유지한 채 한 번만 더 실행한다.
+                // 재귀 실행의 finally가 활성 작업을 정리하고, 이 호출의 finally는
+                // ReferenceEquals 검사로 아무것도 하지 않는다.
+                await RunJobAsync(context, cancellationToken);
+                return;
+            }
+
+            if (_cancelRequested || _forceCancelled || cancellationToken.IsCancellationRequested)
+            {
+                // 재시도 대기 중 취소/서비스 종료된 경우는 실패가 아니다.
+                if (_shutdownRequested && !_forceCancelled && !_cancelRequested)
+                {
+                    LeaveResumableOnShutdown(context);
+                }
+                else
+                {
+                    MarkCancelled(context);
+                }
+
+                await PersistSafeAsync(context);
+                return;
+            }
+
             context.State = UpdateJobState.Failed;
             context.Phase = "실패";
             context.LastError = ex.Message;
@@ -1030,6 +1063,70 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 _activeContext = null;
             }
         }
+    }
+
+    /// <summary>자동 재시도 대기 중 일시중지/취소를 확인하는 주기.</summary>
+    private static readonly TimeSpan AutoRetryTick = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// 일시 오류로 끝난 작업을 같은 실행에서 한 번 더 시도한다. 재시도 횟수는 요약에 저장해
+    /// 서비스가 재시작돼도 반복되지 않게 한다. 대기 중 취소/종료되면 false를 돌려준다.
+    /// </summary>
+    private async Task<bool> TryAutoRetryAsync(
+        JobContext context,
+        JobFailureException failure,
+        CancellationToken cancellationToken)
+    {
+        // 최대 재부팅에 도달한 실패는 재시도해도 같은 지점에서 다시 실패한다.
+        if (!failure.Retryable ||
+            _options.MaxAutoRetries <= 0 ||
+            context.AutoRetryCount >= _options.MaxAutoRetries ||
+            context.RebootCount >= context.MaxRebootCount ||
+            _cancelRequested ||
+            _forceCancelled ||
+            _shutdownRequested ||
+            cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        context.AutoRetryCount++;
+        context.PassesWithoutProgress = 0;
+        context.State = UpdateJobState.Pending;
+        context.Phase = "자동 재시도 대기";
+        context.Message = $"일시 오류로 판단해 한 번 더 시도합니다: {failure.Message}";
+        await PersistSafeAsync(context);
+        _logger.LogWarning(
+            failure,
+            "작업 자동 재시도 {Attempt}/{Max}: {JobId}",
+            context.AutoRetryCount,
+            _options.MaxAutoRetries,
+            context.JobId);
+
+        var deadline = UtcClock.Now + _options.AutoRetryDelay;
+        try
+        {
+            while (UtcClock.Now < deadline)
+            {
+                // 일시중지 중이면 재개될 때까지 기다린다. 그 시간만큼 재시도도 늦어진다.
+                await WaitForResumeAsync(context, cancellationToken);
+                if (_cancelRequested || _forceCancelled || cancellationToken.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                var remaining = deadline - UtcClock.Now;
+                if (remaining <= TimeSpan.Zero) break;
+                var slice = remaining < AutoRetryTick ? remaining : AutoRetryTick;
+                await Task.Delay(slice, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+
+        return !_cancelRequested && !_forceCancelled && !cancellationToken.IsCancellationRequested;
     }
 
     private async Task<WuaInstallResult> InstallWithBusyRetryAsync(
@@ -1672,7 +1769,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         if (elapsedHours > context.Policy.MaxRuntimeHours)
         {
             throw new JobFailureException(
-                $"작업 제한 시간({context.Policy.MaxRuntimeHours}시간)을 초과했습니다.");
+                $"작업 제한 시간({context.Policy.MaxRuntimeHours}시간)을 초과했습니다.",
+                retryable: false);
         }
     }
 
@@ -1782,9 +1880,16 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
     private sealed class JobFailureException : Exception
     {
-        public JobFailureException(string message) : base(message)
+        public JobFailureException(string message, bool retryable = true) : base(message)
         {
+            Retryable = retryable;
         }
+
+        /// <summary>
+        /// 일시 오류라 자동 재시도로 회복될 수 있는지. 시간/횟수 제한 초과처럼
+        /// 다시 시도해도 같은 결과인 실패는 false다.
+        /// </summary>
+        public bool Retryable { get; }
     }
 
     private sealed class JobContext
@@ -1813,6 +1918,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         public bool PowerActionScheduled { get; set; }
         public bool RollbackCheckPending { get; set; }
         public int RolledBackItems { get; set; }
+        public int AutoRetryCount { get; set; }
         public DateTimeOffset StartedAt { get; set; } = UtcClock.Now;
         public DateTimeOffset UpdatedAt { get; set; } = UtcClock.Now;
         public DateTimeOffset? CompletedAt { get; set; }
@@ -1854,6 +1960,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             RecheckPending = RecheckPending,
             PowerActionScheduled = PowerActionScheduled,
             RollbackCheckPending = RollbackCheckPending,
+            AutoRetryCount = AutoRetryCount,
             PassesWithoutProgress = PassesWithoutProgress,
             CurrentKb = CurrentKb,
             Message = Message,
@@ -1898,6 +2005,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             PowerActionScheduled = detail.Summary.PowerActionScheduled,
             RollbackCheckPending = detail.Summary.RollbackCheckPending,
             RolledBackItems = detail.Summary.RolledBackItems,
+            AutoRetryCount = detail.Summary.AutoRetryCount,
             PassesWithoutProgress = detail.Summary.PassesWithoutProgress,
             StartedAt = detail.Summary.StartedAt,
             UpdatedAt = detail.Summary.UpdatedAt,

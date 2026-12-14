@@ -52,6 +52,12 @@ public sealed record JobSummary
     /// <summary>진행 없이 검색을 반복한 횟수. 작업 재시작 후에도 유지한다.</summary>
     public int PassesWithoutProgress { get; init; }
 
+    /// <summary>
+    /// 일시 오류로 작업 전체를 자동 재시도한 횟수. 재시작 후에도 유지해
+    /// 같은 실패를 무한히 반복하지 않게 한다.
+    /// </summary>
+    public int AutoRetryCount { get; init; }
+
     public string? CurrentKb { get; init; }
     public string Message { get; init; } = "";
 

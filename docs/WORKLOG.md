@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-14 v0.1.103 — 실패 작업 자동 재시도(1회)
+
+### 변경 내용
+
+- **작업 자동 재시도**: 일시 오류로 작업이 실패하면 같은 실행에서 한 번 더 시도합니다. 재시도 전 대기(기본 5분) 동안 Windows Update가 정착할 시간을 주고, 대기 중 교사 일시중지·취소·서비스 종료를 존중합니다.
+- **반복 방지**: 재시도 횟수를 `JobSummary.AutoRetryCount`로 저장해 서비스가 재시작돼도 같은 실패를 반복하지 않습니다. 최대 횟수는 `UpdateJobRunnerOptions.MaxAutoRetries`(기본 1)로 제한합니다.
+- **재시도 제외**: 작업 제한 시간 초과·최대 재부팅 횟수 도달처럼 다시 시도해도 같은 결과인 실패는 재시도하지 않습니다(`JobFailureException.Retryable`). 검색 실패·진행 없음 같은 일시 오류만 대상입니다.
+- **표시**: 대기 중에는 `자동 재시도 대기` 단계와 사유가 대시보드에 표시되고, 서버는 재시도 횟수를 음수 없이 정규화합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 891개 통과(신규 회귀 테스트 2개 포함).
+- `scripts\build-inno.ps1`로 두 설치 파일(0.1.103) 컴파일 성공.
+
+---
+
 ## 2026-12-14 v0.1.102 — 에이전트 DB·설치 파일 보존 정책·유지보수 창 전송 시점 적용
 
 ### 변경 내용
