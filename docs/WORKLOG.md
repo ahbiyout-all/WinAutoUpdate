@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-15 v0.1.106 — 셀프 업데이트 결과 확인 루프 복구
+
+### 감사 범위와 수정 내용
+
+- **셀프 업데이트 결과 확정 루프가 예외 후 종료되던 문제**: `CommandExecutor.StartSelfUpdateWatch`는 설치가 아직 진행 중일 때 10초마다 결과를 다시 확인하는 보조 루프입니다. 하지만 루프 전체를 한 번의 `try/catch`로 감싸 예외가 나면 루프가 종료됐고, 이미 `_selfUpdateWatch` 작업은 완료 상태라 다시 시작되지 않았습니다. 이 경우 설치가 끝나거나 버전이 바뀐 뒤에도 서비스 재시작 전까지 서버에 성공/실패 결과가 확정되지 않을 수 있었습니다. 각 반복마다 예외를 잡고 경고를 남긴 뒤 다음 주기에 재시도하도록 바꿨습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 897개 통과.
+- `scripts\build-inno.ps1`로 두 설치 파일(0.1.106) 컴파일 성공.
+
+---
+
 ## 2026-12-15 v0.1.105 — 자아성찰·심층 감사와 오류 수정
 
 ### 감사 범위와 수정 내용

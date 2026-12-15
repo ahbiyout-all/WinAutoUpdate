@@ -1098,9 +1098,9 @@ public sealed class CommandExecutor
         if (_selfUpdateWatch is { IsCompleted: false }) return;
         _selfUpdateWatch = Task.Run(async () =>
         {
-            try
+            while (true)
             {
-                while (true)
+                try
                 {
                     await Task.Delay(TimeSpan.FromSeconds(10));
                     var pending = await TryLoadPendingSelfUpdateAsync(CancellationToken.None);
@@ -1115,10 +1115,12 @@ public sealed class CommandExecutor
                         pending, outcome == SelfUpdateOutcome.Succeeded, message);
                     return;
                 }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "셀프 업데이트 결과 확인 루프 종료");
+                catch (Exception ex)
+                {
+                    // 일시적 저장/파일 오류로 루프가 죽으면 서비스 재시작 전까지 결과가
+                    // 확정되지 않는다. 다음 주기에 다시 시도한다.
+                    _logger.LogWarning(ex, "셀프 업데이트 결과 확인 루프 오류, 다시 시도합니다.");
+                }
             }
         });
     }
