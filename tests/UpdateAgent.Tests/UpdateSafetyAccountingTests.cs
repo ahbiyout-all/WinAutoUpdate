@@ -184,6 +184,33 @@ public sealed class UpdateSafetyAccountingTests
     }
 
     [Fact]
+    public async Task Resume_ClearsPersistedPowerOwnershipBeforeAnyControlCommand()
+    {
+        var wua = new InstallThenRebootWua();
+        var reboot = new FakeReboot();
+        var store = new FakeStore();
+        await using (var first = CreateRunner(store, wua: wua, reboot: reboot))
+        {
+            await first.InitializeAsync();
+            await first.StartAsync(
+                NonManualPolicy() with { RebootPolicy = RebootPolicy.Auto, MaxRebootCount = 5 },
+                maestroConfirmed: false);
+            await WaitUntilAsync(() =>
+                !first.IsRunning && first.Current?.Summary.PowerActionScheduled == true);
+        }
+
+        Assert.True(store.Detail!.Summary.PowerActionScheduled);
+
+        await using var resumed = CreateRunner(store, wua: wua, reboot: reboot);
+        await resumed.InitializeAsync();
+        await resumed.ResumeIfNeededAsync();
+
+        // 재개 시점에 소유권을 저장소에서도 지워야 재개 전에 도착한 취소가
+        // shutdown.exe /a로 다른 도구의 예약을 지우지 않는다.
+        Assert.False(store.Detail!.Summary.PowerActionScheduled);
+    }
+
+    [Fact]
     public async Task Reboot_ExistingExternalScheduleIsNotOwned()
     {
         var wua = new InstallThenRebootWua();

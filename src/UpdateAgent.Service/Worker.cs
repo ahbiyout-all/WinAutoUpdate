@@ -315,8 +315,12 @@ public sealed class Worker : BackgroundService
             var request = await BuildCheckInAsync(cancellationToken);
             var response = await _labManager.CheckInAsync(request, cancellationToken);
             if (response is null) return;
-            // 서버가 요청을 받았다. 다음 체크인부터 같은 작업 상세는 생략할 수 있다.
-            _detailThrottle.MarkAcknowledged();
+            // 이번 요청에 상세를 실제로 보냈을 때만 확인한다. 생략한 요청의 응답으로
+            // 이전 요청까지 확인된 것으로 처리하면 서버가 받지 못한 내용을 건너뛴다.
+            if (request.Telemetry.CurrentJobDetail is { } sentDetail)
+            {
+                _detailThrottle.MarkAcknowledgedIfSent(UpdateAgentJson.Serialize(sentDetail));
+            }
 
             // 명령 만료는 로컬 시계가 아니라 서버 응답 시각 기준으로 판정한다.
             _commands.UpdateServerTime(response.ServerTime);

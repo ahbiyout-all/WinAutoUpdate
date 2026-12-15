@@ -181,4 +181,55 @@ public sealed class JobStateGuardTests
 
         Assert.False(JobStateGuard.CanAccept(stored, incoming, "agent-1", BaseTime.AddSeconds(2)));
     }
+
+    [Fact]
+    public void CanAccept_AllowsAutoRetryReturnToPendingOnlyWhenRetryCountIncreases()
+    {
+        var stored = new JobSummary
+        {
+            JobId = "job-1",
+            AgentId = "agent-1",
+            State = UpdateJobState.Installing,
+            AutoRetryCount = 0,
+            ReportedAt = BaseTime,
+            UpdatedAt = BaseTime,
+        };
+        var retrying = stored with
+        {
+            State = UpdateJobState.Pending,
+            Phase = "자동 재시도 대기",
+            AutoRetryCount = 1,
+            ReportedAt = BaseTime.AddSeconds(1),
+            UpdatedAt = BaseTime.AddSeconds(1),
+        };
+
+        Assert.True(JobStateGuard.CanAccept(stored, retrying, "agent-1", BaseTime.AddSeconds(2)));
+
+        // 같은 재시도 횟수로 대기 상태로 되돌아가는 일반 역행은 계속 거부한다.
+        var stale = retrying with { AutoRetryCount = 0 };
+        Assert.False(JobStateGuard.CanAccept(stored, stale, "agent-1", BaseTime.AddSeconds(2)));
+    }
+
+    [Fact]
+    public void Normalize_DoesNotRollBackAutoRetryCount()
+    {
+        var stored = new JobSummary
+        {
+            JobId = "job-1",
+            AgentId = "agent-1",
+            State = UpdateJobState.Pending,
+            AutoRetryCount = 2,
+            UpdatedAt = BaseTime,
+        };
+        var incoming = stored with
+        {
+            State = UpdateJobState.Scanning,
+            AutoRetryCount = 0,
+            UpdatedAt = BaseTime.AddSeconds(1),
+        };
+
+        var normalized = JobStateGuard.Normalize(incoming, BaseTime.AddSeconds(2), stored);
+
+        Assert.Equal(2, normalized.AutoRetryCount);
+    }
 }

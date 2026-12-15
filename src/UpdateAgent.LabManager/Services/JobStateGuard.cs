@@ -40,8 +40,11 @@ internal static class JobStateGuard
         if (stored.IsTerminal) return false;
 
         // 진행 중 상태가 대기 상태로 되돌아가는 것도 거부한다.
+        // 단, 자동 재시도는 일시 오류 뒤 같은 작업을 다시 시도하기 위해 대기로 돌아가는
+        // 정상 흐름이다. 재시도 횟수가 실제로 증가한 경우에만 예외로 허용한다.
         if (stored.State != UpdateJobState.Pending &&
-            incoming.State == UpdateJobState.Pending)
+            incoming.State == UpdateJobState.Pending &&
+            incoming.AutoRetryCount <= Math.Max(0, stored.AutoRetryCount))
         {
             return false;
         }
@@ -92,7 +95,11 @@ internal static class JobStateGuard
             FailedItems = Math.Max(0, merged.FailedItems),
             RebootCount = Math.Max(0, merged.RebootCount),
             RecheckCount = Math.Max(0, merged.RecheckCount),
-            AutoRetryCount = Math.Max(0, merged.AutoRetryCount),
+            // 자동 재시도 횟수는 한 번 올라간 뒤 되돌아가지 않는다. 오래된 보고가
+            // 도착해도 이미 서버가 확인한 재시도 이력을 지우지 않는다.
+            AutoRetryCount = Math.Max(
+                Math.Max(0, merged.AutoRetryCount),
+                Math.Max(0, stored?.AutoRetryCount ?? 0)),
             PassesWithoutProgress = Math.Max(0, merged.PassesWithoutProgress),
             AgentName = TextGuard.Truncate(merged.AgentName, TextGuard.MaxLabelLength),
             Phase = TextGuard.Truncate(merged.Phase, TextGuard.MaxLabelLength),

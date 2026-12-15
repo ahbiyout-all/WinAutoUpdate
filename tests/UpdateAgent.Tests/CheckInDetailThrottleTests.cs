@@ -24,7 +24,7 @@ public sealed class CheckInDetailThrottleTests
         // 응답을 받기 전에는 같은 내용도 다시 보낸다.
         Assert.True(throttle.ShouldSend("a", Now.AddSeconds(5)));
 
-        throttle.MarkAcknowledged();
+        throttle.MarkAcknowledgedIfSent("a");
         Assert.False(throttle.ShouldSend("a", Now.AddSeconds(10)));
     }
 
@@ -33,7 +33,7 @@ public sealed class CheckInDetailThrottleTests
     {
         var throttle = new CheckInDetailThrottle();
         throttle.MarkSent("a", Now);
-        throttle.MarkAcknowledged();
+        throttle.MarkAcknowledgedIfSent("a");
 
         Assert.True(throttle.ShouldSend("b", Now.AddSeconds(10)));
     }
@@ -43,10 +43,27 @@ public sealed class CheckInDetailThrottleTests
     {
         var throttle = new CheckInDetailThrottle();
         throttle.MarkSent("a", Now);
-        throttle.MarkAcknowledged();
+        throttle.MarkAcknowledgedIfSent("a");
 
         Assert.False(throttle.ShouldSend(
             "a", Now + CheckInDetailThrottle.ResendInterval - TimeSpan.FromSeconds(1)));
         Assert.True(throttle.ShouldSend("a", Now + CheckInDetailThrottle.ResendInterval));
+    }
+
+    [Fact]
+    public void ResponseWithoutDetail_DoesNotAcknowledgeAnEarlierSend()
+    {
+        var throttle = new CheckInDetailThrottle();
+        throttle.MarkSent("a", Now);
+
+        // 상세를 보내지 않은 요청의 응답은 이전 전송을 확인한 것으로 치지 않는다.
+        throttle.MarkAcknowledgedIfSent("not-sent");
+        Assert.True(throttle.ShouldSend("a", Now.AddSeconds(5)));
+
+        // 같은 요청에 보낸 상세의 응답만 확인한다.
+        throttle.MarkSent("b", Now.AddSeconds(6));
+        throttle.MarkAcknowledgedIfSent("b");
+        Assert.True(throttle.ShouldSend("a", Now.AddSeconds(7)));
+        Assert.False(throttle.ShouldSend("b", Now.AddSeconds(7)));
     }
 }

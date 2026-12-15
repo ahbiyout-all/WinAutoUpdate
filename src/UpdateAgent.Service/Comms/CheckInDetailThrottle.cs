@@ -31,9 +31,16 @@ public sealed class CheckInDetailThrottle
         _lastSentAt = now;
     }
 
-    /// <summary>체크인 응답을 받은 뒤 호출한다. 마지막으로 보낸 내용이 서버에 도달했음을 확정한다.</summary>
-    public void MarkAcknowledged()
+    /// <summary>
+    /// 이번 요청에 작업 상세를 실제로 실어 보냈을 때만 확인으로 처리한다.
+    /// 상세를 생략한 요청의 응답으로 이전(아직 도달하지 않았을 수 있는) 내용까지
+    /// 확인된 것으로 치면 서버와 표시가 어긋날 수 있다.
+    /// </summary>
+    public void MarkAcknowledgedIfSent(string fingerprint)
     {
-        if (_lastSent is not null) _lastAcknowledged = _lastSent;
+        if (string.Equals(_lastSent, fingerprint, StringComparison.Ordinal))
+        {
+            _lastAcknowledged = _lastSent;
+        }
     }
 }

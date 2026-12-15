@@ -283,8 +283,16 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             // 서비스가 다시 시작됐다는 것은 예약 카운트다운 단계를 벗어났다는 뜻이다.
             // 이 플래그는 실행 중인 작업이 건 예약만 취소하기 위한 소유권 표시이므로,
             // 재개 후에는 남아 있어도 다른 도구의 예약 전원을 취소하지 않도록 지운다.
-            context.PowerActionScheduled = false;
-            _current = detail;
+            // 메모리에서만 지우면 재개 전에 도착한 취소가 DB의 남은 플래그를 보고
+            // shutdown.exe /a로 다른 도구의 예약까지 취소할 수 있으므로 즉시 저장한다.
+            if (context.PowerActionScheduled)
+            {
+                context.PowerActionScheduled = false;
+                await PersistAsync(context, cancellationToken);
+            }
+            // 저장 직후의 캐시도 해소된 소유권을 반영해야 한다. 저장 전 스냅샷인 detail을
+            // 다시 캐시에 넣으면 다음 취소가 오래된 플래그를 읽을 수 있다.
+            _current = context.ToDetail();
 
             if (context.RebootCount > 0
                 && !context.RestoreVerified
