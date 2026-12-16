@@ -158,15 +158,18 @@ public sealed class GitHubReleaseChecker
         var remaining = response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues)
             ? remainingValues.FirstOrDefault()
             : null;
+        var retryAfter = response.Headers.RetryAfter;
+        // 1차 제한은 X-RateLimit-Remaining: 0으로 알려주지만, 단기 남용(2차) 제한은
+        // 남은 횟수가 0이 아니어도 Retry-After를 보낸다. 둘 다 재시도 시각을 안내한다.
         var rateLimited =
             response.StatusCode == HttpStatusCode.TooManyRequests ||
-            (response.StatusCode == HttpStatusCode.Forbidden && remaining == "0");
+            (response.StatusCode == HttpStatusCode.Forbidden &&
+             (remaining == "0" || retryAfter is not null));
         if (!rateLimited)
         {
             return $"GitHub API 응답 {status}";
         }
 
-        var retryAfter = response.Headers.RetryAfter;
         if (retryAfter?.Delta is { } delta && delta > TimeSpan.Zero)
         {
             return $"GitHub API 요청 한도 초과 ({status}). " +

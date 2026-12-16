@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-16 v0.1.107 — 셀프 업데이트 확인 루프 복구와 GitHub 제한 안내 개선
+
+### 감사 범위와 수정 내용
+
+- **셀프 업데이트 결과 확인 루프가 일시 저장소 오류 후 종료되던 문제**: `CommandExecutor.StartSelfUpdateWatch`의 보조 루프가 진행 표시를 읽을 때 일시적 DB/파일 오류를 삼켜 `null`로 처리했고, 루프가 `return`으로 종료돼 서비스 재시작 전까지 결과가 확정되지 않았습니다. 읽기 오류는 호출자로 전달해 루프가 다음 주기에 재시도하도록 바꾸고, 각 반복의 예외를 잡아 경고 로그 후 계속 진행합니다.
+- **GitHub API 2차(남용) 제한 재시도 시각 누락**: `GitHubReleaseChecker.DescribeHttpFailure`가 403 응답에 `Retry-After`가 있어도 `X-RateLimit-Remaining`이 0이 아니면 단순 "응답 403"만 반환해 사용자가 언제 재시도할지 알 수 없었습니다. 403 + Retry-After 조합도 한도 초과로 판정해 재시도 시각을 안내합니다.
+- **회귀 테스트**: watch 루프의 일시 읽기 실패 후 재시도/결과 확정 테스트, 403 2차 제한 `Retry-After` 안내 테스트를 추가했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 899개 통과(신규 회귀 테스트 2개 포함).
+- `scripts\build-inno.ps1`로 두 설치 파일(0.1.107) 컴파일 성공.
+
+---
+
 ## 2026-12-15 v0.1.106 — 셀프 업데이트 결과 확인 루프 복구
 
 ### 감사 범위와 수정 내용

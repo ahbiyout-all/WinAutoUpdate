@@ -237,6 +237,21 @@ public sealed class GitHubReleaseCheckerTests
     }
 
     [Fact]
+    public void DescribeHttpFailure_UsesRetryAfterForForbiddenSecondaryLimit()
+    {
+        // GitHub 2차(남용) 제한은 남은 횟수가 0이 아니어도 403 + Retry-After로 온다.
+        using var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+        response.Headers.RetryAfter =
+            new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(2));
+
+        var message = GitHubReleaseChecker.DescribeHttpFailure(response);
+
+        Assert.Contains("403", message);
+        Assert.Contains("한도", message);
+        Assert.Contains("2분", message);
+    }
+
+    [Fact]
     public void DescribeHttpFailure_KeepsGenericStatusForOtherErrors()
     {
         using var response = new HttpResponseMessage(HttpStatusCode.NotFound);

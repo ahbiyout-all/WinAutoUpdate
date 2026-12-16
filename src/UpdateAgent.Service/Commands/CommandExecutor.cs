@@ -51,6 +51,10 @@ public sealed class CommandExecutor
     private readonly object _processedGate = new();
     private readonly AsyncLocal<bool> _resultHandledForCurrentCommand = new();
     private Task? _selfUpdateWatch;
+
+    /// <summary>결과 확인 루프 주기. 테스트에서 짧게 바꿔 재시도 동작을 검증한다.</summary>
+    internal TimeSpan SelfUpdateWatchPollInterval { get; set; } = TimeSpan.FromSeconds(10);
+
     private long _serverOffsetTicks;
     private int _executionRunning;
 
@@ -974,15 +978,24 @@ public sealed class CommandExecutor
         }
     }
 
+    /// <summary>
+    /// 진행 표시를 읽는다. 오류를 삼키지 않는다. 결과 확인 루프가 재시도할 수 있도록
+    /// 일시적 저장소 오류를 호출자에게 전달해야 하기 때문이다.
+    /// </summary>
+    private async Task<PendingSelfUpdate?> LoadPendingSelfUpdateAsync(CancellationToken cancellationToken)
+    {
+        var json = await _store.GetSettingAsync(PendingSelfUpdateSettingKey, cancellationToken);
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        var pending = UpdateAgentJson.Deserialize<PendingSelfUpdate>(json);
+        return string.IsNullOrWhiteSpace(pending?.CommandId) ? null : pending;
+    }
+
     private async Task<PendingSelfUpdate?> TryLoadPendingSelfUpdateAsync(CancellationToken cancellationToken)
     {
         try
         {
-            var json = await _store.GetSettingAsync(PendingSelfUpdateSettingKey, cancellationToken);
-            if (string.IsNullOrWhiteSpace(json)) return null;
-
-            var pending = UpdateAgentJson.Deserialize<PendingSelfUpdate>(json);
-            return string.IsNullOrWhiteSpace(pending?.CommandId) ? null : pending;
+            return await LoadPendingSelfUpdateAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1102,18 +1115,8 @@ public sealed class CommandExecutor
             {
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(10));
-                    var pending = await TryLoadPendingSelfUpdateAsync(CancellationToken.None);
-                    if (pending is null) return;
-
-                    var running = AgentUpdateInstaller.IsInstallerRunning(pending.InstallerPath);
-                    var outcome = SelfUpdateResolver.Resolve(
-                        UpdateAgentConstants.AgentVersion, pending, running, UtcClock.Now, out var message);
-                    if (outcome == SelfUpdateOutcome.Pending) continue;
-
-                    await CompletePendingSelfUpdateAsync(
-                        pending, outcome == SelfUpdateOutcome.Succeeded, message);
-                    return;
+                    await Task.Delay(SelfUpdateWatchPollInterval, CancellationToken.None);
+                    if (!await CheckPendingSelfUpdateOnceAsync(CancellationToken.None)) return;
                 }
                 catch (Exception ex)
                 {
@@ -1123,6 +1126,25 @@ public sealed class CommandExecutor
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// 보류 중인 셀프 업데이트를 한 번 확인한다. true면 아직 확정할 수 없어 계속 기다린다.
+    /// 저장소 오류는 삼키지 않고 호출자로 전달해 루프가 다음 주기에 다시 시도하게 한다.
+    /// </summary>
+    internal async Task<bool> CheckPendingSelfUpdateOnceAsync(CancellationToken cancellationToken)
+    {
+        var pending = await LoadPendingSelfUpdateAsync(cancellationToken);
+        if (pending is null) return false;
+
+        var running = AgentUpdateInstaller.IsInstallerRunning(pending.InstallerPath);
+        var outcome = SelfUpdateResolver.Resolve(
+            UpdateAgentConstants.AgentVersion, pending, running, UtcClock.Now, out var message);
+        if (outcome == SelfUpdateOutcome.Pending) return true;
+
+        await CompletePendingSelfUpdateAsync(
+            pending, outcome == SelfUpdateOutcome.Succeeded, message);
+        return false;
     }
 
     private async Task<bool> PersistProcessedAsync(CancellationToken cancellationToken)

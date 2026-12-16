@@ -7,6 +7,7 @@ using UpdateAgent.Service.Commands;
 using UpdateAgent.Service.Comms;
 using UpdateAgent.Service.Configuration;
 using UpdateAgent.Shared;
+using UpdateAgent.Shared.Models;
 using UpdateAgent.Shared.Serialization;
 
 namespace UpdateAgent.Tests;
@@ -251,6 +252,86 @@ public sealed class SelfUpdateResultConfirmationTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Watch_RetriesAfterTransientPendingReadFailure()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+            await store.InitializeAsync();
+            var flaky = new FlakyPendingReadStore(
+                store,
+                firstRead: UpdateAgentJson.Serialize(Pending("9.9.9", attempts: 1)),
+                laterRead: UpdateAgentJson.Serialize(
+                    Pending(UpdateAgentConstants.AgentVersion, attempts: 1)));
+
+            var executor = NewExecutor(flaky);
+            executor.SelfUpdateWatchPollInterval = TimeSpan.FromMilliseconds(10);
+            await executor.InitializeAsync();
+
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            while (DateTimeOffset.UtcNow < deadline && executor.SnapshotResults().Count == 0)
+            {
+                await Task.Delay(20);
+            }
+
+            // 저장소 읽기가 한 번 실패해도 루프가 죽지 않고 다음 주기에 결과를 확정해야 한다.
+            var result = Assert.Single(executor.SnapshotResults());
+            Assert.True(result.Success);
+            Assert.Equal("cmd-self-update", result.CommandId);
+            Assert.Contains("완료", result.Message);
+            Assert.True(flaky.PendingReads >= 3, $"읽기 횟수: {flaky.PendingReads}");
+            Assert.True(string.IsNullOrWhiteSpace(
+                await store.GetSettingAsync(CommandExecutor.PendingSelfUpdateSettingKey)));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private sealed class FlakyPendingReadStore(
+        IJobStore inner,
+        string firstRead,
+        string laterRead) : IJobStore
+    {
+        private int _pendingReads;
+
+        public int PendingReads => Volatile.Read(ref _pendingReads);
+
+        public Task InitializeAsync(CancellationToken cancellationToken = default) =>
+            inner.InitializeAsync(cancellationToken);
+
+        public Task SaveJobAsync(JobDetail detail, CancellationToken cancellationToken = default) =>
+            inner.SaveJobAsync(detail, cancellationToken);
+
+        public Task<JobDetail?> GetJobAsync(string jobId, CancellationToken cancellationToken = default) =>
+            inner.GetJobAsync(jobId, cancellationToken);
+
+        public Task<JobDetail?> GetActiveJobAsync(string agentId, CancellationToken cancellationToken = default) =>
+            inner.GetActiveJobAsync(agentId, cancellationToken);
+
+        public Task<IReadOnlyList<JobSummary>> GetRecentJobsAsync(
+            string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
+            inner.GetRecentJobsAsync(agentId, limit, cancellationToken);
+
+        public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default)
+        {
+            if (!string.Equals(key, CommandExecutor.PendingSelfUpdateSettingKey, StringComparison.Ordinal))
+                return inner.GetSettingAsync(key, cancellationToken);
+
+            var read = Interlocked.Increment(ref _pendingReads);
+            if (read == 1) return Task.FromResult<string?>(firstRead);
+            if (read == 2) throw new IOException("테스트 저장소 일시 읽기 실패");
+            return Task.FromResult<string?>(laterRead);
+        }
+
+        public Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default) =>
+            inner.SetSettingAsync(key, value, cancellationToken);
     }
 
     private static PendingSelfUpdate Pending(
