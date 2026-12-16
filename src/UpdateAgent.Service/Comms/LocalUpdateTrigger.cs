@@ -492,7 +492,9 @@ public sealed class LocalUpdateTrigger
 
             var matches = clearing
                 ? string.IsNullOrWhiteSpace(current.LabManagerUrl) && !current.CheckInEnabled
-                : string.Equals(current.LabManagerUrl?.TrimEnd('/'), appliedUrl, StringComparison.OrdinalIgnoreCase);
+                : !string.IsNullOrWhiteSpace(current.LabManagerUrl) &&
+                  current.CheckInEnabled &&
+                  string.Equals(current.LabManagerUrl?.TrimEnd('/'), appliedUrl, StringComparison.OrdinalIgnoreCase);
             if (matches) return true;
 
             try

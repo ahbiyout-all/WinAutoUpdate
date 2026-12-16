@@ -294,6 +294,106 @@ public sealed class SelfUpdateResultConfirmationTests
         }
     }
 
+    [Fact]
+    public async Task Executor_UpdateAgent_FailsWhenPendingReadFails()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+            await store.InitializeAsync();
+            // PendingSelfUpdateSettingKey 읽기만 항상 실패하게 한다.
+            var failing = new AlwaysFailingReadStore(store, CommandExecutor.PendingSelfUpdateSettingKey);
+
+            var executor = NewExecutor(failing);
+            var payload = new AgentUpdateCommandPayload
+            {
+                Version = "999.0.0",
+                DownloadUrl =
+                    "https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/" +
+                    "UpdateAgent.Agent-Setup-999.0.0-x64.exe",
+                Sha256 = new string('a', 64),
+            };
+            var command = new AgentCommand
+            {
+                CommandId = "cmd-update",
+                AgentId = "pc-1",
+                Type = CommandType.UpdateAgent,
+                ExpiresAt = DateTimeOffset.Now.AddHours(1),
+                PayloadJson = UpdateAgentJson.Serialize(payload),
+            };
+
+            await executor.ExecuteAsync([command]);
+
+            var result = Assert.Single(executor.SnapshotResults());
+            Assert.False(result.Success);
+            Assert.Contains("읽지 못해", result.Message);
+            // 기존 pending 상태가 없어도 읽기 실패 자체로 설치를 시작하지 않는다.
+            Assert.True(string.IsNullOrWhiteSpace(
+                await store.GetSettingAsync(CommandExecutor.PendingSelfUpdateSettingKey)));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InitializeAsync_DoesNotCrashWhenPendingReadFails()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+            await store.InitializeAsync();
+            var failing = new AlwaysFailingReadStore(store, CommandExecutor.PendingSelfUpdateSettingKey);
+
+            var executor = NewExecutor(failing);
+            // 저장소 읽기 오류가 InitializeAsync를 실패시키지 않는다.
+            await executor.InitializeAsync();
+
+            // 결과는 추가되지 않아야 한다 (pending을 읽지 못했으므로).
+            Assert.Empty(executor.SnapshotResults());
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private sealed class AlwaysFailingReadStore(
+        IJobStore inner,
+        string failingKey) : IJobStore
+    {
+        public Task InitializeAsync(CancellationToken cancellationToken = default) =>
+            inner.InitializeAsync(cancellationToken);
+
+        public Task SaveJobAsync(JobDetail detail, CancellationToken cancellationToken = default) =>
+            inner.SaveJobAsync(detail, cancellationToken);
+
+        public Task<JobDetail?> GetJobAsync(string jobId, CancellationToken cancellationToken = default) =>
+            inner.GetJobAsync(jobId, cancellationToken);
+
+        public Task<JobDetail?> GetActiveJobAsync(string agentId, CancellationToken cancellationToken = default) =>
+            inner.GetActiveJobAsync(agentId, cancellationToken);
+
+        public Task<IReadOnlyList<JobSummary>> GetRecentJobsAsync(
+            string agentId, int limit = 20, CancellationToken cancellationToken = default) =>
+            inner.GetRecentJobsAsync(agentId, limit, cancellationToken);
+
+        public Task<string?> GetSettingAsync(string key, CancellationToken cancellationToken = default)
+        {
+            if (string.Equals(key, failingKey, StringComparison.Ordinal))
+                throw new IOException("테스트 저장소 읽기 실패");
+            return inner.GetSettingAsync(key, cancellationToken);
+        }
+
+        public Task SetSettingAsync(string key, string value, CancellationToken cancellationToken = default) =>
+            inner.SetSettingAsync(key, value, cancellationToken);
+    }
+
     private sealed class FlakyPendingReadStore(
         IJobStore inner,
         string firstRead,

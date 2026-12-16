@@ -39,6 +39,7 @@ public sealed class Worker : BackgroundService
     private readonly SessionWatcherService _sessionWatcher;
     private readonly LabManagerClient _labManager;
     private readonly CommandExecutor _commands;
+    private readonly LabManagerAutoDiscoveryService _autoDiscovery;
     private readonly AutoLogonService? _autoLogon;
     private readonly IOptionsMonitor<AgentOptions> _options;
     private readonly ILogger<Worker> _logger;
@@ -65,6 +66,7 @@ public sealed class Worker : BackgroundService
         SessionWatcherService sessionWatcher,
         LabManagerClient labManager,
         CommandExecutor commands,
+        LabManagerAutoDiscoveryService autoDiscovery,
         IOptionsMonitor<AgentOptions> options,
         ILogger<Worker> logger,
         AutoLogonService? autoLogon = null)
@@ -81,6 +83,7 @@ public sealed class Worker : BackgroundService
         _sessionWatcher = sessionWatcher;
         _labManager = labManager;
         _commands = commands;
+        _autoDiscovery = autoDiscovery;
         _autoLogon = autoLogon;
         _options = options;
         _logger = logger;
@@ -118,6 +121,25 @@ public sealed class Worker : BackgroundService
         await _runner.InitializeAsync(stoppingToken);
         await _commands.InitializeAsync(stoppingToken);
         await LoadFirstSeenAsync(stoppingToken);
+
+        // 서버 주소가 구성되어 있지 않으면 같은 교실 네트워크에서 LabManager를 자동 탐색한다.
+        // 발견되면 agent.json에 저장하고, 이후 체크인 루프가 새 주소로 동작한다.
+        try
+        {
+            var discovered = await _autoDiscovery.TryAutoDiscoverAsync(stoppingToken).ConfigureAwait(false);
+            if (discovered)
+            {
+                _logger.LogInformation("자동 탐색으로 LabManager 서버 주소를 설정했습니다. 체크인을 시작합니다.");
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "서버 시작 시 자동 서버 탐색에 실패했습니다.");
+        }
 
         void OnOverlayClientConnected()
         {

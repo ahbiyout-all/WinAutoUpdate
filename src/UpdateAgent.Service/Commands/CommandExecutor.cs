@@ -50,6 +50,9 @@ public sealed class CommandExecutor
     private readonly SemaphoreSlim _priorityGate = new(1, 1);
     private readonly object _processedGate = new();
     private readonly AsyncLocal<bool> _resultHandledForCurrentCommand = new();
+
+    /// <summary>셀프 업데이트 워치 루프 중복 시작을 막는 잠금.</summary>
+    private readonly object _selfUpdateWatchLock = new();
     private Task? _selfUpdateWatch;
 
     /// <summary>결과 확인 루프 주기. 테스트에서 짧게 바꿔 재시도 동작을 검증한다.</summary>
@@ -553,13 +556,42 @@ public sealed class CommandExecutor
                 }
 
                 // 이전 설치 시도가 아직 진행 중이면 새 설치를 겹쳐 시작하지 않는다.
-                if (await TryLoadPendingSelfUpdateAsync(cancellationToken) is not null)
+                // 저장소 읽기 오류는 덮어쓰기로 이어질 수 있으므로 묵묵히 무시하지 않는다.
+                PendingSelfUpdate? existingPending;
+                try
+                {
+                    existingPending = await LoadPendingSelfUpdateAsync(cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "보류 중인 셀프 업데이트 상태를 읽지 못해 설치를 시작하지 않았습니다.");
+                    return Fail(command, "에이전트 업데이트 진행 상태를 읽지 못해 설치를 시작하지 않았습니다.");
+                }
+
+                if (existingPending is not null)
                 {
                     await ResolvePendingSelfUpdateAsync(cancellationToken);
-                    if (await TryLoadPendingSelfUpdateAsync(cancellationToken) is { } stillPending)
+                    try
+                    {
+                        existingPending = await LoadPendingSelfUpdateAsync(cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "보류 중인 셀프 업데이트 상태를 다시 읽지 못했습니다.");
+                        return Fail(command, "에이전트 업데이트 진행 상태를 다시 읽지 못했습니다.");
+                    }
+                    if (existingPending is not null)
                     {
                         return Fail(command,
-                            $"이전 에이전트 업데이트({stillPending.TargetVersion}) 설치가 아직 진행 중입니다.");
+                            $"이전 에이전트 업데이트({existingPending.TargetVersion}) 설치가 아직 진행 중입니다.");
                     }
                 }
 
@@ -1048,7 +1080,23 @@ public sealed class CommandExecutor
     /// </summary>
     private async Task ResolvePendingSelfUpdateAsync(CancellationToken cancellationToken)
     {
-        var pending = await TryLoadPendingSelfUpdateAsync(cancellationToken);
+        PendingSelfUpdate? pending;
+        try
+        {
+            pending = await LoadPendingSelfUpdateAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 저장소 일시 오류로 상태를 읽지 못해도 pending은 그대로 남는다.
+            // 다음 서비스 시작 시 InitializeAsync가 다시 시도한다.
+            _logger.LogWarning(ex, "보류 중인 셀프 업데이트 상태를 읽지 못해 확인을 건너뜁니다.");
+            return;
+        }
+
         if (pending is null) return;
 
         var running = AgentUpdateInstaller.IsInstallerRunning(pending.InstallerPath);
@@ -1108,24 +1156,27 @@ public sealed class CommandExecutor
     /// </summary>
     private void StartSelfUpdateWatch()
     {
-        if (_selfUpdateWatch is { IsCompleted: false }) return;
-        _selfUpdateWatch = Task.Run(async () =>
+        lock (_selfUpdateWatchLock)
         {
-            while (true)
+            if (_selfUpdateWatch is { IsCompleted: false }) return;
+            _selfUpdateWatch = Task.Run(async () =>
             {
-                try
+                while (true)
                 {
-                    await Task.Delay(SelfUpdateWatchPollInterval, CancellationToken.None);
-                    if (!await CheckPendingSelfUpdateOnceAsync(CancellationToken.None)) return;
+                    try
+                    {
+                        await Task.Delay(SelfUpdateWatchPollInterval, CancellationToken.None);
+                        if (!await CheckPendingSelfUpdateOnceAsync(CancellationToken.None)) return;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 일시적 저장/파일 오류로 루프가 죽으면 서비스 재시작 전까지 결과가
+                        // 확정되지 않는다. 다음 주기에 다시 시도한다.
+                        _logger.LogWarning(ex, "셀프 업데이트 결과 확인 루프 오류, 다시 시도합니다.");
+                    }
                 }
-                catch (Exception ex)
-                {
-                    // 일시적 저장/파일 오류로 루프가 죽으면 서비스 재시작 전까지 결과가
-                    // 확정되지 않는다. 다음 주기에 다시 시도한다.
-                    _logger.LogWarning(ex, "셀프 업데이트 결과 확인 루프 오류, 다시 시도합니다.");
-                }
-            }
-        });
+            });
+        }
     }
 
     /// <summary>

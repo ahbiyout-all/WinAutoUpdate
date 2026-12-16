@@ -113,7 +113,8 @@ public sealed class Audit50Round3InstallerTests
         Assert.Contains(
             "AddJsonFile(UpdateAgentConstants.ConfigFilePath, optional: true, reloadOnChange: true)",
             program);
-        Assert.Contains("new AgentServerConfigStore()", program);
+        Assert.Contains("AddSingleton<AgentServerConfigStore>()", program);
+        Assert.Contains("AddSingleton<LabManagerAutoDiscoveryService>()", program);
     }
 
     [Fact]

@@ -120,6 +120,8 @@ try
     builder.Services.AddSingleton<ServerPolicyProvider>();
     builder.Services.AddSingleton<LabManagerClient>();
     builder.Services.AddSingleton<CommandExecutor>();
+    builder.Services.AddSingleton<AgentServerConfigStore>();
+    builder.Services.AddSingleton<LabManagerAutoDiscoveryService>();
     builder.Services.AddSingleton<IAutoLogonPlatform>(_ => new WinlogonAutoLogonPlatform());
     builder.Services.AddSingleton<AutoLogonService>();
     builder.Services.AddSingleton<PowerScheduleStore>();
@@ -130,6 +132,7 @@ try
         var runner = sp.GetRequiredService<UpdateJobRunner>();
         var overlay = sp.GetRequiredService<OverlayJobProgressSink>();
         var selfUpdateConfirmation = sp.GetRequiredService<SelfUpdateConfirmationService>();
+        var serverConfig = sp.GetRequiredService<AgentServerConfigStore>();
         var trigger = new LocalUpdateTrigger(
             (policy, confirmed, by, ct) => runner.StartAsync(policy, confirmed, by, null, ct),
             sp.GetRequiredService<ServerPolicyProvider>(),
@@ -141,7 +144,7 @@ try
             selfUpdateConfirmation,
             ct => runner.ResumeFromPauseAsync(ct),
             sp.GetRequiredService<AutoLogonService>(),
-            new AgentServerConfigStore(),
+            serverConfig,
             sp.GetRequiredService<IOptionsMonitor<AgentOptions>>());
         return new LocalControlPipeServer((request, ct) =>
         {

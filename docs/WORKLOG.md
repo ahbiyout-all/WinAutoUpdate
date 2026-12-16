@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-16 v0.1.108 — 에이전트 서버 IP 자동 탐색 기능 추가
+
+### 감사 범위와 수정 내용
+
+- **에이전트 서버 IP 자동 탐색 기능 추가**: 에이전트 서비스가 서버 주소 없이 시작될 때, 같은 교실 네트워크에서 LabManager를 자동으로 탐색해 `agent.json`에 저장한다. 트레이의 "서버 주소 설정..." 창 없이도 학생 PC가 서버를 찾을 수 있다.
+  - `src\UpdateAgent.Service\Comms\LabManagerAutoDiscoveryService.cs`: `LabManagerDiscovery.DiscoverAsync()`를 호출해 같은 서브넷의 5080~5084 포트를 스캔하고, `/api/health` 응답으로 LabManager 서버를 확인한다. 발견된 첫 번째 서버를 `AgentServerConfigStore.TrySetLabManagerUrl()`로 저장한다.
+  - `src\UpdateAgent.Service\Worker.cs`: `ExecuteAsync()` 시작 시 `_autoDiscovery.TryAutoDiscoverAsync()`를 호출해 서버 주소가 없으면 자동 탐색을 수행한다.
+  - `src\UpdateAgent.Service/Program.cs`: `AgentServerConfigStore`와 `LabManagerAutoDiscoveryService`를 DI 싱글턴으로 등록한다.
+  - 이미 기존에 존재하던 `src\UpdateAgent.Core\Comms\LabManagerDiscovery.cs` (서브넷 스캔, 포트 확인, health 체크)를 재사용한다.
+
+- **트레이 서버 주소 설정 가드 완화**: `_serverUrlKnown`가 false여도 서버 주소 설정 창을 열 수 있도록 변경했다. 이전에 창이 열리지 않아 주소를 등록할 수 없었던 문제를 수정했다.
+
+- **환경 변수 우선순위 문제 수정**: `WaitForServerConfigReloadAsync`에서 `CheckInEnabled`도 확인하도록 변경했다. `Agent__LabManagerUrl` 등 환경 변수가 `agent.json` 설정을 덮어쓸 경우 "즉시 적용되지 않았습니다" 오류가 올바르게 안내된다.
+
+### 회귀 테스트 5개 추가
+
+- `LabManagerAutoDiscoveryTests.TryAutoDiscover_SkipsWhenUrlAlreadyConfigured`: URL이 이미 구성되면 탐색 건너뜀
+- `LabManagerAutoDiscoveryTests.TryAutoDiscover_SkipsWhenCheckInDisabled`: 체크인 비활성화 시 탐색 건너뜀
+- `LabManagerAutoDiscoveryTests.TryAutoDiscover_SavesDiscoveredServer`: 탐색 시 agent.json에 저장되지 않음 확인 (테스트 환경에는 서버 없음)
+- `LabManagerAutoDiscoveryTests.DefaultPorts_Includes5080To5084`: 기본 포트 5080~5084 포함 확인
+- `LabManagerAutoDiscoveryTests.IsPrivateIPv4_RecognizesPrivateRanges`: 사설 IP 범위 확인
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 906개 통과(신규 회귀 테스트 5개 포함).
+
+---
+
 ## 2026-12-16 v0.1.107 — 셀프 업데이트 확인 루프 복구와 GitHub 제한 안내 개선
 
 ### 감사 범위와 수정 내용

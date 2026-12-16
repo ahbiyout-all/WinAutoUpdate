@@ -444,6 +444,10 @@ public sealed class Audit50Round2CoreTests
             null!, null!, null!, store, new ServerPolicyProvider(store), NullLogger<CommandExecutor>.Instance);
         var sessions = new FakeSessions { Result = UserSessionProbeResult.Failed("WTS 조회 실패") };
         var reboot = new FakeReboot { Probe = RebootPendingProbeResult.Failed("레지스트리 접근 실패") };
+        var autoDiscovery = new LabManagerAutoDiscoveryService(
+            new AgentServerConfigStore(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "agent.json")),
+            StubOptions(new AgentOptions()),
+            NullLogger<LabManagerAutoDiscoveryService>.Instance);
         var worker = new Worker(
             runner,
             new FakeWua(),
@@ -457,6 +461,7 @@ public sealed class Audit50Round2CoreTests
             null!,
             labManager,
             commands,
+            autoDiscovery,
             StubOptions(new AgentOptions()),
             NullLogger<Worker>.Instance);
 

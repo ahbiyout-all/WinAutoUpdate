@@ -447,16 +447,16 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (_disposed || _serverUrlInFlight) return;
 
-        // 현재 주소를 아직 확인하지 못했는데 빈 창을 열면, 저장 시 의도치 않게 서버 연결이 해제된다.
+        // 현재 주소를 아직 확인하지 못했어도 설정 창은 연다. 현재 주소는 빈 값으로 표시되며,
+        // 저장 시 서비스에 새 주소를 전달한다. 서비스가 꺼져 있으면 저장 결과는 실패 메시지로 돌아온다.
         if (!_serverUrlKnown)
         {
             RefreshStatus();
             MessageBox.Show(
-                "서버 주소를 아직 확인하지 못했습니다. 잠시 후 다시 시도하세요.\n서비스가 실행 중인지 확인하세요.",
+                "서버 주소를 아직 확인하지 못했습니다. 현재 주소는 빈 값으로 표시됩니다.\n주소를 입력한 후 저장하면 서비스에 전달됩니다.",
                 _title,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
-            return;
         }
 
         DialogResult answer;
