@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-12-16 v0.1.109 — 로그 기록·작업 내역 제거 기능 추가
+
+### 감사 범위와 수정 내용
+
+- **로그 기록·작업 내역 제거 기능 추가**: 에이전트와 LabManager에서 로그 기록 및 작업 내역을 수동으로 제거할 수 있게 했다.
+  - `src\UpdateAgent.Service\Comms\LocalUpdateTrigger.cs`: `ClearLogs` 로컬 제어 액션 추가. 에이전트 설치 로그(`agent-update-*.log`)와 서비스 로그(`service-*.log`)를 제거한다. `LogTarget`으로 제거 대상을 지정할 수 있다.
+  - `src\UpdateAgent.LabManager/Program.cs`: `POST /api/admin/logs/clear` 엔드포인트 추가. LabManager의 명령(7일)·감사 로그(30일)·작업 이력을 즉시 정리한다.
+  - `src\UpdateAgent.Shared/Models/LocalControlModels.cs`: `ClearLogs` 액션 상수와 `LocalControlRequest.LogTarget` 속성 추가.
+  - `src\UpdateAgent.Tray/TrayApplication.cs`: 트레이 메뉴에 "로그 제거..." 항목 추가. 서비스에 로그 제거를 요청하고 결과를 풍선 메시지로 표시한다.
+  - 기존 자동 정리 기능(1시간 주기, 30일 보존)과 함께 수동 제거 기능을 제공한다.
+
+### 회귀 테스트 4개 추가
+
+- `LogRemovalTests.PruneUpdateLogs_KeepNewestZero_RemovesAllAgentUpdateLogs`: 설치 로그 전체 제거
+- `LogRemovalTests.PruneUpdateLogs_KeepNewestTwo_KeepsLatestTwo`: 최신 2개 보존
+- `LogRemovalTests.CleanupRetentionAsync_ManualCall_RunsWithoutError`: LabManager 수동 정리 실행
+- `LogRemovalTests.LocalControlActions_ClearLogs_IsDefined`: ClearLogs 액션 정의 확인
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 910개 통과(신규 회귀 테스트 4개 포함).
+- `scripts\build-inno.ps1`로 두 설치 파일(0.1.109) 컴파일 성공.
+
+---
+
 ## 2026-12-16 v0.1.108 — 에이전트 서버 IP 자동 탐색 기능 추가
 
 ### 감사 범위와 수정 내용

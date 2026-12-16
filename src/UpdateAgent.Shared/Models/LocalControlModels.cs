@@ -38,6 +38,9 @@ public static class LocalControlActions
     /// <summary>트레이에서 LabManager 서버 주소를 설정한다. 빈 주소는 서버 연결 해제(로컬 전용)를 뜻한다.</summary>
     public const string SetLabManagerUrl = "set-labmanager-url";
 
+    /// <summary>에이전트 설치 로그와 서비스 로그를 제거한다. target이 비어 있으면 모든 로그를 제거한다.</summary>
+    public const string ClearLogs = "clear-logs";
+
     /// <summary>작업 상태를 바꾸지 않는 읽기 전용 요청인지 확인한다(불필요한 즉시 체크인 방지).</summary>
     public static bool IsReadOnly(string action) =>
         string.Equals(action, GetStatus, StringComparison.OrdinalIgnoreCase);
@@ -117,6 +120,9 @@ public sealed record LocalControlRequest
 
     /// <summary>SetLabManagerUrl 요청의 새 LabManager 주소. null/빈 문자열이면 서버 연결 해제(로컬 전용).</summary>
     public string? LabManagerUrl { get; init; }
+
+    /// <summary>ClearLogs 요청의 제거 대상. "agent" 또는 "installer" 또는 비어 있음(모든 로그).</summary>
+    public string? LogTarget { get; init; }
 }
 
 /// <summary>서비스 → 학생용 상태 앱 로컬 제어 응답.</summary>

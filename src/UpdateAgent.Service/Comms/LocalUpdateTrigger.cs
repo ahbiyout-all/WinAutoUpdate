@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.IO;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using UpdateAgent.Core.Maestro;
@@ -6,6 +8,7 @@ using UpdateAgent.Core.Windows;
 using UpdateAgent.Core.Windows.AutoLogon;
 using UpdateAgent.Core.Windows.Update;
 using UpdateAgent.Service.Configuration;
+using UpdateAgent.Shared;
 using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Service.Comms;
@@ -132,6 +135,11 @@ public sealed class LocalUpdateTrigger
         if (string.Equals(request.Action, LocalControlActions.SetLabManagerUrl, StringComparison.OrdinalIgnoreCase))
         {
             return await HandleSetLabManagerUrlAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (string.Equals(request.Action, LocalControlActions.ClearLogs, StringComparison.OrdinalIgnoreCase))
+        {
+            return HandleClearLogs(request);
         }
 
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
@@ -453,6 +461,78 @@ public sealed class LocalUpdateTrigger
                 ? "서버 연결을 해제했습니다. 에이전트는 로컬 전용 모드로 동작합니다."
                 : $"LabManager 서버 주소를 저장했습니다 ({appliedUrl}).",
         };
+    }
+
+    /// <summary>에이전트 설치 로그와 서비스 로그를 제거한다.</summary>
+    private LocalControlResponse HandleClearLogs(LocalControlRequest request)
+    {
+        var target = string.IsNullOrWhiteSpace(request.LogTarget)
+            ? "all"
+            : request.LogTarget.Trim().ToLowerInvariant();
+
+        var removed = 0;
+        var messages = new List<string>();
+
+        // 에이전트 설치 로그 제거 (agent-update-*.log)
+        if (target is "all" or "agent" or "installer")
+        {
+            try
+            {
+                var logDir = UpdateAgentConstants.LogDirectory;
+                removed += AgentUpdateInstaller.PruneUpdateLogs(logDir, keepNewest: 0);
+                messages.Add($"설치 로그 {removed}건");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "에이전트 설치 로그 제거 실패");
+                messages.Add("설치 로그 제거 실패");
+            }
+        }
+
+        // 서비스 로그 제거 (service-*.log)
+        if (target is "all" or "agent" or "service")
+        {
+            try
+            {
+                var logDir = UpdateAgentConstants.LogDirectory;
+                var serviceRemoved = PruneServiceLogs(logDir);
+                removed += serviceRemoved;
+                messages.Add($"서비스 로그 {serviceRemoved}건");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "에이전트 서비스 로그 제거 실패");
+                messages.Add("서비스 로그 제거 실패");
+            }
+        }
+
+        return new LocalControlResponse
+        {
+            Success = true,
+            Message = removed == 0
+                ? "제거할 로그가 없습니다."
+                : $"로그 제거 완료: {string.Join(", ", messages)}",
+        };
+    }
+
+    /// <summary>service-*.log 파일을 모두 제거한다. 설치 로그(agent-update-*.log)는 건드리지 않는다.</summary>
+    private static int PruneServiceLogs(string logDirectory)
+    {
+        if (!Directory.Exists(logDirectory)) return 0;
+        var deleted = 0;
+        foreach (var path in Directory.EnumerateFiles(logDirectory, "service-*.log"))
+        {
+            try
+            {
+                File.Delete(path);
+                deleted++;
+            }
+            catch
+            {
+                // 사용 중인 로그는 다음에 제거한다.
+            }
+        }
+        return deleted;
     }
 
     /// <summary>설정에서 복구 프로그램 확인을 껐고 실제 감지에서도 복구 프로그램이 없을 때만 생략할 수 있다.</summary>

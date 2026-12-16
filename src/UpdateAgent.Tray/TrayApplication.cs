@@ -29,6 +29,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem? _cancelItem;
     private readonly ToolStripMenuItem? _windowsUpdatePauseItem;
     private readonly ToolStripMenuItem? _serverUrlItem;
+    private readonly ToolStripMenuItem? _clearLogsItem;
     private readonly MonitorLaunchPipeServer? _monitorPipe;
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
@@ -74,10 +75,13 @@ internal sealed class TrayApplication : ApplicationContext
             _windowsUpdatePauseItem.Click += (_, _) => _ = ToggleWindowsUpdatePauseAsync();
             _serverUrlItem = new ToolStripMenuItem("서버 주소 설정...");
             _serverUrlItem.Click += (_, _) => OpenServerUrlSetting();
+            _clearLogsItem = new ToolStripMenuItem("로그 제거...");
+            _clearLogsItem.Click += (_, _) => ClearLogs();
             menu.Items.Add(_pauseResumeItem);
             menu.Items.Add(_cancelItem);
             menu.Items.Add(_windowsUpdatePauseItem);
             menu.Items.Add(_serverUrlItem);
+            menu.Items.Add(_clearLogsItem);
         }
 
         if (mode == TrayMode.LabManager)
@@ -520,6 +524,45 @@ internal sealed class TrayApplication : ApplicationContext
         {
             _serverUrlInFlight = false;
             if (_serverUrlItem is not null) _serverUrlItem.Enabled = true;
+            if (!_disposed) RefreshStatus();
+        }
+    }
+
+    /// <summary>서비스에 에이전트 로그 제거를 요청한다.</summary>
+    private async void ClearLogs()
+    {
+        if (_disposed || _controlInFlight) return;
+        _controlInFlight = true;
+        if (_clearLogsItem is not null) _clearLogsItem.Enabled = false;
+        try
+        {
+            var response = await new LocalControlPipeClient().SendAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.ClearLogs,
+                LogTarget = "all",
+            }).ConfigureAwait(true);
+            if (_disposed) return;
+
+            if (response.Success)
+            {
+                _icon.ShowBalloonTip(3000, _title, response.Message, ToolTipIcon.Info);
+            }
+            else
+            {
+                MessageBox.Show(response.Message, _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch
+        {
+            if (!_disposed)
+            {
+                MessageBox.Show("서비스에 연결할 수 없습니다.", _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _controlInFlight = false;
+            if (_clearLogsItem is not null) _clearLogsItem.Enabled = true;
             if (!_disposed) RefreshStatus();
         }
     }

@@ -1559,6 +1559,14 @@ app.MapGet("/api/admin/audit", async (
     CancellationToken cancellationToken) =>
     Results.Ok(await labStore.GetAuditAsync(Math.Clamp(limit ?? 100, 1, 500), cancellationToken)));
 
+app.MapPost("/api/admin/logs/clear", async (
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var removed = await labStore.CleanupRetentionAsync(cancellationToken: cancellationToken);
+    return Results.Ok(new { removed, message = $"명령·감사 로그·작업 이력 {removed}건을 정리했습니다." });
+});
+
 // 명령(7일)과 감사 로그(30일)를 주기적으로 정리한다. 활성 작업 이력은 보존한다.
 using var retentionCts = CancellationTokenSource.CreateLinkedTokenSource(app.Lifetime.ApplicationStopping);
 _ = Task.Run(async () =>
