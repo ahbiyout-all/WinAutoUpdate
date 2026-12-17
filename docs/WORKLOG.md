@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-17 v0.1.111 — 미적용 기능 점검·복구
+
+### 감사 범위와 수정 내용
+
+- **대시보드에 로그 정리 UI가 없던 문제**: v0.1.109에서 `POST /api/admin/logs/clear` API와 트레이의 로그 제거 기능은 추가했지만, LabManager 대시보드에서 이 API를 호출하는 버튼/코드가 없어 웹 화면에서는 사용할 수 없었습니다. 감사 로그 패널에 "로그 정리" 버튼을 추가하고, 확인 창을 거쳐 API를 호출한 뒤 결과를 토스트로 표시하고 목록을 새로 고칩니다.
+- **모니터에 자동 재시도·롤백 정보가 표시되지 않던 문제**: 대시보드 작업 상세(`app.js`)는 `autoRetryCount`·`rolledBackItems`를 표시하지만, 작업 현황 모니터(`monitor.js`)의 활성 작업 목록에는 재부팅 횟수만 표시되어 같은 작업이 화면마다 다르게 보였습니다. 모니터 목록에도 `자동 재시도 N회`, `롤백 재설치 N건`을 표시합니다.
+- **미사용(죽은) 코드 제거**: `LabManagerAutoDiscoveryService.RunOnce`(사용처 없음), `CommandExecutor.TryLoadPendingSelfUpdateAsync`(v0.1.107 수정 후 호출처 없음)를 제거했습니다.
+
+### 회귀 테스트 2개 추가
+
+- `LogRemovalTests.Dashboard_ExposesLogClearButton`: 서버 API·대시보드 버튼·호출 코드 연결 확인.
+- `LogRemovalTests.Monitor_ShowsAutoRetryAndRollback`: 모니터의 재시도·롤백 표시 확인.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 913개 통과.
+
+---
+
 ## 2026-12-17 v0.1.110 — 서버 자동 탐색 범위를 설치 PC의 실제 서브넷으로 제한
 
 ### 감사 범위와 수정 내용

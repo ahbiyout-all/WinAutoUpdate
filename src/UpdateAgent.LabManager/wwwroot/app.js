@@ -903,6 +903,24 @@ function renderJobs() {
   }
 }
 
+async function clearLogs() {
+  if (!confirm(
+    '명령·감사 로그와 오래된 작업 이력을 지금 정리할까요?\n' +
+    '보존 기간(명령 7일, 감사 로그 30일)이 지난 기록만 삭제되며, 진행 중 작업은 유지됩니다.')) return;
+  const button = $('#audit-clear-button');
+  if (button) button.disabled = true;
+  try {
+    const result = await api('/api/admin/logs/clear', { method: 'POST' });
+    setError('');
+    toast(result?.message || '로그를 정리했습니다.', 'success');
+    await refresh();
+  } catch (error) {
+    setError(`로그 정리 오류: ${error.message}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 function renderAudit() {
   const host = $('#audit-list');
   host.innerHTML = '';
@@ -2170,6 +2188,7 @@ function setupUpdateDialog() {
 
 function wireEvents() {
   $('#refresh-button').addEventListener('click', () => refresh());
+  $('#audit-clear-button').addEventListener('click', clearLogs);
   window.addEventListener('popstate', () => {
     applyDashboardFilters(readDashboardFilters(location.search), { writeUrl: false });
   });

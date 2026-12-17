@@ -1023,23 +1023,6 @@ public sealed class CommandExecutor
         return string.IsNullOrWhiteSpace(pending?.CommandId) ? null : pending;
     }
 
-    private async Task<PendingSelfUpdate?> TryLoadPendingSelfUpdateAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await LoadPendingSelfUpdateAsync(cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "에이전트 업데이트 진행 상태를 읽지 못했습니다.");
-            return null;
-        }
-    }
-
     private async Task<bool> TrySavePendingSelfUpdateAsync(
         PendingSelfUpdate pending, CancellationToken cancellationToken)
     {

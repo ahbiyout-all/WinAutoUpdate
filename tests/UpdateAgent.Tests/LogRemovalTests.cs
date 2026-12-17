@@ -106,6 +106,44 @@ public sealed class LogRemovalTests
         Assert.Equal("clear-logs", LocalControlActions.ClearLogs);
     }
 
+    [Fact]
+    public void Dashboard_ExposesLogClearButton()
+    {
+        var index = ReadRepoFile("src/UpdateAgent.LabManager/wwwroot/index.html");
+        var app = ReadRepoFile("src/UpdateAgent.LabManager/wwwroot/app.js");
+        var program = ReadRepoFile("src/UpdateAgent.LabManager/Program.cs");
+
+        // 서버 API·대시보드 버튼·호출 코드가 모두 연결되어 있어야 한다.
+        Assert.Contains("/api/admin/logs/clear", program);
+        Assert.Contains("id=\"audit-clear-button\"", index);
+        Assert.Contains("api('/api/admin/logs/clear', { method: 'POST' })", app);
+        Assert.Contains("$('#audit-clear-button').addEventListener('click', clearLogs)", app);
+    }
+
+    [Fact]
+    public void Monitor_ShowsAutoRetryAndRollback()
+    {
+        var monitor = ReadRepoFile("src/UpdateAgent.LabManager/wwwroot/monitor.js");
+
+        Assert.Contains("job.autoRetryCount", monitor);
+        Assert.Contains("job.rolledBackItems", monitor);
+    }
+
+    private static string ReadRepoFile(string relativePath)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Directory.Build.props")))
+            {
+                return File.ReadAllText(Path.Combine(
+                    dir.FullName, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+            }
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("Repository root not found.");
+    }
+
     private static string NewTempDirectory()
     {
         var path = Path.Combine(

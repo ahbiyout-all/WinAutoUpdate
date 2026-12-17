@@ -516,6 +516,11 @@ function renderActiveJobs(jobs) {
     const reboots = job.rebootCount === null || job.rebootCount === undefined ||
       job.maxRebootCount === null || job.maxRebootCount === undefined
       ? ABSENT : `${job.rebootCount}/${job.maxRebootCount}`;
+    // 대시보드 상세와 같은 정보를 모니터에서도 보여 준다.
+    const retryInfo = [
+      Number(job.autoRetryCount) > 0 ? `자동 재시도 ${job.autoRetryCount}회` : '',
+      Number(job.rolledBackItems) > 0 ? `롤백 재설치 ${job.rolledBackItems}건` : '',
+    ].filter(Boolean).join(' · ');
     const tr = el('tr');
     tr.innerHTML = `
       <td>
@@ -532,6 +537,7 @@ function renderActiveJobs(jobs) {
       </td>
       <td>
         ${escapeHtml(reboots)}
+        ${retryInfo ? `<div class="muted small">${escapeHtml(retryInfo)}</div>` : ''}
         <div>${attention}</div>
       </td>
       <td>

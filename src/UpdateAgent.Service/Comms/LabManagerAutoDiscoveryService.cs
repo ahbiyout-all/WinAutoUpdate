@@ -16,9 +16,6 @@ public sealed class LabManagerAutoDiscoveryService
     private readonly IOptionsMonitor<AgentOptions> _optionsMonitor;
     private readonly ILogger<LabManagerAutoDiscoveryService> _logger;
 
-    /// <summary>자동 탐색을 한 번만 수행할지 여부.</summary>
-    public bool RunOnce { get; set; } = true;
-
     public LabManagerAutoDiscoveryService(
         AgentServerConfigStore serverConfig,
         IOptionsMonitor<AgentOptions> optionsMonitor,
