@@ -106,6 +106,81 @@ public sealed class LogRemovalTests
         Assert.Equal("clear-logs", LocalControlActions.ClearLogs);
     }
 
+    [Theory]
+    [InlineData("installer", true, false)]
+    [InlineData("service", false, true)]
+    [InlineData("all", true, true)]
+    [InlineData(null, true, true)]
+    public async Task ClearLogs_RemovesRequestedTargets(
+        string? target, bool installerRemoved, bool serviceRemoved)
+    {
+        var directory = NewTempDirectory();
+        var logDirectory = Path.Combine(directory, "logs");
+        Directory.CreateDirectory(logDirectory);
+        var installerLog = Path.Combine(logDirectory, "agent-update-0.1.112.log");
+        var serviceLog = Path.Combine(logDirectory, "service-20261217.log");
+        await File.WriteAllTextAsync(installerLog, "installer");
+        await File.WriteAllTextAsync(serviceLog, "service");
+
+        var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+        await store.InitializeAsync();
+        try
+        {
+            var trigger = NewTrigger(store, logDirectory);
+            var response = await trigger.HandleAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.ClearLogs,
+                LogTarget = target,
+            });
+
+            Assert.True(response.Success);
+            Assert.Equal(!installerRemoved, File.Exists(installerLog));
+            Assert.Equal(!serviceRemoved, File.Exists(serviceLog));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ClearLogs_NoLogs_ReportsNothingToRemove()
+    {
+        var directory = NewTempDirectory();
+        var logDirectory = Path.Combine(directory, "logs");
+        Directory.CreateDirectory(logDirectory);
+        var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+        await store.InitializeAsync();
+        try
+        {
+            var trigger = NewTrigger(store, logDirectory);
+            var response = await trigger.HandleAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.ClearLogs,
+                LogTarget = "all",
+            });
+
+            Assert.True(response.Success);
+            Assert.Contains("제거할 로그가 없습니다", response.Message);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static LocalUpdateTrigger NewTrigger(IJobStore store, string logDirectory) =>
+        new(
+            (policy, confirmed, by, cancellationToken) =>
+                throw new InvalidOperationException("로그 제거 테스트에서는 작업을 시작하지 않는다."),
+            new ServerPolicyProvider(store),
+            NullLogger<LocalUpdateTrigger>.Instance)
+        {
+            LogDirectory = logDirectory,
+        };
+
     [Fact]
     public void Dashboard_ExposesLogClearButton()
     {

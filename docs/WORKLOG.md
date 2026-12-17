@@ -5,6 +5,27 @@
 
 ---
 
+## 2026-12-17 v0.1.113 — 로그 제거 단위 테스트 보강과 메시지 카운트 수정
+
+### 감사 범위와 수정 내용
+
+- **로그 제거 메시지 카운트 오류**: `LocalUpdateTrigger.HandleClearLogs`가 설치 로그 제거 메시지에 누적값(`removed`)을 출력해, 서비스 로그까지 제거된 뒤에는 설치 로그 수치가 실제와 달랐습니다. 단계별 개수(`installerRemoved`)를 출력하도록 수정했습니다.
+- **로그 디렉터리 테스트 가능성**: `UpdateAgentConstants.LogDirectory` 정적 경로에 직접 접근하던 것을 `LocalUpdateTrigger.LogDirectory`(internal, 테스트에서 주입)로 바꿔 실제 `%ProgramData%`를 건드리지 않고 검증할 수 있게 했습니다.
+
+### 테스트 시나리오 7개 추가
+
+- `ClearLogs_RemovesRequestedTargets` (이론 4케이스): 대상별 `installer`/`service`/`all`/기본값에서 해당 로그만 제거되는지 확인.
+- `ClearLogs_NoLogs_ReportsNothingToRemove`: 빈 폴더에서 성공 + "제거할 로그가 없습니다."
+- `Resolve_VersionMatchWinsOverInstallerRunning`: 설치 프로그램 실행 중이어도 버전 일치 시 성공 확정.
+- `PruneInstallers_RemovesStalePartFiles`: 잔여 `.part` 파일이 정리되고 최신 2개는 보존.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 920개 통과.
+
+---
+
 ## 2026-12-17 v0.1.112 — 셀프 업데이트 watch 테스트 불안정(CI 실패) 수정
 
 ### 감사 범위와 수정 내용

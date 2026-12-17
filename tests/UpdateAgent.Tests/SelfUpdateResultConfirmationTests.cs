@@ -40,6 +40,47 @@ public sealed class SelfUpdateResultConfirmationTests
     }
 
     [Fact]
+    public void Resolve_VersionMatchWinsOverInstallerRunning()
+    {
+        // 설치 프로그램이 아직 실행 중이어도 버전이 대상과 같으면 성공으로 확정한다.
+        var pending = Pending("0.1.100", attempts: 1);
+
+        var outcome = SelfUpdateResolver.Resolve(
+            "0.1.100", pending, installerRunning: true, UtcClock.Now, out _);
+
+        Assert.Equal(SelfUpdateOutcome.Succeeded, outcome);
+    }
+
+    [Fact]
+    public void PruneInstallers_RemovesStalePartFiles()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var baseTime = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+            var newest = Path.Combine(directory, "UpdateAgent.Agent-Setup-0.1.2-x64.exe");
+            var second = Path.Combine(directory, "UpdateAgent.Agent-Setup-0.1.1-x64.exe");
+            var stalePart = Path.Combine(directory, "UpdateAgent.Agent-Setup-0.1.0-x64.exe.part");
+            foreach (var (path, minutes) in new[] { (newest, 3), (second, 2), (stalePart, 1) })
+            {
+                File.WriteAllText(path, "x");
+                File.SetLastWriteTimeUtc(path, baseTime.AddMinutes(minutes));
+            }
+
+            var deleted = AgentUpdateInstaller.PruneInstallers(directory, keepPath: null, keepNewest: 2);
+
+            Assert.Equal(1, deleted);
+            Assert.False(File.Exists(stalePart));
+            Assert.True(File.Exists(newest));
+            Assert.True(File.Exists(second));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Resolve_WaitsWhileInstallerIsRunning()
     {
         var pending = Pending("0.2.0", attempts: 1);

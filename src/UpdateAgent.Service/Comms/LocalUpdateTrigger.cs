@@ -55,6 +55,9 @@ public sealed class LocalUpdateTrigger
     private readonly IOptionsMonitor<AgentOptions>? _optionsMonitor;
     private readonly ILogger<LocalUpdateTrigger> _logger;
 
+    /// <summary>로그 제거 대상 폴더. 테스트에서 임시 폴더로 바꾼다.</summary>
+    internal string LogDirectory { get; set; } = UpdateAgentConstants.LogDirectory;
+
     public LocalUpdateTrigger(
         StartJobDelegate startJob,
         ServerPolicyProvider policies,
@@ -478,9 +481,9 @@ public sealed class LocalUpdateTrigger
         {
             try
             {
-                var logDir = UpdateAgentConstants.LogDirectory;
-                removed += AgentUpdateInstaller.PruneUpdateLogs(logDir, keepNewest: 0);
-                messages.Add($"설치 로그 {removed}건");
+                var installerRemoved = AgentUpdateInstaller.PruneUpdateLogs(LogDirectory, keepNewest: 0);
+                removed += installerRemoved;
+                messages.Add($"설치 로그 {installerRemoved}건");
             }
             catch (Exception ex)
             {
@@ -494,8 +497,7 @@ public sealed class LocalUpdateTrigger
         {
             try
             {
-                var logDir = UpdateAgentConstants.LogDirectory;
-                var serviceRemoved = PruneServiceLogs(logDir);
+                var serviceRemoved = PruneServiceLogs(LogDirectory);
                 removed += serviceRemoved;
                 messages.Add($"서비스 로그 {serviceRemoved}건");
             }
