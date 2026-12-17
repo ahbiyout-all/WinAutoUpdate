@@ -221,6 +221,35 @@ select.text-input { appearance: auto; }
 }
 .progress.mini { height: 4px; min-width: 70px; }
 
+/* 진행 중 작업 표시: 점멸 점 + 흐르는 진행 바 */
+.work-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #60a5fa;
+  vertical-align: middle;
+  animation: work-pulse 1.2s ease-in-out infinite;
+}
+.progress.working > div {
+  background-image: linear-gradient(
+    90deg, #2563eb 0%, #60a5fa 40%, #93c5fd 50%, #60a5fa 60%, #2563eb 100%);
+  background-size: 200% 100%;
+  animation: progress-flow 1.6s linear infinite;
+}
+@keyframes work-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.75); }
+}
+@keyframes progress-flow {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-dot, .progress.working > div { animation: none; }
+}
+
 .btn {
   border: 1px solid var(--border);
   background: var(--panel-2);

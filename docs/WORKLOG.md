@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-17 v0.1.115 — 진행 중 작업 애니메이션 추가
+
+### 감사 범위와 수정 내용
+
+- **작업 진행 중 애니메이션**: 정지된 진행 바와 상태 칩만으로는 작업이 실제로 돌고 있는지 한눈에 알기 어려웠습니다.
+  - `styles.css`: 진행 중 작업용 `.work-dot`(점멸 점)과 `.progress.working > div`(흐르는 그라데이션) 애니메이션(`work-pulse`, `progress-flow`)을 추가했습니다.
+  - `app.js`: 업데이트 작업 목록과 작업 상세에서 활성(비종료) 작업에만 점멸 점과 흐르는 진행 바를 적용합니다.
+  - `monitor.js`: 활성 작업 목록과 "작업 중" 에이전트 행의 진행 바에도 같은 애니메이션을 적용합니다.
+  - 접근성: `prefers-reduced-motion: reduce`에서는 애니메이션을 끕니다.
+
+### 회귀 테스트 3개 추가
+
+- `JobsAnimationTests.Styles_DefineWorkingAnimationsWithReducedMotionFallback`: 키프레임·클래스·감소 모션 대체 규칙 확인.
+- `JobsAnimationTests.Dashboard_UsesWorkingAnimationForActiveJobs`: 대시보드가 활성 작업에만 적용하는지 확인.
+- `JobsAnimationTests.Monitor_UsesWorkingAnimationForActiveJobs`: 모니터의 진행 바·작업 중 표시 확인.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 925개 통과.
+
+---
+
 ## 2026-12-17 v0.1.114 — 로그 정리/작업 정리 분리와 즉시 삭제 동작
 
 ### 감사 범위와 수정 내용

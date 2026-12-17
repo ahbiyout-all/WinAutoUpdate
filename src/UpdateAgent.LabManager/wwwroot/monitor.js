@@ -246,9 +246,9 @@ function matchesStateFilter(record, kind) {
   return true;
 }
 
-function progressBar(percent) {
+function progressBar(percent, working = false) {
   const value = Math.max(0, Math.min(100, percent || 0));
-  return `<div class="progress"><div style="width:${value}%"></div></div>`;
+  return `<div class="progress${working ? ' working' : ''}"><div style="width:${value}%"></div></div>`;
 }
 
 function setConnectionState(kind, text) {
@@ -528,11 +528,11 @@ function renderActiveJobs(jobs) {
         <div class="muted small mono">${escapeHtml(valueText(job.jobId))}</div>
       </td>
       <td>
-        ${chip(label, tone)} ${dryRun}
+        ${chip(label, tone)}<span class="work-dot" title="작업 진행 중"></span> ${dryRun}
         <div class="muted small">${escapeHtml(valueText(job.phase))}</div>
       </td>
       <td>
-        ${progressBar(job.progressPercent)}
+        ${progressBar(job.progressPercent, true)}
         <div class="muted small">${escapeHtml(percentText)} · ${escapeHtml(items)}</div>
       </td>
       <td>
@@ -580,7 +580,7 @@ function renderAgents(agents) {
     const current = hasJob === UNKNOWN
       ? chip(UNKNOWN, 'gray')
       : hasJob
-        ? `${chip('작업 중', 'blue')} ${progressBar(agent.progressPercent)}
+        ? `${chip('작업 중', 'blue')}<span class="work-dot" title="작업 진행 중"></span> ${progressBar(agent.progressPercent, true)}
            <div class="muted small">${escapeHtml(valueText(agent.phase))}</div>
            <div class="muted small">${escapeHtml(updateCounts)}</div>`
         : `<span class="muted">${ABSENT}</span>`;
