@@ -155,6 +155,9 @@ public sealed class ServiceAndTrayTests
         Assert.Contains("같은 교실 서버 자동 찾기", form);
         Assert.Contains("LabManagerDiscovery.DiscoverAsync(", form);
         Assert.Contains("Shown += async", form);
+        // 가상 어댑터 검색은 옵션이며 기본값은 꺼짐이어야 한다(스캔 범위를 실제 서브넷으로 유지).
+        Assert.Contains("includeVirtualAdapters: _includeVirtualCheck.Checked", form);
+        Assert.Contains("Checked = false", form);
     }
 
     [Fact]

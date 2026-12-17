@@ -61,12 +61,17 @@ public static class LabManagerDiscovery
     public static IReadOnlyList<int> DefaultPorts { get; } =
         LabManagerPortPresets.All.Select(preset => preset.Port).ToArray();
 
-    /// <summary>로컬 IPv4 서브넷을 검색해 LabManager 후보를 반환한다.</summary>
+    /// <summary>
+    /// 로컬 IPv4 서브넷을 검색해 LabManager 후보를 반환한다.
+    /// 기본값은 설치된 컴퓨터가 실제로 통신하는 인터페이스(기본 게이트웨이 보유)만 검색하며,
+    /// includeVirtualAdapters=true면 게이트웨이 없는 가상 어댑터 서브넷도 함께 검색한다.
+    /// </summary>
     public static async Task<LabManagerDiscoveryResult> DiscoverAsync(
         int? preferredPort = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool includeVirtualAdapters = false)
     {
-        var subnets = GetLocalSubnets();
+        var subnets = GetLocalSubnets(includeVirtualAdapters);
         var addresses = BuildScanAddresses(
             subnets,
             MaxHostsPerSubnet,
@@ -210,10 +215,12 @@ public static class LabManagerDiscovery
     }
 
     /// <summary>
-    /// 로컬 IPv4 서브넷 목록. 게이트웨이가 있는 실제 랜 어댑터를 먼저 검색하고,
-    /// 루프백/터널/APIPA/너무 큰 서브넷은 제외한다.
+    /// 로컬 IPv4 서브넷 목록. 기본적으로 기본 게이트웨이가 있는 실제 랜 어댑터만 포함해
+    /// 가상 어댑터(VMware/Hyper-V/VirtualBox 등)의 서브넷이 스캔 범위를 부풀리지 않게 한다.
+    /// includeVirtualAdapters=true면 게이트웨이 없는 서브넷도 포함한다(격리 교실망·가상 랩 등).
+    /// 루프백/터널/APIPA/너무 큰 서브넷은 항상 제외한다.
     /// </summary>
-    internal static IReadOnlyList<DiscoverySubnet> GetLocalSubnets()
+    internal static IReadOnlyList<DiscoverySubnet> GetLocalSubnets(bool includeVirtualAdapters = false)
     {
         var subnets = new List<(DiscoverySubnet Subnet, bool HasGateway)>();
         try
@@ -242,6 +249,9 @@ public static class LabManagerDiscovery
                     address.AddressFamily == AddressFamily.InterNetwork &&
                     !address.Equals(IPAddress.Any));
 
+                // 기본값: 실제 통신 인터페이스(게이트웨이 보유)만. 가상 어댑터는 옵션으로만 포함한다.
+                if (!ShouldIncludeSubnet(hasGateway, includeVirtualAdapters)) continue;
+
                 foreach (var unicast in properties.UnicastAddresses)
                 {
                     var address = unicast.Address;
@@ -259,8 +269,7 @@ public static class LabManagerDiscovery
             return [];
         }
 
-        // 인터넷 게이트웨이가 있는 실제 랜 어댑터를 먼저 검색하되, 게이트웨이가 없는
-        // 격리 교실망(고정 IP 스위치)도 놓치지 않도록 모든 사설 서브넷을 대상에 남긴다.
+        // 실제 랜 어댑터를 먼저 검색하고, 같은 서브넷은 한 번만 대상으로 한다.
         return subnets
             .OrderByDescending(entry => entry.HasGateway)
             .ThenBy(entry => entry.Subnet.PrefixLength)
@@ -269,6 +278,13 @@ public static class LabManagerDiscovery
             .DistinctBy(subnet => (subnet.Address, subnet.PrefixLength))
             .ToArray();
     }
+
+    /// <summary>
+    /// 스캔 대상 서브넷 포함 규칙. 기본(옵션 꺼짐)은 기본 게이트웨이가 있는 실제 인터페이스만
+    /// 포함하고, 가상 어댑터 서브넷은 사용자가 옵션을 켰을 때만 포함한다.
+    /// </summary>
+    internal static bool ShouldIncludeSubnet(bool hasGateway, bool includeVirtualAdapters) =>
+        hasGateway || includeVirtualAdapters;
 
     /// <summary>자동 검색은 사설 IPv4 대역만 확인한다(공용 인터넷 스캔 방지).</summary>
     internal static bool IsPrivateIPv4(IPAddress address)

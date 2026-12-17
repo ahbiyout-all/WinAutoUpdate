@@ -5,6 +5,27 @@
 
 ---
 
+## 2026-12-17 v0.1.110 — 서버 자동 탐색 범위를 설치 PC의 실제 서브넷으로 제한
+
+### 감사 범위와 수정 내용
+
+- **자동 탐색이 가상 어댑터까지 스캔하던 문제**: `/24` 네트워크인데 506개 주소를 확인한다는 보고를 받았습니다. `LabManagerDiscovery.GetLocalSubnets()`가 활성 상태인 모든 사설 IPv4 서브넷(VMware/Hyper-V/VirtualBox 등 가상 어댑터 포함)을 스캔 대상에 넣어, 실제 교실망 `/24`(약 253개)와 가상 어댑터 `/24`(약 253개)가 합쳐진 값이었습니다.
+  - 기본값을 **기본 게이트웨이가 있는 인터페이스(설치된 컴퓨터가 실제로 통신하는 서브넷)만 스캔**하도록 변경했습니다.
+  - 가상 어댑터 서브넷 검색은 `includeVirtualAdapters` 옵션으로 제공하며, 트레이 서버 주소 설정 창의 "가상 네트워크 어댑터 서브넷도 검색" 체크박스로 선택합니다. **기본값은 체크 해제**입니다.
+  - 판정 규칙은 `LabManagerDiscovery.ShouldIncludeSubnet(hasGateway, includeVirtualAdapters)`로 분리해 테스트합니다.
+
+### 회귀 테스트 1개 추가
+
+- `LabManagerAutoDiscoveryTests.ShouldIncludeSubnet_ExcludesVirtualAdaptersByDefault`: 기본은 게이트웨이 있는 서브넷만 포함, 옵션 켜짐 시 게이트웨이 없는 서브넷도 포함.
+- `ServiceAndTrayTests.AgentTray_CanSetServerUrlLater`: 설정 창이 옵션을 전달하고 체크박스 기본값이 꺼짐인지 확인.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 911개 통과.
+
+---
+
 ## 2026-12-16 v0.1.109 — 로그 기록·작업 내역 제거 기능 추가
 
 ### 감사 범위와 수정 내용

@@ -113,6 +113,17 @@ public sealed class LabManagerAutoDiscoveryTests
     }
 
     [Fact]
+    public void ShouldIncludeSubnet_ExcludesVirtualAdaptersByDefault()
+    {
+        // 기본: 게이트웨이가 있는 실제 인터페이스만 포함.
+        Assert.True(LabManagerDiscovery.ShouldIncludeSubnet(hasGateway: true, includeVirtualAdapters: false));
+        Assert.False(LabManagerDiscovery.ShouldIncludeSubnet(hasGateway: false, includeVirtualAdapters: false));
+        // 옵션 켜짐: 가상 어댑터(게이트웨이 없음)도 포함.
+        Assert.True(LabManagerDiscovery.ShouldIncludeSubnet(hasGateway: false, includeVirtualAdapters: true));
+        Assert.True(LabManagerDiscovery.ShouldIncludeSubnet(hasGateway: true, includeVirtualAdapters: true));
+    }
+
+    [Fact]
     public void IsPrivateIPv4_RecognizesPrivateRanges()
     {
         Assert.True(LabManagerDiscovery.IsPrivateIPv4(System.Net.IPAddress.Parse("10.0.0.1")));

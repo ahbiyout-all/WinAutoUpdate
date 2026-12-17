@@ -13,6 +13,7 @@ internal sealed class ServerUrlSettingForm : Form
 {
     private readonly TextBox _urlTextBox;
     private readonly Button _discoverButton;
+    private readonly CheckBox _includeVirtualCheck;
     private readonly Label _candidateLabel;
     private readonly ComboBox _candidateBox;
     private readonly Label _statusLabel;
@@ -28,7 +29,7 @@ internal sealed class ServerUrlSettingForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
         TopMost = true;
-        ClientSize = new Size(520, 312);
+        ClientSize = new Size(520, 336);
         Font = new Font("Malgun Gothic", 10F);
 
         var title = new Label
@@ -99,11 +100,21 @@ internal sealed class ServerUrlSettingForm : Form
         };
         Controls.Add(_statusLabel);
 
+        // 기본은 끔: 설치된 컴퓨터가 실제로 통신하는 인터페이스만 검색한다.
+        // VMware/Hyper-V 같은 가상 어댑터는 스캔 범위를 불필요하게 늘린다.
+        _includeVirtualCheck = new CheckBox
+        {
+            Text = "가상 네트워크 어댑터 서브넷도 검색",
+            Bounds = new Rectangle(16, 252, 488, 22),
+            Checked = false,
+        };
+        Controls.Add(_includeVirtualCheck);
+
         var cancelButton = new Button
         {
             Text = "취소",
             DialogResult = DialogResult.Cancel,
-            Bounds = new Rectangle(268, 264, 110, 34),
+            Bounds = new Rectangle(268, 288, 110, 34),
         };
         Controls.Add(cancelButton);
 
@@ -111,7 +122,7 @@ internal sealed class ServerUrlSettingForm : Form
         {
             Text = "저장",
             DialogResult = DialogResult.OK,
-            Bounds = new Rectangle(388, 264, 116, 34),
+            Bounds = new Rectangle(388, 288, 116, 34),
         };
         Controls.Add(saveButton);
         AcceptButton = saveButton;
@@ -155,7 +166,8 @@ internal sealed class ServerUrlSettingForm : Form
         {
             var result = await LabManagerDiscovery.DiscoverAsync(
                 TryReadConfiguredPort(_urlTextBox.Text),
-                cts.Token);
+                cts.Token,
+                includeVirtualAdapters: _includeVirtualCheck.Checked);
             if (_disposed || cts.IsCancellationRequested) return;
             ApplyResult(result);
         }
