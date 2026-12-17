@@ -2852,6 +2852,109 @@ public sealed class LabStore
     }
 
     /// <summary>
+    /// 감사 로그와 작업 전환 이력을 지금 모두 지운다. 보존 기간을 기다리지 않는 수동 정리이며,
+    /// 진행 중 작업의 요약(jobs)은 지우지 않는다. 대시보드의 "로그 정리" 버튼이 호출한다.
+    /// </summary>
+    /// <returns>삭제한 행 수.</returns>
+    public async Task<int> ClearLogsAsync(CancellationToken cancellationToken = default)
+    {
+        int removed;
+        await using (var connection = await OpenAsync(cancellationToken))
+        {
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = """
+                    DELETE FROM audit;
+                    DELETE FROM job_transitions;
+                    """;
+                removed = await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await TryReclaimSpaceAsync(connection, cancellationToken);
+        }
+
+        // 정리 사실 자체는 남긴다(지운 직후 화면이 비어 보이지 않게).
+        await AddAuditAsync(
+            "teacher", "logs-cleared", "all",
+            $"감사 로그·작업 전환 이력 수동 정리({removed}건)", cancellationToken);
+        return removed;
+    }
+
+    /// <summary>
+    /// 종료된 작업(완료/실패/취소)의 이력과 자식 행(전환·Maestro·롤아웃)을 지금 모두 지운다.
+    /// 진행 중 작업은 유지한다. 대시보드의 "업데이트 작업 정리" 버튼이 호출한다.
+    /// </summary>
+    /// <returns>삭제한 행 수.</returns>
+    public async Task<int> ClearTerminalJobsAsync(CancellationToken cancellationToken = default)
+    {
+        var removed = 0;
+        await using (var connection = await OpenAsync(cancellationToken))
+        {
+            await using (var begin = connection.CreateCommand())
+            {
+                begin.CommandText = "BEGIN IMMEDIATE;";
+                await begin.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            try
+            {
+                await using (var prepare = connection.CreateCommand())
+                {
+                    prepare.CommandText = """
+                        CREATE TEMP TABLE clear_jobs(job_id TEXT PRIMARY KEY);
+                        INSERT INTO clear_jobs
+                        SELECT job_id FROM jobs WHERE state IN ($completed, $failed, $cancelled);
+                        """;
+                    prepare.Parameters.AddWithValue("$completed", (int)UpdateJobState.Completed);
+                    prepare.Parameters.AddWithValue("$failed", (int)UpdateJobState.Failed);
+                    prepare.Parameters.AddWithValue("$cancelled", (int)UpdateJobState.Cancelled);
+                    await prepare.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                foreach (var table in new[] { "job_transitions", "maestro", "job_rollout", "jobs" })
+                {
+                    await using var delete = connection.CreateCommand();
+                    delete.CommandText =
+                        $"DELETE FROM {table} WHERE job_id IN (SELECT job_id FROM clear_jobs);";
+                    removed += await delete.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                await using (var drop = connection.CreateCommand())
+                {
+                    drop.CommandText = "DROP TABLE clear_jobs;";
+                    await drop.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                await using var commit = connection.CreateCommand();
+                commit.CommandText = "COMMIT;";
+                await commit.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch
+            {
+                try
+                {
+                    await using var rollback = connection.CreateCommand();
+                    rollback.CommandText = "ROLLBACK;";
+                    await rollback.ExecuteNonQueryAsync(CancellationToken.None);
+                }
+                catch
+                {
+                    // 이미 커밋됐거나 트랜잭션이 없을 때의 롤백 실패는 무시한다.
+                }
+
+                throw;
+            }
+
+            await TryReclaimSpaceAsync(connection, cancellationToken);
+        }
+
+        await AddAuditAsync(
+            "teacher", "jobs-cleared", "all",
+            $"종료 작업 이력 수동 정리({removed}건)", cancellationToken);
+        return removed;
+    }
+
+    /// <summary>
     /// 여유 페이지가 전체의 1/4 이상일 때 VACUUM으로 파일 크기를 회수한다.
     /// 다른 프로세스(트레이/데스크톱)가 DB를 사용 중이면 실패할 수 있으므로 다음 정리에서 다시 시도한다.
     /// </summary>

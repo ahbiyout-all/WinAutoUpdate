@@ -905,8 +905,8 @@ function renderJobs() {
 
 async function clearLogs() {
   if (!confirm(
-    '명령·감사 로그와 오래된 작업 이력을 지금 정리할까요?\n' +
-    '보존 기간(명령 7일, 감사 로그 30일)이 지난 기록만 삭제되며, 진행 중 작업은 유지됩니다.')) return;
+    '감사 로그와 작업 전환 이력을 지금 모두 지울까요?\n' +
+    '이 작업은 되돌릴 수 없습니다. 진행 중 작업의 상태는 유지됩니다.')) return;
   const button = $('#audit-clear-button');
   if (button) button.disabled = true;
   try {
@@ -916,6 +916,24 @@ async function clearLogs() {
     await refresh();
   } catch (error) {
     setError(`로그 정리 오류: ${error.message}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function clearJobHistory() {
+  if (!confirm(
+    '완료·실패·취소된 업데이트 작업 이력을 모두 지울까요?\n' +
+    '진행 중 작업은 유지됩니다. 이 작업은 되돌릴 수 없습니다.')) return;
+  const button = $('#jobs-clear-button');
+  if (button) button.disabled = true;
+  try {
+    const result = await api('/api/admin/jobs/clear', { method: 'POST' });
+    setError('');
+    toast(result?.message || '작업 이력을 정리했습니다.', 'success');
+    await refresh();
+  } catch (error) {
+    setError(`작업 이력 정리 오류: ${error.message}`);
   } finally {
     if (button) button.disabled = false;
   }
@@ -2189,6 +2207,7 @@ function setupUpdateDialog() {
 function wireEvents() {
   $('#refresh-button').addEventListener('click', () => refresh());
   $('#audit-clear-button').addEventListener('click', clearLogs);
+  $('#jobs-clear-button').addEventListener('click', clearJobHistory);
   window.addEventListener('popstate', () => {
     applyDashboardFilters(readDashboardFilters(location.search), { writeUrl: false });
   });

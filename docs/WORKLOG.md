@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-17 v0.1.114 — 로그 정리/작업 정리 분리와 즉시 삭제 동작
+
+### 감사 범위와 수정 내용
+
+- **"정리 후 새로고침 해도 정리 안됨"**: 기존 "로그 정리" 버튼은 `CleanupRetentionAsync`(명령 7일·감사 30일 초과분만 삭제)를 호출해 최근 데이터는 그대로 남았습니다. 사용자가 기대하는 즉시 정리로 바꿨습니다.
+  - `LabStore.ClearLogsAsync`: 감사 로그와 작업 전환 이력을 지금 모두 삭제하고, 정리 사실 1건만 감사 로그에 남긴 뒤 공간을 회수합니다.
+  - `LabStore.ClearTerminalJobsAsync`: 완료·실패·취소된 작업과 자식 행(전환·Maestro·롤아웃)을 트랜잭션으로 모두 삭제합니다. 진행 중 작업은 유지합니다.
+- **버튼 2개로 분리**: 대시보드의 업데이트 작업 패널에 "업데이트 작업 정리", 감사 로그 패널에 "로그 정리" 버튼을 각각 배치했습니다.
+  - `POST /api/admin/logs/clear` → 감사 로그·전환 이력 정리
+  - `POST /api/admin/jobs/clear` → 종료된 작업 이력 정리
+  - 두 동작 모두 확인 창을 거치며, 완료 후 목록을 즉시 새로 고칩니다.
+
+### 회귀 테스트 2개 추가·1개 갱신
+
+- `LogRemovalTests.ClearLogsAsync_RemovesAuditAndKeepsClearRecord`: 감사 로그 전체 삭제 후 정리 기록 1건만 남음.
+- `LogRemovalTests.ClearTerminalJobsAsync_RemovesTerminalJobsAndKeepsActive`: 종료 작업은 삭제되고 진행 중 작업은 유지.
+- `LogRemovalTests.Dashboard_ExposesSeparateLogAndJobClearButtons`: 두 버튼·두 API·호출 코드 연결 확인.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 922개 통과.
+
+---
+
 ## 2026-12-17 v0.1.113 — 로그 제거 단위 테스트 보강과 메시지 카운트 수정
 
 ### 감사 범위와 수정 내용

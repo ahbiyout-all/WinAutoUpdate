@@ -182,18 +182,86 @@ public sealed class LogRemovalTests
         };
 
     [Fact]
-    public void Dashboard_ExposesLogClearButton()
+    public void Dashboard_ExposesSeparateLogAndJobClearButtons()
     {
         var index = ReadRepoFile("src/UpdateAgent.LabManager/wwwroot/index.html");
         var app = ReadRepoFile("src/UpdateAgent.LabManager/wwwroot/app.js");
         var program = ReadRepoFile("src/UpdateAgent.LabManager/Program.cs");
 
-        // 서버 API·대시보드 버튼·호출 코드가 모두 연결되어 있어야 한다.
+        // 로그 정리와 작업 정리가 별도 버튼·API·호출 코드로 연결되어 있어야 한다.
         Assert.Contains("/api/admin/logs/clear", program);
+        Assert.Contains("/api/admin/jobs/clear", program);
         Assert.Contains("id=\"audit-clear-button\"", index);
+        Assert.Contains("id=\"jobs-clear-button\"", index);
         Assert.Contains("api('/api/admin/logs/clear', { method: 'POST' })", app);
+        Assert.Contains("api('/api/admin/jobs/clear', { method: 'POST' })", app);
         Assert.Contains("$('#audit-clear-button').addEventListener('click', clearLogs)", app);
+        Assert.Contains("$('#jobs-clear-button').addEventListener('click', clearJobHistory)", app);
     }
+
+    [Fact]
+    public async Task ClearLogsAsync_RemovesAuditAndKeepsClearRecord()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new LabStore(Path.Combine(directory, "logs.db"), onlineThresholdSeconds: 300);
+            await store.InitializeAsync();
+            await store.AddAuditAsync("system", "test", "pc-1", "이전 감사 로그");
+            await store.AddAuditAsync("system", "test", "pc-1", "이전 감사 로그 2");
+
+            var removed = await store.ClearLogsAsync();
+
+            Assert.True(removed >= 2, $"삭제 행 수: {removed}");
+            // 정리 후에는 정리 사실을 남기는 1건만 남는다.
+            var rows = await store.GetAuditAsync(10);
+            var entry = Assert.Single(rows);
+            Assert.Equal("logs-cleared", entry.Action);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ClearTerminalJobsAsync_RemovesTerminalJobsAndKeepsActive()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new LabStore(Path.Combine(directory, "jobs.db"), onlineThresholdSeconds: 300);
+            await store.InitializeAsync();
+            await store.SaveJobSummaryAsync(Job("job-done", UpdateJobState.Completed), "PC-1");
+            await store.SaveJobSummaryAsync(Job("job-failed", UpdateJobState.Failed), "PC-1");
+            await store.SaveJobSummaryAsync(Job("job-active", UpdateJobState.Installing), "PC-1");
+
+            var removed = await store.ClearTerminalJobsAsync();
+
+            Assert.True(removed >= 2, $"삭제 행 수: {removed}");
+            Assert.Null(await store.GetJobAsync("job-done"));
+            Assert.Null(await store.GetJobAsync("job-failed"));
+            // 진행 중 작업은 유지된다.
+            Assert.NotNull(await store.GetJobAsync("job-active"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static JobSummary Job(string jobId, UpdateJobState state) => new()
+    {
+        JobId = jobId,
+        AgentId = "pc-1",
+        AgentName = "PC-1",
+        State = state,
+        Phase = state.ToString(),
+        StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+        UpdatedAt = DateTimeOffset.UtcNow,
+    };
 
     [Fact]
     public void Monitor_ShowsAutoRetryAndRollback()

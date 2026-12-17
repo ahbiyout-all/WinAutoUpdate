@@ -1563,8 +1563,16 @@ app.MapPost("/api/admin/logs/clear", async (
     LabStore labStore,
     CancellationToken cancellationToken) =>
 {
-    var removed = await labStore.CleanupRetentionAsync(cancellationToken: cancellationToken);
-    return Results.Ok(new { removed, message = $"명령·감사 로그·작업 이력 {removed}건을 정리했습니다." });
+    var removed = await labStore.ClearLogsAsync(cancellationToken);
+    return Results.Ok(new { removed, message = $"감사 로그·작업 전환 이력 {removed}건을 정리했습니다." });
+});
+
+app.MapPost("/api/admin/jobs/clear", async (
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var removed = await labStore.ClearTerminalJobsAsync(cancellationToken);
+    return Results.Ok(new { removed, message = $"종료된 작업 이력 {removed}건을 정리했습니다." });
 });
 
 // 명령(7일)과 감사 로그(30일)를 주기적으로 정리한다. 활성 작업 이력은 보존한다.
