@@ -109,6 +109,7 @@ public sealed class LogRemovalTests
     [Theory]
     [InlineData("installer", true, false)]
     [InlineData("service", false, true)]
+    [InlineData("agent", true, true)]
     [InlineData("all", true, true)]
     [InlineData(null, true, true)]
     public async Task ClearLogs_RemovesRequestedTargets(
@@ -237,13 +238,26 @@ public sealed class LogRemovalTests
             await store.SaveJobSummaryAsync(Job("job-failed", UpdateJobState.Failed), "PC-1");
             await store.SaveJobSummaryAsync(Job("job-active", UpdateJobState.Installing), "PC-1");
 
+            // 종료 작업의 전환 이력도 함께 지워져야 한다.
+            await store.AddJobTransitionAsync(new JobTransition
+            {
+                JobId = "job-done",
+                Timestamp = DateTimeOffset.UtcNow,
+                Event = "job-completed",
+                Phase = "완료",
+                Message = "완료",
+                Actor = "system",
+                DedupeKey = "done:completed",
+            });
+
             var removed = await store.ClearTerminalJobsAsync();
 
-            Assert.True(removed >= 2, $"삭제 행 수: {removed}");
+            Assert.True(removed >= 3, $"삭제 행 수: {removed}");
             Assert.Null(await store.GetJobAsync("job-done"));
             Assert.Null(await store.GetJobAsync("job-failed"));
             // 진행 중 작업은 유지된다.
             Assert.NotNull(await store.GetJobAsync("job-active"));
+            Assert.Empty(await store.GetTransitionsAsync("job-done"));
         }
         finally
         {

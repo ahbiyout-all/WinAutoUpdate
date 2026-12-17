@@ -15,15 +15,19 @@ public sealed class LabManagerAutoDiscoveryService
     private readonly AgentServerConfigStore _serverConfig;
     private readonly IOptionsMonitor<AgentOptions> _optionsMonitor;
     private readonly ILogger<LabManagerAutoDiscoveryService> _logger;
+    private readonly Func<int?, CancellationToken, Task<LabManagerDiscoveryResult>> _discover;
 
     public LabManagerAutoDiscoveryService(
         AgentServerConfigStore serverConfig,
         IOptionsMonitor<AgentOptions> optionsMonitor,
-        ILogger<LabManagerAutoDiscoveryService> logger)
+        ILogger<LabManagerAutoDiscoveryService> logger,
+        Func<int?, CancellationToken, Task<LabManagerDiscoveryResult>>? discover = null)
     {
         _serverConfig = serverConfig;
         _optionsMonitor = optionsMonitor;
         _logger = logger;
+        // 테스트에서는 실제 네트워크 스캔 대신 고정 결과를 주입한다.
+        _discover = discover ?? ((port, ct) => LabManagerDiscovery.DiscoverAsync(port, ct));
     }
 
     /// <summary>
@@ -50,9 +54,7 @@ public sealed class LabManagerAutoDiscoveryService
 
         try
         {
-            var result = await LabManagerDiscovery.DiscoverAsync(
-                preferredPort: null,
-                cancellationToken).ConfigureAwait(false);
+            var result = await _discover(null, cancellationToken).ConfigureAwait(false);
 
             if (result.Candidates.Count == 0)
             {

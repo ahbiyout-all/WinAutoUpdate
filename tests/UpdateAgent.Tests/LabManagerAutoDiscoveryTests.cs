@@ -113,6 +113,44 @@ public sealed class LabManagerAutoDiscoveryTests
     }
 
     [Fact]
+    public async Task TryAutoDiscover_SavesDiscoveredCandidate()
+    {
+        var configPath = NewTempConfigPath();
+        try
+        {
+            var store = new AgentServerConfigStore(configPath);
+            var options = StubOptions(new AgentOptions
+            {
+                LabManagerUrl = "",
+                CheckInEnabled = true,
+            });
+            var candidate = new LabManagerDiscoveryCandidate(
+                "http://192.168.0.10:5080",
+                IPAddress.Parse("192.168.0.10"),
+                5080,
+                "0.1.115",
+                "기본");
+            var service = new LabManagerAutoDiscoveryService(
+                store,
+                options,
+                NullLogger<LabManagerAutoDiscoveryService>.Instance,
+                (port, ct) => Task.FromResult(
+                    new LabManagerDiscoveryResult([candidate], ScannedAddressCount: 253, [])));
+
+            var result = await service.TryAutoDiscoverAsync();
+
+            Assert.True(result);
+            var text = File.ReadAllText(configPath);
+            Assert.Contains("192.168.0.10:5080", text);
+            Assert.Contains("\"CheckInEnabled\": true", text);
+        }
+        finally
+        {
+            DeleteConfig(configPath);
+        }
+    }
+
+    [Fact]
     public void ShouldIncludeSubnet_ExcludesVirtualAdaptersByDefault()
     {
         // 기본: 게이트웨이가 있는 실제 인터페이스만 포함.

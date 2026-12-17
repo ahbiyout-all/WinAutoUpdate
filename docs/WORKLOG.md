@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-17 v0.1.116 — 테스트 시나리오 확장 (단위 테스트 6개 추가)
+
+### 감사 범위와 수정 내용
+
+- **테스트 가능성 개선**: `LabManagerAutoDiscoveryService`가 탐색 함수(`Func<int?, CancellationToken, Task<LabManagerDiscoveryResult>>`)를 주입받을 수 있게 해, 실제 네트워크 스캔 없이 고정 결과로 검증합니다. 기본값은 기존 `LabManagerDiscovery.DiscoverAsync`입니다.
+
+### 확장한 단위 테스트 6개
+
+- `LabManagerAutoDiscoveryTests.TryAutoDiscover_SavesDiscoveredCandidate`: 후보를 찾으면 agent.json에 주소·CheckInEnabled가 저장되고 true를 반환.
+- `SelfUpdateResultConfirmationTests.CheckPendingSelfUpdateOnce_NoPending_ReturnsFalse`: 진행 표시가 없으면 확정할 것도 없이 false.
+- `SelfUpdateResultConfirmationTests.CheckPendingSelfUpdateOnce_WithinGrace_ReturnsTrueWithoutResult`: 유예 시간 안에는 실패로 단정하지 않고 대기를 유지.
+- `LogRemovalTests.ClearLogs_RemovesRequestedTargets`("agent" 케이스): `agent` 대상은 설치·서비스 로그를 모두 제거.
+- `LogRemovalTests.ClearTerminalJobsAsync_RemovesTerminalJobsAndKeepsActive`: 종료 작업의 전환 이력(자식 행)까지 삭제되는지 추가 확인.
+- `GitHubReleaseCheckerTests.DescribeHttpFailure_UsesResetHeaderForTooManyRequestsWithoutRetryAfter` / `ForbiddenWithoutLimitHeaders_StaysGeneric`: 429 + Reset 헤더 안내, 한도 헤더 없는 403은 일반 오류 유지.
+
+### 검증
+
+- 1차: `dotnet test` 925개 통과.
+- 확장 후 2차: `dotnet build UpdateAgent.sln -c Release` 경고 0·오류 0, `dotnet test` 전체 931개 통과.
+
+---
+
 ## 2026-12-17 v0.1.115 — 진행 중 작업 애니메이션 추가
 
 ### 감사 범위와 수정 내용

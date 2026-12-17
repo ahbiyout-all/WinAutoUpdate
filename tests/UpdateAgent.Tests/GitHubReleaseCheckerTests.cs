@@ -252,6 +252,30 @@ public sealed class GitHubReleaseCheckerTests
     }
 
     [Fact]
+    public void DescribeHttpFailure_UsesResetHeaderForTooManyRequestsWithoutRetryAfter()
+    {
+        // 429인데 Retry-After가 없고 X-RateLimit-Reset만 있는 경우에도 재시도 시각을 안내한다.
+        var reset = DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+        using var response = new HttpResponseMessage((HttpStatusCode)429);
+        response.Headers.Add("X-RateLimit-Reset", reset.ToUnixTimeSeconds().ToString());
+
+        var message = GitHubReleaseChecker.DescribeHttpFailure(response);
+
+        Assert.Contains("한도", message);
+        Assert.Contains("429", message);
+        Assert.Contains(reset.ToLocalTime().ToString("MM-dd HH:mm"), message);
+    }
+
+    [Fact]
+    public void DescribeHttpFailure_ForbiddenWithoutLimitHeaders_StaysGeneric()
+    {
+        // 한도 헤더가 없는 403(권한 오류 등)은 제한으로 오인하지 않는다.
+        using var response = new HttpResponseMessage(HttpStatusCode.Forbidden);
+
+        Assert.Equal("GitHub API 응답 403", GitHubReleaseChecker.DescribeHttpFailure(response));
+    }
+
+    [Fact]
     public void DescribeHttpFailure_KeepsGenericStatusForOtherErrors()
     {
         using var response = new HttpResponseMessage(HttpStatusCode.NotFound);

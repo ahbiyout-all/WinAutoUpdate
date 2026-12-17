@@ -147,6 +147,48 @@ public sealed class SelfUpdateResultConfirmationTests
     }
 
     [Fact]
+    public async Task CheckPendingSelfUpdateOnce_NoPending_ReturnsFalse()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+            await store.InitializeAsync();
+            var executor = NewExecutor(store);
+
+            Assert.False(await executor.CheckPendingSelfUpdateOnceAsync(CancellationToken.None));
+            Assert.Empty(executor.SnapshotResults());
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CheckPendingSelfUpdateOnce_WithinGrace_ReturnsTrueWithoutResult()
+    {
+        var directory = NewTempDirectory();
+        try
+        {
+            var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+            await store.InitializeAsync();
+            // 방금 시작한 설치: 유예 시간 안이라 실패로 단정하면 안 된다.
+            await SavePendingAsync(store, Pending("9.9.9", attempts: 1));
+            var executor = NewExecutor(store);
+
+            Assert.True(await executor.CheckPendingSelfUpdateOnceAsync(CancellationToken.None));
+            Assert.Empty(executor.SnapshotResults());
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void VerifyFileHash_RejectsFileChangedAfterDownload()
     {
         var directory = NewTempDirectory();
