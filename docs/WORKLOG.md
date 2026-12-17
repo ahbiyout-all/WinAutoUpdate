@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-17 v0.1.112 — 셀프 업데이트 watch 테스트 불안정(CI 실패) 수정
+
+### 감사 범위와 수정 내용
+
+- **CI에서 간헐 실패하던 `Watch_RetriesAfterTransientPendingReadFailure`**: 테스트 정리 단계에서 watch 루프가 아직 SQLite를 쓰는 중이면 `Directory.Delete`가 `IOException`(파일 사용 중)으로 실패했습니다. 로컬에서는 통과하고 GitHub Actions에서 간헐 실패해 v0.1.111 릴리스 빌드가 실패했습니다.
+  - `CommandExecutor.SelfUpdateWatchTask`(internal)를 추가해 테스트가 루프 종료를 결정적으로 기다릴 수 있게 했습니다.
+  - 테스트 정리에서 watch 종료 대기 후 `SqliteConnection.ClearAllPools()`와 재시도 삭제를 수행합니다.
+  - 수정 후 해당 테스트를 5회 반복 실행해 모두 통과(exit=0)함을 확인했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 913개 통과.
+- `Watch_RetriesAfterTransientPendingReadFailure` 5회 반복: 5/5 통과.
+
+---
+
 ## 2026-12-17 v0.1.111 — 미적용 기능 점검·복구
 
 ### 감사 범위와 수정 내용

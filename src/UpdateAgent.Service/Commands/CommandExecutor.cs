@@ -58,6 +58,12 @@ public sealed class CommandExecutor
     /// <summary>결과 확인 루프 주기. 테스트에서 짧게 바꿔 재시도 동작을 검증한다.</summary>
     internal TimeSpan SelfUpdateWatchPollInterval { get; set; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>실행 중인 결과 확인 루프(테스트에서 종료를 기다릴 때 사용한다).</summary>
+    internal Task? SelfUpdateWatchTask
+    {
+        get { lock (_selfUpdateWatchLock) return _selfUpdateWatch; }
+    }
+
     private long _serverOffsetTicks;
     private int _executionRunning;
 

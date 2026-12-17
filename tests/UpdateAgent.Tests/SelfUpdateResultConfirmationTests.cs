@@ -258,6 +258,7 @@ public sealed class SelfUpdateResultConfirmationTests
     public async Task Watch_RetriesAfterTransientPendingReadFailure()
     {
         var directory = NewTempDirectory();
+        CommandExecutor? executor = null;
         try
         {
             var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
@@ -268,7 +269,7 @@ public sealed class SelfUpdateResultConfirmationTests
                 laterRead: UpdateAgentJson.Serialize(
                     Pending(UpdateAgentConstants.AgentVersion, attempts: 1)));
 
-            var executor = NewExecutor(flaky);
+            executor = NewExecutor(flaky);
             executor.SelfUpdateWatchPollInterval = TimeSpan.FromMilliseconds(10);
             await executor.InitializeAsync();
 
@@ -289,8 +290,40 @@ public sealed class SelfUpdateResultConfirmationTests
         }
         finally
         {
+            // 루프가 아직 DB를 쓰는 중이면 임시 폴더 삭제가 실패할 수 있다(CI에서 간헐 발생).
+            // 루프 종료를 먼저 기다린 뒤 정리한다.
+            if (executor?.SelfUpdateWatchTask is { } watch)
+            {
+                try
+                {
+                    await watch.WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                catch
+                {
+                    // 루프 내부 오류는 테스트 본문의 검증 결과로 판단한다.
+                }
+            }
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            Directory.Delete(directory, recursive: true);
+            await DeleteDirectoryWithRetryAsync(directory);
+        }
+    }
+
+    private static async Task DeleteDirectoryWithRetryAsync(string directory)
+    {
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            try
+            {
+                if (!Directory.Exists(directory)) return;
+                Directory.Delete(directory, recursive: true);
+                return;
+            }
+            catch (IOException)
+            {
+                // SQLite 연결이 풀에서 정리될 때까지 잠시 기다린다.
+                Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+                await Task.Delay(100);
+            }
         }
     }
 
