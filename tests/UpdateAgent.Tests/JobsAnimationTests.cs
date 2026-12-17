@@ -21,24 +21,26 @@ public sealed class JobsAnimationTests
     }
 
     [Fact]
-    public void Dashboard_UsesWorkingAnimationForActiveJobs()
+    public void Dashboard_UsesWorkingAnimationOnlyWhenNotPaused()
     {
         var app = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
 
-        // 활성 작업에만 점멸 점과 흐르는 진행 바를 적용한다.
-        Assert.Contains("const active = isActiveJobState(job.state);", app);
+        // 활성(비종료) 작업 중에서도 일시중지는 진행 중이 아니므로 애니메이션을 끈다.
+        Assert.Contains("const working = isActiveJobState(job.state) &&", app);
+        Assert.Contains("String(job.state || '').toLowerCase() !== 'paused'", app);
         Assert.Contains("work-dot", app);
-        Assert.Contains("active ? ' working' : ''", app);
+        Assert.Contains("working ? ' working' : ''", app);
     }
 
     [Fact]
-    public void Monitor_UsesWorkingAnimationForActiveJobs()
+    public void Monitor_UsesWorkingAnimationOnlyWhenNotPaused()
     {
         var monitor = Read("src/UpdateAgent.LabManager/wwwroot/monitor.js");
 
+        Assert.Contains("const working = !paused;", monitor);
         Assert.Contains("work-dot", monitor);
         Assert.Contains("function progressBar(percent, working = false)", monitor);
-        Assert.Contains("progressBar(job.progressPercent, true)", monitor);
+        Assert.Contains("progressBar(job.progressPercent, working)", monitor);
     }
 
     private static string Read(string relativePath)

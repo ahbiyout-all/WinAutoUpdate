@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-17 v0.1.117 — 자아성찰·심층 감사 (일시중지 애니메이션, 로그 대상 검증)
+
+### 감사 범위와 수정 내용
+
+- **일시중지 작업이 "진행 중" 애니메이션으로 표시되던 문제**: v0.1.115의 작업 애니메이션은 "비종료" 작업 전체에 적용되어, 일시중지(`paused`) 상태에서도 점멸 점과 흐르는 진행 바가 동작했습니다. 일시중지는 진행 중이 아니므로, 대시보드 작업 목록·상세와 모니터 작업·에이전트 행 모두에서 일시중지에는 애니메이션을 적용하지 않습니다.
+- **알 수 없는 로그 대상이 성공으로 응답되던 문제**: `ClearLogs` 요청의 `LogTarget`이 `all`/`agent`/`installer`/`service`가 아니면 어떤 로그도 지우지 않으면서 `Success=true`와 "제거할 로그가 없습니다."를 반환했습니다. 이제 지원하지 않는 대상은 실패로 응답하고 아무 로그도 지우지 않습니다.
+
+### 회귀 테스트 갱신·추가
+
+- `JobsAnimationTests.Dashboard_UsesWorkingAnimationOnlyWhenNotPaused`, `Monitor_UsesWorkingAnimationOnlyWhenNotPaused`: 일시중지 제외 조건 고정.
+- `LogRemovalTests.ClearLogs_UnknownTarget_FailsInsteadOfPretendingSuccess`: 잘못된 대상은 실패하며 로그가 유지됨.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 932개 통과.
+
+---
+
 ## 2026-12-17 v0.1.116 — 테스트 시나리오 확장 (단위 테스트 6개 추가)
 
 ### 감사 범위와 수정 내용

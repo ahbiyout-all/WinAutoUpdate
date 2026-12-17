@@ -842,8 +842,10 @@ function renderJobs() {
   for (const record of jobs) {
     const job = record.summary;
     const [label, tone] = jobStateInfo(job);
-    const active = isActiveJobState(job.state);
-    const workingDot = active ? '<span class="work-dot" title="작업 진행 중"></span>' : '';
+    // 일시중지는 진행 중이 아니다. 애니메이션은 실제로 돌고 있을 때만 보여 준다.
+    const working = isActiveJobState(job.state) &&
+      String(job.state || '').toLowerCase() !== 'paused';
+    const workingDot = working ? '<span class="work-dot" title="작업 진행 중"></span>' : '';
     const tr = el('tr');
 
     const pcCell = el('td');
@@ -864,7 +866,7 @@ function renderJobs() {
       job.totalItems === null || job.totalItems === undefined
       ? ABSENT : `${job.installedItems}/${job.totalItems}`;
     const progressCell = el('td');
-    progressCell.innerHTML = `<div class="progress${active ? ' working' : ''}"><div style="width:${Math.max(0, Math.min(100, Number(job.progressPercent) || 0))}%"></div></div>
+    progressCell.innerHTML = `<div class="progress${working ? ' working' : ''}"><div style="width:${Math.max(0, Math.min(100, Number(job.progressPercent) || 0))}%"></div></div>
       <div class="muted small">${escapeHtml(percentText)} · 설치 ${escapeHtml(installedText)}</div>`;
     tr.appendChild(progressCell);
 
@@ -1922,7 +1924,7 @@ function renderJobDetail(data) {
   summary.innerHTML = `
     <div class="detail-row"><span>상태</span><span>${chip(label, tone)} ${dryRun} ${escapeHtml(valueText(job.phase))}</span></div>
     <div class="detail-row"><span>진행</span><span>${escapeHtml(percentText)}</span></div>
-    <div class="progress${isActiveJobState(job.state) ? ' working' : ''}"><div style="width:${Math.max(0, Math.min(100, Number(job.progressPercent) || 0))}%"></div></div>
+    <div class="progress${isActiveJobState(job.state) && String(job.state || '').toLowerCase() !== 'paused' ? ' working' : ''}"><div style="width:${Math.max(0, Math.min(100, Number(job.progressPercent) || 0))}%"></div></div>
     <div class="detail-row"><span>항목</span><span>전체 ${escapeHtml(totalText)} · 설치 ${escapeHtml(installedText)} · 실패 ${escapeHtml(failedText)}${escapeHtml(rolledBackText)}</span></div>
     <div class="detail-row"><span>재부팅</span><span>${escapeHtml(rebootText)}${escapeHtml(autoRetryText)}</span></div>
     <div class="detail-row"><span>메시지</span><span>${escapeHtml(valueText(job.message))}</span></div>

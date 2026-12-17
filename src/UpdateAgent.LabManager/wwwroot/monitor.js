@@ -508,6 +508,8 @@ function renderActiveJobs(jobs) {
     const dryRunFlag = unknownFlag(job.isDryRun);
     const dryRun = dryRunFlag === UNKNOWN ? chip(UNKNOWN, 'gray') : dryRunFlag ? chip('DRY RUN', 'purple') : '';
     const paused = String(job.state || '').toLowerCase() === 'paused';
+    // 일시중지는 진행 중이 아니다. 애니메이션은 실제로 돌고 있을 때만 보여 준다.
+    const working = !paused;
     const percentText = job.progressPercent === null || job.progressPercent === undefined
       ? ABSENT : `${job.progressPercent}%`;
     const items = job.completedItems === null || job.completedItems === undefined ||
@@ -528,11 +530,11 @@ function renderActiveJobs(jobs) {
         <div class="muted small mono">${escapeHtml(valueText(job.jobId))}</div>
       </td>
       <td>
-        ${chip(label, tone)}<span class="work-dot" title="작업 진행 중"></span> ${dryRun}
+        ${chip(label, tone)}${working ? '<span class="work-dot" title="작업 진행 중"></span>' : ''} ${dryRun}
         <div class="muted small">${escapeHtml(valueText(job.phase))}</div>
       </td>
       <td>
-        ${progressBar(job.progressPercent, true)}
+        ${progressBar(job.progressPercent, working)}
         <div class="muted small">${escapeHtml(percentText)} · ${escapeHtml(items)}</div>
       </td>
       <td>
@@ -577,10 +579,11 @@ function renderAgents(agents) {
     const updateCounts = agent.totalItems === null || agent.totalItems === undefined ||
         agent.completedItems === null || agent.completedItems === undefined
       ? ABSENT : `전체 ${agent.totalItems}건 중 ${agent.completedItems}건 진행`;
+    const agentWorking = hasJob === true && String(state || '').toLowerCase() !== 'paused';
     const current = hasJob === UNKNOWN
       ? chip(UNKNOWN, 'gray')
       : hasJob
-        ? `${chip('작업 중', 'blue')}<span class="work-dot" title="작업 진행 중"></span> ${progressBar(agent.progressPercent, true)}
+        ? `${chip('작업 중', 'blue')}${agentWorking ? '<span class="work-dot" title="작업 진행 중"></span>' : ''} ${progressBar(agent.progressPercent, agentWorking)}
            <div class="muted small">${escapeHtml(valueText(agent.phase))}</div>
            <div class="muted small">${escapeHtml(updateCounts)}</div>`
         : `<span class="muted">${ABSENT}</span>`;

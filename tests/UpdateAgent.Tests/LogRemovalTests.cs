@@ -146,6 +146,37 @@ public sealed class LogRemovalTests
     }
 
     [Fact]
+    public async Task ClearLogs_UnknownTarget_FailsInsteadOfPretendingSuccess()
+    {
+        var directory = NewTempDirectory();
+        var logDirectory = Path.Combine(directory, "logs");
+        Directory.CreateDirectory(logDirectory);
+        var serviceLog = Path.Combine(logDirectory, "service-20261217.log");
+        await File.WriteAllTextAsync(serviceLog, "service");
+        var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+        await store.InitializeAsync();
+        try
+        {
+            var trigger = NewTrigger(store, logDirectory);
+            var response = await trigger.HandleAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.ClearLogs,
+                LogTarget = "bogus",
+            });
+
+            Assert.False(response.Success);
+            Assert.Contains("지원하지 않는 로그 대상", response.Message);
+            // 잘못된 대상으로는 아무 로그도 지우지 않는다.
+            Assert.True(File.Exists(serviceLog));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ClearLogs_NoLogs_ReportsNothingToRemove()
     {
         var directory = NewTempDirectory();

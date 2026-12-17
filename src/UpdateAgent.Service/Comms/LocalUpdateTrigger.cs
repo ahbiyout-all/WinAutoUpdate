@@ -473,6 +473,13 @@ public sealed class LocalUpdateTrigger
             ? "all"
             : request.LogTarget.Trim().ToLowerInvariant();
 
+        // 알 수 없는 대상을 "지울 것이 없음"으로 성공 처리하면 실제로 아무것도 지우지
+        // 않았는데 사용자는 정리됐다고 오해한다.
+        if (target is not ("all" or "agent" or "installer" or "service"))
+        {
+            return Fail($"지원하지 않는 로그 대상입니다: {target} (all, agent, installer, service)");
+        }
+
         var removed = 0;
         var messages = new List<string>();
 
