@@ -34,6 +34,12 @@ public sealed class AgentOptions
     /// <summary>테스트용: 실제 다운로드/설치/재부팅 없이 흐름만 검증한다.</summary>
     public bool DryRun { get; set; }
 
+    /// <summary>
+    /// 앱(에이전트) 자동 업데이트를 사용자 확인 없이 승인할지. 기본값은 승인(true)이며,
+    /// 끄면 서버가 확인을 요구할 때 트레이에서 학생/교사의 답변을 기다린다.
+    /// </summary>
+    public bool AutoApproveAppUpdate { get; set; } = true;
+
     public int EffectivePollSeconds => Math.Max(15, PollIntervalSeconds);
 
     public bool RemoteEnabled => CheckInEnabled && !string.IsNullOrWhiteSpace(LabManagerUrl);

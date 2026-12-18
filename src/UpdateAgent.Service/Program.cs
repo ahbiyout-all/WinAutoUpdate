@@ -163,6 +163,8 @@ try
                     WindowsUpdateMaxPauseDays = WindowsUpdatePause.GetMaxPauseDays(
                         WindowsOsInfoProvider.GetCurrent()),
                     AutoLogon = sp.GetRequiredService<AutoLogonService>().GetStatus(),
+                    AutoApproveAppUpdate = sp.GetRequiredService<IOptionsMonitor<AgentOptions>>()
+                        .CurrentValue.AutoApproveAppUpdate,
                 });
             }
 

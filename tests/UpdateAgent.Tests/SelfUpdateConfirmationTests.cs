@@ -106,7 +106,8 @@ public sealed class SelfUpdateConfirmationTests
             new ServerPolicyProvider(store),
             NullLogger<CommandExecutor>.Instance,
             schedules: null,
-            options: new StubOptionsMonitor(new AgentOptions()),
+            // 사용자 확인 흐름을 검증하려면 자동 승인(기본값)을 끈다.
+            options: new StubOptionsMonitor(new AgentOptions { AutoApproveAppUpdate = false }),
             selfUpdateConfirmation: confirmer);
 
         var execution = executor.ExecuteAsync([UpdateCommand(requireConfirmation: true)]);
@@ -134,7 +135,8 @@ public sealed class SelfUpdateConfirmationTests
             new ServerPolicyProvider(store),
             NullLogger<CommandExecutor>.Instance,
             schedules: null,
-            options: new StubOptionsMonitor(new AgentOptions()),
+            // 사용자 확인 흐름을 검증하려면 자동 승인(기본값)을 끈다.
+            options: new StubOptionsMonitor(new AgentOptions { AutoApproveAppUpdate = false }),
             selfUpdateConfirmation: confirmer);
 
         await executor.ExecuteAsync([UpdateCommand(requireConfirmation: true)]);

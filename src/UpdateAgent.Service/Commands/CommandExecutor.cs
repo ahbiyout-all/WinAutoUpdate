@@ -369,6 +369,13 @@ public sealed class CommandExecutor
         }
     }
 
+    /// <summary>
+    /// 앱 업데이트 전에 사용자 확인을 물어야 하는지. 서버가 확인을 요구해도
+    /// 학생 PC의 자동 승인 옵션(기본 승인)이 켜져 있으면 묻지 않는다.
+    /// </summary>
+    internal static bool ShouldAskUserForAppUpdate(bool requireUserConfirmation, bool autoApprove) =>
+        requireUserConfirmation && !autoApprove;
+
     /// <summary>명령 타입별 협력적 실행 제한시간. 토큰을 존중하는 호출은 이 시간에 중단된다.</summary>
     internal static TimeSpan CommandTimeout(CommandType type) => type switch
     {
@@ -608,7 +615,9 @@ public sealed class CommandExecutor
                 }
 
                 // 로그온한 사용자가 있으면 설치 전에 확인을 받는다. 없으면 교사 지시대로 바로 진행한다.
-                if (payload.RequireUserConfirmation)
+                // 학생 PC의 "앱 자동 업데이트 승인" 옵션(기본 승인)이 켜져 있으면 확인을 생략한다.
+                if (ShouldAskUserForAppUpdate(
+                        payload.RequireUserConfirmation, options?.AutoApproveAppUpdate ?? true))
                 {
                     if (_selfUpdateConfirmation is null)
                     {
@@ -631,6 +640,12 @@ public sealed class CommandExecutor
                     _logger.LogInformation(
                         "셀프 업데이트 사용자 확인 완료: {Version} ({Outcome})",
                         payload.Version, confirmation);
+                }
+                else if (payload.RequireUserConfirmation)
+                {
+                    _logger.LogInformation(
+                        "앱 자동 업데이트 승인이 켜져 있어 사용자 확인을 생략합니다: {Version}",
+                        payload.Version);
                 }
 
                 var started = false;

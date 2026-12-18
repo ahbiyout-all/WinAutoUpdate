@@ -41,6 +41,9 @@ public static class LocalControlActions
     /// <summary>에이전트 설치 로그와 서비스 로그를 제거한다. target이 비어 있으면 모든 로그를 제거한다.</summary>
     public const string ClearLogs = "clear-logs";
 
+    /// <summary>앱(에이전트) 자동 업데이트 승인 옵션을 설정한다. 기본값은 승인이다.</summary>
+    public const string SetAutoApproveAppUpdate = "set-auto-approve-app-update";
+
     /// <summary>작업 상태를 바꾸지 않는 읽기 전용 요청인지 확인한다(불필요한 즉시 체크인 방지).</summary>
     public static bool IsReadOnly(string action) =>
         string.Equals(action, GetStatus, StringComparison.OrdinalIgnoreCase);
@@ -123,6 +126,9 @@ public sealed record LocalControlRequest
 
     /// <summary>ClearLogs 요청의 제거 대상. "agent" 또는 "installer" 또는 비어 있음(모든 로그).</summary>
     public string? LogTarget { get; init; }
+
+    /// <summary>SetAutoApproveAppUpdate 요청의 새 값. 앱 자동 업데이트를 승인할지.</summary>
+    public bool? AutoApproveAppUpdate { get; init; }
 }
 
 /// <summary>서비스 → 학생용 상태 앱 로컬 제어 응답.</summary>
@@ -152,6 +158,9 @@ public sealed record LocalControlResponse
 
     /// <summary>현재 Windows 자동 로그온 설정 상태. 비밀번호는 포함하지 않는다.</summary>
     public AutoLogonInfo? AutoLogon { get; init; }
+
+    /// <summary>GetStatus 응답에서만 채워지는 앱 자동 업데이트 승인 옵션의 현재 값.</summary>
+    public bool? AutoApproveAppUpdate { get; init; }
 
     /// <summary>
     /// 클라이언트 파이프 연결 자체가 실패했음을 나타낸다. 서버 응답 시간 초과와 구분해

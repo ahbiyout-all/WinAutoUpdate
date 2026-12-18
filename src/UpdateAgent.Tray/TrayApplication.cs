@@ -30,6 +30,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem? _windowsUpdatePauseItem;
     private readonly ToolStripMenuItem? _serverUrlItem;
     private readonly ToolStripMenuItem? _clearLogsItem;
+    private readonly ToolStripMenuItem? _autoApproveAppUpdateItem;
     private readonly MonitorLaunchPipeServer? _monitorPipe;
     private string _serviceLabel = "확인 중";
     private string _connectionLabel = "확인 중";
@@ -38,6 +39,7 @@ internal sealed class TrayApplication : ApplicationContext
     private bool _connectionRefreshInFlight;
     private bool _controlInFlight;
     private bool _serverUrlInFlight;
+    private bool _autoApproveInFlight;
     private bool _jobPaused;
     private bool _windowsUpdatePaused;
     private int _windowsUpdateMaxPauseDays = 35;
@@ -77,10 +79,19 @@ internal sealed class TrayApplication : ApplicationContext
             _serverUrlItem.Click += (_, _) => OpenServerUrlSetting();
             _clearLogsItem = new ToolStripMenuItem("로그 제거...");
             _clearLogsItem.Click += (_, _) => ClearLogs();
+            // 기본은 승인(체크). 서비스가 보내는 현재 값으로 RefreshStatus가 다시 맞춘다.
+            _autoApproveAppUpdateItem = new ToolStripMenuItem("앱 자동 업데이트 승인")
+            {
+                CheckOnClick = true,
+                Checked = true,
+            };
+            _autoApproveAppUpdateItem.Click += (_, _) =>
+                _ = SaveAutoApproveAppUpdateAsync(_autoApproveAppUpdateItem.Checked);
             menu.Items.Add(_pauseResumeItem);
             menu.Items.Add(_cancelItem);
             menu.Items.Add(_windowsUpdatePauseItem);
             menu.Items.Add(_serverUrlItem);
+            menu.Items.Add(_autoApproveAppUpdateItem);
             menu.Items.Add(_clearLogsItem);
         }
 
@@ -205,6 +216,11 @@ internal sealed class TrayApplication : ApplicationContext
             {
                 _configuredServerUrl = response.Connection?.LabManagerUrl ?? "";
                 _serverUrlKnown = true;
+                if (response.AutoApproveAppUpdate is { } autoApprove &&
+                    _autoApproveAppUpdateItem is not null)
+                {
+                    _autoApproveAppUpdateItem.Checked = autoApprove;
+                }
             }
             if (_connectionLabel == "연결됨" &&
                 response.Connection?.LabManagerUrl is { } connectionUrl &&
@@ -525,6 +541,49 @@ internal sealed class TrayApplication : ApplicationContext
             _serverUrlInFlight = false;
             if (_serverUrlItem is not null) _serverUrlItem.Enabled = true;
             if (!_disposed) RefreshStatus();
+        }
+    }
+
+    /// <summary>앱 자동 업데이트 승인 옵션을 서비스에 저장한다.</summary>
+    private async Task SaveAutoApproveAppUpdateAsync(bool approved)
+    {
+        if (_disposed || _autoApproveInFlight) return;
+        _autoApproveInFlight = true;
+        if (_autoApproveAppUpdateItem is not null) _autoApproveAppUpdateItem.Enabled = false;
+        try
+        {
+            var response = await new LocalControlPipeClient().SendAsync(new LocalControlRequest
+            {
+                Action = LocalControlActions.SetAutoApproveAppUpdate,
+                AutoApproveAppUpdate = approved,
+            }).ConfigureAwait(true);
+            if (_disposed) return;
+
+            if (response.Success)
+            {
+                _icon.ShowBalloonTip(3000, _title, response.Message, ToolTipIcon.Info);
+            }
+            else
+            {
+                // 저장 실패 시 체크 표시를 실제 설정과 맞춘다.
+                if (_autoApproveAppUpdateItem is not null)
+                    _autoApproveAppUpdateItem.Checked = !approved;
+                MessageBox.Show(response.Message, _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch
+        {
+            if (_autoApproveAppUpdateItem is not null)
+                _autoApproveAppUpdateItem.Checked = !approved;
+            if (!_disposed)
+            {
+                MessageBox.Show("서비스에 연결할 수 없습니다.", _title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        finally
+        {
+            _autoApproveInFlight = false;
+            if (_autoApproveAppUpdateItem is not null) _autoApproveAppUpdateItem.Enabled = true;
         }
     }
 

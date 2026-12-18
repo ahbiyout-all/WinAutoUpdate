@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-12-18 v0.1.119 — 앱 자동 업데이트 승인 옵션 추가 (기본 승인)
+
+### 감사 범위와 수정 내용
+
+- **앱 자동 업데이트 승인 옵션**: 에이전트가 서버의 셀프 업데이트 명령을 받을 때 사용자 확인을 생략할지 선택할 수 있게 했습니다. 기본값은 승인(체크)입니다.
+  - `AgentOptions.AutoApproveAppUpdate`(기본 `true`): `agent.json`의 `Agent` 섹션에 저장됩니다.
+  - `AgentServerConfigStore.TrySetAutoApproveAppUpdate`: 기존 설정(서버 주소 등)을 유지한 채 원자적으로 저장합니다.
+  - `CommandExecutor.ShouldAskUserForAppUpdate(requireUserConfirmation, autoApprove)`: 서버가 확인을 요구해도 자동 승인이 켜져 있으면 묻지 않습니다.
+  - 트레이 메뉴 "앱 자동 업데이트 승인"(체크박스, 기본 체크): 클릭 시 서비스에 저장하고 결과를 풍선 메시지로 표시합니다. 저장 실패 시 체크 상태를 되돌립니다.
+  - `LocalControlActions.SetAutoApproveAppUpdate`와 `GetStatus` 응답의 현재 값으로 상태를 동기화합니다.
+
+### 회귀 테스트 추가·갱신
+
+- `AgentUpdateApprovalTests.AgentOptions_DefaultAutoApproveIsTrue`: 기본값 승인 확인.
+- `AgentUpdateApprovalTests.ShouldAskUserForAppUpdate_Matrix`: 서버 요구 여부 × 자동 승인 4조합.
+- `AgentUpdateApprovalTests.ConfigStore_SetsAutoApproveAndPreservesServerUrl`: 옵션 변경 시 서버 주소·체크인 설정 보존.
+- `AgentUpdateApprovalTests.Tray_ExposesAutoApproveMenuItemDefaultChecked`: 트레이 메뉴·기본 체크 확인.
+- 기존 확인 흐름 테스트 2개는 자동 승인을 명시적으로 끄도록 갱신했습니다(의도된 기본 동작 변경).
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 947개 통과.
+
+---
+
 ## 2026-12-18 v0.1.118 — 테스트 시나리오 2차 확장 (단위 테스트 8개 추가)
 
 ### 감사 범위와 수정 내용

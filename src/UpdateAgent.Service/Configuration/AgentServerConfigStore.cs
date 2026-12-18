@@ -61,51 +61,12 @@ public sealed class AgentServerConfigStore
             try
             {
                 var root = LoadRootForUpdate(out error);
-                if (root is null)
-                {
-                    return false;
-                }
+                if (root is null) return false;
+                if (!TryGetOrCreateAgentSection(root, out var agent, out error)) return false;
 
-                if (root.TryGetPropertyValue(AgentOptions.SectionName, out var agentNode) &&
-                    agentNode is JsonObject existingAgent)
-                {
-                    root[AgentOptions.SectionName] = existingAgent;
-                }
-                else if (agentNode is null && !root.ContainsKey(AgentOptions.SectionName))
-                {
-                    var created = new JsonObject();
-                    root[AgentOptions.SectionName] = created;
-                    agentNode = created;
-                }
-                else
-                {
-                    error = "기존 agent.json의 Agent 설정 형식이 올바르지 않습니다.";
-                    return false;
-                }
-
-                var agent = (JsonObject)agentNode!;
-                agent[nameof(AgentOptions.LabManagerUrl)] = appliedUrl;
+                agent![nameof(AgentOptions.LabManagerUrl)] = appliedUrl;
                 agent[nameof(AgentOptions.CheckInEnabled)] = checkInEnabled;
-
-                var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-                var directory = Path.GetDirectoryName(_configPath);
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                var tempPath = _configPath + ".tmp";
-                try
-                {
-                    File.WriteAllText(tempPath, json + "\n");
-                    ApplyConfigAcl(tempPath);
-                    File.Move(tempPath, _configPath, overwrite: true);
-                }
-                finally
-                {
-                    try { if (File.Exists(tempPath)) File.Delete(tempPath); }
-                    catch { /* 정리 실패는 원본 오류를 가리지 않는다. */ }
-                }
+                WriteRoot(root);
                 return true;
             }
             catch (Exception ex)
@@ -113,6 +74,79 @@ public sealed class AgentServerConfigStore
                 error = $"서버 주소 설정 저장에 실패했습니다: {ex.Message}";
                 return false;
             }
+        }
+    }
+
+    /// <summary>
+    /// 앱 자동 업데이트 승인 옵션을 agent.json에 저장한다. 기존 다른 설정은 유지한다.
+    /// </summary>
+    public bool TrySetAutoApproveAppUpdate(bool approved, out string error)
+    {
+        error = "";
+        lock (_gate)
+        {
+            try
+            {
+                var root = LoadRootForUpdate(out error);
+                if (root is null) return false;
+                if (!TryGetOrCreateAgentSection(root, out var agent, out error)) return false;
+
+                agent![nameof(AgentOptions.AutoApproveAppUpdate)] = approved;
+                WriteRoot(root);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = $"앱 자동 업데이트 승인 설정 저장에 실패했습니다: {ex.Message}";
+                return false;
+            }
+        }
+    }
+
+    private static bool TryGetOrCreateAgentSection(
+        JsonObject root, out JsonObject? agent, out string error)
+    {
+        error = "";
+        agent = null;
+        if (root.TryGetPropertyValue(AgentOptions.SectionName, out var agentNode) &&
+            agentNode is JsonObject existingAgent)
+        {
+            agent = existingAgent;
+            return true;
+        }
+
+        if (agentNode is null && !root.ContainsKey(AgentOptions.SectionName))
+        {
+            var created = new JsonObject();
+            root[AgentOptions.SectionName] = created;
+            agent = created;
+            return true;
+        }
+
+        error = "기존 agent.json의 Agent 설정 형식이 올바르지 않습니다.";
+        return false;
+    }
+
+    private void WriteRoot(JsonObject root)
+    {
+        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        var directory = Path.GetDirectoryName(_configPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var tempPath = _configPath + ".tmp";
+        try
+        {
+            File.WriteAllText(tempPath, json + "\n");
+            ApplyConfigAcl(tempPath);
+            File.Move(tempPath, _configPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+            catch { /* 정리 실패는 원본 오류를 가리지 않는다. */ }
         }
     }
 

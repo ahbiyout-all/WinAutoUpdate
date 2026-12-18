@@ -145,6 +145,11 @@ public sealed class LocalUpdateTrigger
             return HandleClearLogs(request);
         }
 
+        if (string.Equals(request.Action, LocalControlActions.SetAutoApproveAppUpdate, StringComparison.OrdinalIgnoreCase))
+        {
+            return await HandleSetAutoApproveAppUpdateAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!string.Equals(request.Action, LocalControlActions.StartUpdate, StringComparison.OrdinalIgnoreCase))
         {
             return Fail("지원하지 않는 로컬 제어 요청입니다.");
@@ -464,6 +469,79 @@ public sealed class LocalUpdateTrigger
                 ? "서버 연결을 해제했습니다. 에이전트는 로컬 전용 모드로 동작합니다."
                 : $"LabManager 서버 주소를 저장했습니다 ({appliedUrl}).",
         };
+    }
+
+    /// <summary>트레이에서 앱 자동 업데이트 승인 옵션을 agent.json에 저장한다.</summary>
+    private async Task<LocalControlResponse> HandleSetAutoApproveAppUpdateAsync(
+        LocalControlRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (_serverConfig is null)
+        {
+            return Fail("이 에이전트에서는 앱 자동 업데이트 승인 설정을 사용할 수 없습니다. 에이전트 업데이트가 필요합니다.");
+        }
+
+        if (request.AutoApproveAppUpdate is not { } approved)
+        {
+            return Fail("앱 자동 업데이트 승인 값이 없습니다.");
+        }
+
+        if (!_serverConfig.TrySetAutoApproveAppUpdate(approved, out var error))
+        {
+            return Fail(error);
+        }
+
+        _logger.LogInformation("앱 자동 업데이트 승인 설정 변경: {Approved}", approved);
+
+        // agent.json은 reloadOnChange로 다시 읽히지만 반영에 잠시 걸린다.
+        // 응답 전에 실제 옵션 값이 바뀌었는지 확인해 성공을 속이지 않는다.
+        var applied = await WaitForAutoApproveReloadAsync(approved, cancellationToken).ConfigureAwait(false);
+        if (!applied)
+        {
+            _logger.LogWarning("앱 자동 업데이트 승인이 파일에는 저장됐지만 실시간 설정에 적용되지 않았습니다.");
+            return Fail(
+                "설정은 파일에 저장했지만 즉시 적용되지 않았습니다. " +
+                "환경 변수(Agent__AutoApproveAppUpdate 등)를 확인하거나 서비스를 다시 시작하세요.");
+        }
+
+        return new LocalControlResponse
+        {
+            Success = true,
+            Message = approved
+                ? "앱 자동 업데이트를 승인으로 설정했습니다."
+                : "앱 자동 업데이트 승인을 해제했습니다. 업데이트 전에 확인합니다.",
+            AutoApproveAppUpdate = approved,
+        };
+    }
+
+    private async Task<bool> WaitForAutoApproveReloadAsync(bool expected, CancellationToken cancellationToken)
+    {
+        if (_optionsMonitor is null) return true;
+        for (var i = 0; i < 30; i++)
+        {
+            AgentOptions current;
+            try
+            {
+                current = _optionsMonitor.CurrentValue;
+            }
+            catch (OptionsValidationException)
+            {
+                return false;
+            }
+
+            if (current.AutoApproveAppUpdate == expected) return true;
+
+            try
+            {
+                await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>에이전트 설치 로그와 서비스 로그를 제거한다.</summary>
