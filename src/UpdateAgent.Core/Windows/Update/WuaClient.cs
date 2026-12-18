@@ -145,6 +145,12 @@ public sealed class WuaClient : IWuaClient, IDisposable
     /// <summary>검색 결과가 없을 때 환경에 따라 COM 오류(WU_E_NO_UPDATE)로 오는 것을 판별한다.</summary>
     internal static bool IsNoUpdateError(int hResult) => (uint)hResult == 0x80240024u;
 
+    /// <summary>
+    /// KB5039302 계열 버그로 IUpdateCollection 접근이 TYPE_E_ELEMENTNOTFOUND로 실패하는 경우.
+    /// 컬렉션을 읽을 수 없을 때 전체 검색을 실패시키지 않기 위해 구분한다.
+    /// </summary>
+    internal static bool IsElementNotFoundError(int hResult) => (uint)hResult == 0x8002802Bu;
+
     private static void Collect(
         dynamic searcher, string criteria, List<WuaUpdate> updates,
         HashSet<string> seen, bool isOptional = false)
@@ -154,21 +160,66 @@ public sealed class WuaClient : IWuaClient, IDisposable
         {
             result = searcher.Search(criteria);
         }
-        catch (COMException ex) when (IsNoUpdateError(ex.ErrorCode))
+        catch (COMException ex) when (IsNoUpdateError(ex.ErrorCode) || IsElementNotFoundError(ex.ErrorCode))
         {
-            // 적용 가능한 업데이트가 없으면 빈 결과로 취급한다(검색 실패로 보고하지 않는다).
+            // 적용 가능한 업데이트가 없거나(WU_E_NO_UPDATE), 알려진 API 버그로
+            // 컬렉션을 읽을 수 없으면 빈 결과로 취급한다(검색 실패로 보고하지 않는다).
             return;
         }
-        int count = result.Updates.Count;
+
+        dynamic collection = result.Updates;
+        int count;
+        try
+        {
+            count = collection.Count;
+        }
+        catch (COMException ex) when (IsElementNotFoundError(ex.ErrorCode))
+        {
+            CollectByEnumeration(collection, updates, seen, isOptional);
+            return;
+        }
 
         for (var i = 0; i < count; i++)
         {
-            dynamic update = result.Updates.Item(i);
-            UpdateItemInfo info = MapUpdate(update);
-            if (isOptional && !info.IsOptional) info = info with { IsOptional = true };
-            if (!seen.Add(info.UpdateId + "|" + info.RevisionNumber)) continue;
-            updates.Add(new WuaUpdate { Info = info, Native = update });
+            dynamic update;
+            try
+            {
+                update = collection.Item(i);
+            }
+            catch (COMException ex) when (IsElementNotFoundError(ex.ErrorCode))
+            {
+                // 읽을 수 없는 항목 하나가 전체 검색을 막지 않게 건너뛴다.
+                continue;
+            }
+
+            AddMapped(update, updates, seen, isOptional);
         }
+    }
+
+    /// <summary>컬렉션 속성 접근이 깨진 환경에서 열거로 우회한다. 실패하면 이번 검색만 건너뛴다.</summary>
+    private static void CollectByEnumeration(
+        dynamic collection, List<WuaUpdate> updates, HashSet<string> seen, bool isOptional)
+    {
+        try
+        {
+            foreach (dynamic update in collection)
+            {
+                AddMapped(update, updates, seen, isOptional);
+            }
+        }
+        catch (COMException)
+        {
+            // 열거도 실패하면 이번 검색은 결과 없이 끝낸다.
+        }
+    }
+
+    private static void AddMapped(
+        dynamic update, List<WuaUpdate> updates, HashSet<string> seen, bool isOptional)
+    {
+        UpdateItemInfo info = MapUpdate(update);
+        if (isOptional && !info.IsOptional) info = info with { IsOptional = true };
+        if (!seen.Add(info.UpdateId + "|" + info.RevisionNumber)) return;
+        updates.Add(new WuaUpdate { Info = info, Native = update });
     }
 
     public Task<WuaOperationResult> DownloadAsync(WuaUpdate update, CancellationToken cancellationToken = default)
@@ -343,17 +394,49 @@ public sealed class WuaClient : IWuaClient, IDisposable
         string fallbackType,
         List<InstalledUpdateInfo> results)
     {
-        dynamic result = searcher.Search(criteria);
-        int count = result.Updates.Count;
-        for (var i = 0; i < count; i++)
+        dynamic result;
+        try
         {
-            dynamic update = result.Updates.Item(i);
-            var info = MapUpdate(update);
-            var type = TryGet<string>(() => update.Type);
-            if (string.IsNullOrWhiteSpace(type)) type = fallbackType;
-            results.Add(InstalledUpdateClassifier.FromUpdateInfo(
-                info, type, TryGetBool(() => update.IsUninstallable), null));
+            result = searcher.Search(criteria);
         }
+        catch (COMException ex) when (IsNoUpdateError(ex.ErrorCode) || IsElementNotFoundError(ex.ErrorCode))
+        {
+            return;
+        }
+
+        dynamic collection = result.Updates;
+        try
+        {
+            int count = collection.Count;
+            for (var i = 0; i < count; i++)
+            {
+                AddInstalled(collection.Item(i), fallbackType, results);
+            }
+        }
+        catch (COMException ex) when (IsElementNotFoundError(ex.ErrorCode))
+        {
+            // 알려진 API 버그: 컬렉션 속성 접근 대신 열거로 우회한다.
+            try
+            {
+                foreach (dynamic update in collection)
+                {
+                    AddInstalled(update, fallbackType, results);
+                }
+            }
+            catch (COMException)
+            {
+                // 열거도 실패하면 설치 목록은 찾은 만큼만 남긴다.
+            }
+        }
+    }
+
+    private static void AddInstalled(dynamic update, string fallbackType, List<InstalledUpdateInfo> results)
+    {
+        var info = MapUpdate(update);
+        var type = TryGet<string>(() => update.Type);
+        if (string.IsNullOrWhiteSpace(type)) type = fallbackType;
+        results.Add(InstalledUpdateClassifier.FromUpdateInfo(
+            info, type, TryGetBool(() => update.IsUninstallable), null));
     }
 
     /// <summary>

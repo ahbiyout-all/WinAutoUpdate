@@ -16,4 +16,13 @@ public sealed class WindowsUpdateApiTests
     {
         Assert.Equal(expected, WuaClient.IsNoUpdateError(hResult));
     }
+
+    [Theory]
+    [InlineData(unchecked((int)0x8002802Bu), true)]  // TYPE_E_ELEMENTNOTFOUND (KB5039302 계열)
+    [InlineData(unchecked((int)0x80240024u), false)]
+    [InlineData(0, false)]
+    public void IsElementNotFoundError_RecognizesKnownApiBug(int hResult, bool expected)
+    {
+        Assert.Equal(expected, WuaClient.IsElementNotFoundError(hResult));
+    }
 }

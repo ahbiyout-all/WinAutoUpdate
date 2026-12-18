@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-18 v0.1.121 — WUA 컬렉션 접근 버그 내성 강화
+
+### 감사 범위와 수정 내용
+
+인터넷 자료(KB5039302의 `TYPE_E_ELEMENTNOTFOUND` WUA 버그, Microsoft Learn, Endpoint Weekly의 WUA 이력 조회 분석)를 다시 대조해 한 항목을 추가 적용했습니다.
+
+- **컬렉션 접근 실패가 전체 검색을 실패시키던 문제**: KB5039302 계열 버그로 `IUpdateCollection`의 속성/항목 접근이 `0x8002802B`(TYPE_E_ELEMENTNOTFOUND)로 실패할 수 있습니다. 기존 코드는 `Updates.Count`/`Updates.Item(i)` 예외가 그대로 올라가 스캔 전체가 실패했습니다.
+  - `WuaClient.IsElementNotFoundError`로 해당 HRESULT를 구분하고, 검색·설치 목록에서 컬렉션 접근이 깨지면 열거(foreach)로 우회합니다.
+  - 항목 하나를 읽지 못해도 나머지 업데이트를 계속 읽습니다.
+- **이미 적용되어 있던 참고 사항**: `installer.ForceQuiet = true`(무인 설치), `IUpdate` 속성 읽기의 `TryGet` 보호, `QueryHistory` 페이지 단위 조회와 부분 결과 허용, `RebootRequired` 확인.
+
+### 회귀 테스트 1개 추가
+
+- `WindowsUpdateApiTests.IsElementNotFoundError_RecognizesKnownApiBug`: 0x8002802B만 알려진 버그로 인식.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 955개 통과.
+
+---
+
 ## 2026-12-18 v0.1.120 — Windows Update API 참고 사항 적용
 
 ### 감사 범위와 수정 내용
