@@ -146,6 +146,43 @@ public sealed class LogRemovalTests
     }
 
     [Fact]
+    public async Task ClearLogs_KeepsLockedServiceLogAndStillSucceeds()
+    {
+        var directory = NewTempDirectory();
+        var logDirectory = Path.Combine(directory, "logs");
+        Directory.CreateDirectory(logDirectory);
+        var locked = Path.Combine(logDirectory, "service-20261217.log");
+        var free = Path.Combine(logDirectory, "service-20261216.log");
+        await File.WriteAllTextAsync(locked, "locked");
+        await File.WriteAllTextAsync(free, "free");
+        var store = new SqliteJobStore(Path.Combine(directory, "agent.db"));
+        await store.InitializeAsync();
+        try
+        {
+            // 서비스가 쓰는 중인 로그는 삭제되지 않아도 요청은 성공해야 한다.
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var trigger = NewTrigger(store, logDirectory);
+                var response = await trigger.HandleAsync(new LocalControlRequest
+                {
+                    Action = LocalControlActions.ClearLogs,
+                    LogTarget = "service",
+                });
+
+                Assert.True(response.Success);
+                Assert.True(File.Exists(locked));
+                Assert.False(File.Exists(free));
+                Assert.Contains("서비스 로그 1건", response.Message);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ClearLogs_UnknownTarget_FailsInsteadOfPretendingSuccess()
     {
         var directory = NewTempDirectory();

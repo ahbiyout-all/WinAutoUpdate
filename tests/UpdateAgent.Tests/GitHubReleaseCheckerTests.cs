@@ -267,6 +267,21 @@ public sealed class GitHubReleaseCheckerTests
     }
 
     [Fact]
+    public void DescribeHttpFailure_UsesRetryAfterDate()
+    {
+        // Retry-After가 초 단위가 아니라 HTTP 날짜로 오는 경우도 안내한다.
+        var retryAt = DateTimeOffset.UtcNow.AddMinutes(10);
+        using var response = new HttpResponseMessage((HttpStatusCode)429);
+        response.Headers.RetryAfter =
+            new System.Net.Http.Headers.RetryConditionHeaderValue(retryAt);
+
+        var message = GitHubReleaseChecker.DescribeHttpFailure(response);
+
+        Assert.Contains("한도", message);
+        Assert.Contains(retryAt.ToLocalTime().ToString("MM-dd HH:mm"), message);
+    }
+
+    [Fact]
     public void DescribeHttpFailure_ForbiddenWithoutLimitHeaders_StaysGeneric()
     {
         // 한도 헤더가 없는 403(권한 오류 등)은 제한으로 오인하지 않는다.

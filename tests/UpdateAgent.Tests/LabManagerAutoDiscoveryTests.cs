@@ -151,6 +151,34 @@ public sealed class LabManagerAutoDiscoveryTests
     }
 
     [Fact]
+    public async Task TryAutoDiscover_ReturnsFalseWhenDiscoveryFails()
+    {
+        var configPath = NewTempConfigPath();
+        try
+        {
+            var store = new AgentServerConfigStore(configPath);
+            var options = StubOptions(new AgentOptions
+            {
+                LabManagerUrl = "",
+                CheckInEnabled = true,
+            });
+            var service = new LabManagerAutoDiscoveryService(
+                store,
+                options,
+                NullLogger<LabManagerAutoDiscoveryService>.Instance,
+                (port, ct) => throw new IOException("테스트 탐색 실패"));
+
+            // 탐색 예외는 서비스 시작을 막지 않고 false로 흡수된다.
+            Assert.False(await service.TryAutoDiscoverAsync());
+            Assert.False(File.Exists(configPath));
+        }
+        finally
+        {
+            DeleteConfig(configPath);
+        }
+    }
+
+    [Fact]
     public void ShouldIncludeSubnet_ExcludesVirtualAdaptersByDefault()
     {
         // 기본: 게이트웨이가 있는 실제 인터페이스만 포함.

@@ -104,6 +104,26 @@ public sealed class SelfUpdateResultConfirmationTests
     }
 
     [Fact]
+    public void Resolve_StartupGraceBoundary()
+    {
+        var pending = Pending("0.2.0", attempts: 1);
+
+        // 유예 시간 직전은 아직 대기
+        var justInside = SelfUpdateResolver.Resolve(
+            "0.1.99", pending, installerRunning: false,
+            pending.StartedAt + SelfUpdateResolver.StartupGrace - TimeSpan.FromMilliseconds(1),
+            out _);
+        Assert.Equal(SelfUpdateOutcome.Pending, justInside);
+
+        // 정확히 유예 시간이 되면(설치 프로그램 종료·버전 미변경) 실패로 확정
+        var atBoundary = SelfUpdateResolver.Resolve(
+            "0.1.99", pending, installerRunning: false,
+            pending.StartedAt + SelfUpdateResolver.StartupGrace,
+            out _);
+        Assert.Equal(SelfUpdateOutcome.Failed, atBoundary);
+    }
+
+    [Fact]
     public void Resolve_FailsWhenInstallerEndedAndVersionUnchanged()
     {
         var pending = Pending("0.2.0", attempts: 1);

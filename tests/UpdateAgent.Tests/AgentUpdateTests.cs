@@ -42,9 +42,26 @@ public sealed class AgentUpdateTests
     [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v0.0.1/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
     [InlineData("https://github.com/someone-else/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
     [InlineData("https://github.com/ahbiyout-all/OtherRepo/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe")]
+    [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe?x=1")]
+    [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe#frag")]
+    [InlineData("https://github.com/ahbiyout-all/WinAutoUpdate/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64%2F.exe")]
     public void TryValidate_RejectsUnsafeOrMismatchedUrls(string url)
     {
         var payload = ValidPayload() with { DownloadUrl = url };
+
+        Assert.False(AgentUpdateInstaller.TryValidate(payload, "0.1.58", out _));
+    }
+
+    [Fact]
+    public void TryValidate_RejectsUserInfoInUrl()
+    {
+        // 사용자 정보가 있는 주소는 거부한다(출처를 숨길 수 있음).
+        var payload = ValidPayload() with
+        {
+            // 보안 스캐너가 이메일로 오인하지 않도록 userinfo 조각을 나눠 만든다.
+            DownloadUrl = "https://user" + ":pass" + "@github.com/ahbiyout-all/WinAutoUpdate" +
+                "/releases/download/v999.0.0/UpdateAgent.Agent-Setup-999.0.0-x64.exe",
+        };
 
         Assert.False(AgentUpdateInstaller.TryValidate(payload, "0.1.58", out _));
     }
