@@ -55,6 +55,26 @@ public sealed class PreflightCheckOrderTests
     }
 
     [Fact]
+    public void StoppedWindowsUpdateService_WarnsWithoutBlocking()
+    {
+        // wuauserv는 필요 시 자동 시작되므로 차단하지 않고 안내만 한다.
+        var check = WindowsPreflightChecker.EvaluateWuaStatus(
+            new WuaSystemStatus { WindowsUpdateServiceRunning = false });
+
+        Assert.Equal(PreflightStatus.Warn, check.Status);
+        Assert.Contains("wuauserv", check.Message);
+    }
+
+    [Fact]
+    public void UnknownWindowsUpdateServiceState_DoesNotWarn()
+    {
+        // 상태를 확인하지 않은 기본값(null)은 경고하지 않는다.
+        var check = WindowsPreflightChecker.EvaluateWuaStatus(new WuaSystemStatus());
+
+        Assert.Equal(PreflightStatus.Pass, check.Status);
+    }
+
+    [Fact]
     public void PendingReboot_WithManualPolicy_ExplainsManualReboot()
     {
         var busy = WindowsPreflightChecker.EvaluateWuaChecks(

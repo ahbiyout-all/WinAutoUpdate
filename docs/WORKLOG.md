@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-18 v0.1.120 — Windows Update API 참고 사항 적용
+
+### 감사 범위와 수정 내용
+
+인터넷의 최신 Windows Update API 자료(TridentStack의 WUA 적용성 분석, Microsoft Learn WUA 문서, Automox UUS 이슈, Windows Latest 핫패치 기사)를 코드와 대조해 실제로 빠진 두 항목을 적용했습니다.
+
+- **검색 결과 없음(WU_E_NO_UPDATE)을 실패로 처리하던 문제**: `IUpdateSearcher.Search`가 적용 가능한 업데이트가 없을 때 환경에 따라 COM 오류 `0x80240024`로 응답할 수 있습니다. 기존 코드는 이를 검색 실패로 보고했지만, 이제 빈 결과로 취급합니다(`WuaClient.IsNoUpdateError`).
+- **Windows Update 서비스(wuauserv) 상태 미확인**: 기존 상태 점검은 TrustedInstaller(설치 스택)만 확인했습니다. 이제 `wuauserv` 실행 여부도 `WuaSystemStatus.WindowsUpdateServiceRunning`으로 싣고, 사전 점검에서 실행 중이 아니면 차단이 아닌 경고로 안내합니다(필요 시 자동 시작되므로 차단은 부적절).
+- **이미 적용되어 있던 참고 사항**: `searcher.Online = true`(실패 시 명시적 오류), `IUpdateInstallationResult.RebootRequired`와 항목별 결과 코드 확인(핫패치처럼 재부팅이 필요 없는 업데이트 포함), 상세 HRESULT 안내.
+
+### 회귀 테스트 3개 추가
+
+- `WindowsUpdateApiTests.IsNoUpdateError_RecognizesWuNoUpdate`: 0x80240024만 빈 결과로 인식.
+- `PreflightCheckOrderTests.StoppedWindowsUpdateService_WarnsWithoutBlocking`: wuauserv 중지 시 경고.
+- `PreflightCheckOrderTests.UnknownWindowsUpdateServiceState_DoesNotWarn`: 미확인(null)은 경고하지 않음.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 952개 통과.
+
+---
+
 ## 2026-12-18 v0.1.119 — 앱 자동 업데이트 승인 옵션 추가 (기본 승인)
 
 ### 감사 범위와 수정 내용

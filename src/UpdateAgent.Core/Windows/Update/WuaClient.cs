@@ -142,11 +142,23 @@ public sealed class WuaClient : IWuaClient, IDisposable
         }
     }
 
+    /// <summary>검색 결과가 없을 때 환경에 따라 COM 오류(WU_E_NO_UPDATE)로 오는 것을 판별한다.</summary>
+    internal static bool IsNoUpdateError(int hResult) => (uint)hResult == 0x80240024u;
+
     private static void Collect(
         dynamic searcher, string criteria, List<WuaUpdate> updates,
         HashSet<string> seen, bool isOptional = false)
     {
-        dynamic result = searcher.Search(criteria);
+        dynamic result;
+        try
+        {
+            result = searcher.Search(criteria);
+        }
+        catch (COMException ex) when (IsNoUpdateError(ex.ErrorCode))
+        {
+            // 적용 가능한 업데이트가 없으면 빈 결과로 취급한다(검색 실패로 보고하지 않는다).
+            return;
+        }
         int count = result.Updates.Count;
 
         for (var i = 0; i < count; i++)
@@ -575,6 +587,8 @@ public sealed class WuaClient : IWuaClient, IDisposable
             RebootRequired = rebootRequired,
             InstallerBusy = busy,
             IsWuServiceRunning = ServiceProbe.IsTrustedInstallerRunning(),
+            // wuauserv는 WUA 호출 시 필요하면 자동 시작되므로 참고 정보로만 싣는다.
+            WindowsUpdateServiceRunning = ServiceProbe.IsRunning("wuauserv"),
             LastError = error,
         };
     }

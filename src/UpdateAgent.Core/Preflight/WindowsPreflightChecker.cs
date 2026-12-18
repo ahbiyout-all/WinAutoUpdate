@@ -111,11 +111,24 @@ public sealed class WindowsPreflightChecker : IPreflightChecker
                 : PreflightCheck.Warn("Windows Update 점검", manualMessage);
         }
 
-        return status.IsBusy
-            ? PreflightCheck.Block(
+        if (status.IsBusy)
+        {
+            return PreflightCheck.Block(
                 "Windows Update 사용 중",
-                "다른 Windows Update/Maestro 업데이트 설치가 진행 중입니다. 완료 후 다시 시도하세요.")
-            : PreflightCheck.Pass("Windows Update 상태", "다른 설치 작업이 없습니다.");
+                "다른 Windows Update/Maestro 업데이트 설치가 진행 중입니다. 완료 후 다시 시도하세요.");
+        }
+
+        // wuauserv는 필요할 때 자동 시작되므로 차단하지 않는다. 다만 꺼져 있으면
+        // 검색/설치 첫 호출이 느려지거나 실패할 수 있어 안내만 남긴다.
+        if (status.WindowsUpdateServiceRunning == false)
+        {
+            return PreflightCheck.Warn(
+                "Windows Update 서비스",
+                "Windows Update 서비스(wuauserv)가 실행 중이 아닙니다. " +
+                "검색/설치 시 자동으로 시작되지만 실패하면 서비스 상태를 확인하세요.");
+        }
+
+        return PreflightCheck.Pass("Windows Update 상태", "다른 설치 작업이 없습니다.");
     }
 
     public static PreflightCheck EvaluateRebootStatus(

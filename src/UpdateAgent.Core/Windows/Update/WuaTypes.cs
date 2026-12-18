@@ -39,6 +39,12 @@ public sealed record WuaSystemStatus
     public bool IsWuServiceRunning { get; init; }
     public string? LastError { get; init; }
 
+    /// <summary>
+    /// Windows Update 서비스(wuauserv) 실행 여부. null은 확인하지 않았음을 뜻한다.
+    /// WUA 호출 시 필요하면 자동 시작되므로 실행 중이 아니어도 즉시 차단하지는 않는다.
+    /// </summary>
+    public bool? WindowsUpdateServiceRunning { get; init; }
+
     public bool IsBusy => InstallerBusy || IsWuServiceRunning;
 }
 
