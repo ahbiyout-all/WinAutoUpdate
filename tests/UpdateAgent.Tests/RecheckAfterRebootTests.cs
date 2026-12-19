@@ -251,6 +251,8 @@ public sealed class RecheckAfterRebootTests
                 AgentId = "agent-1",
                 AgentName = "PC-TEST",
                 OsOverride = Windows11,
+                // 시작 전 재부팅은 PreStartRebootTests가 검증한다. 이 파일은 재확인 재부팅을 본다.
+                SkipPreStartReboot = true,
             });
 
     private static async Task WaitUntilAsync(Func<bool> condition)

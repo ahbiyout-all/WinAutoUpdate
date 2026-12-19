@@ -12,7 +12,10 @@ using UpdateAgent.Shared.Models;
 
 namespace UpdateAgent.Tests;
 
-/// <summary>작업 시작 전 Windows가 요구하는 재부팅과 안내 시간을 고정하는 회귀 테스트.</summary>
+/// <summary>
+/// 작업 시작 전 재부팅(항상, 안내 시간)을 고정하는 회귀 테스트.
+/// 재부팅 대기 여부와 무관하게 검색 전에 한 번 재부팅하고, DRY RUN·수동 정책·재부팅 상한이면 하지 않는다.
+/// </summary>
 public sealed class PreStartRebootTests
 {
     private static readonly OsInfo Windows11 =
@@ -33,7 +36,7 @@ public sealed class PreStartRebootTests
     }
 
     [Fact]
-    public async Task Start_WithPendingReboot_RebootsBeforeScanThenResumesWithoutLogon()
+    public async Task Start_RebootsBeforeScanThenResumesWithoutLogon()
     {
         var wua = new FakeWua { RebootPending = true };
         var store = new FakeStore();
@@ -51,7 +54,6 @@ public sealed class PreStartRebootTests
         Assert.Equal(1, reboot.RebootCount);
         Assert.Equal(30, reboot.LastDelaySeconds);
         Assert.Equal(0, wua.ScanCount);
-        Assert.Equal(1, wua.StatusCount);
         Assert.Equal(1, runner.Current!.Summary.RebootCount);
         Assert.Contains("30초", runner.Current.Summary.Message);
 
@@ -84,19 +86,29 @@ public sealed class PreStartRebootTests
     }
 
     [Fact]
-    public async Task Start_WithoutPendingReboot_ScansWithoutReboot()
+    public async Task Start_WithoutPendingReboot_StillRebootsBeforeScan()
     {
+        // 교사 요청: 재부팅 대기 여부와 무관하게 검색 전에 항상 재부팅한다.
         var wua = new FakeWua { RebootPending = false };
         var reboot = new FakeReboot();
         await using var runner = CreateRunner(new FakeStore(), wua, reboot: reboot);
         await runner.InitializeAsync();
 
         await runner.StartAsync(NonManualPolicy(), maestroConfirmed: false);
+        await WaitUntilAsync(() => !runner.IsRunning &&
+            runner.Current?.Summary.State == UpdateJobState.Rebooting);
+
+        Assert.Equal(1, reboot.RebootCount);
+        Assert.Equal(30, reboot.LastDelaySeconds);
+        Assert.Equal(0, wua.ScanCount);
+
+        var resumed = await runner.ResumeIfNeededAsync();
+        Assert.NotNull(resumed);
         await WaitUntilAsync(() => runner.Current?.Summary.IsTerminal == true);
 
         Assert.Equal(UpdateJobState.Completed, runner.Current!.Summary.State);
-        Assert.Equal(0, reboot.RebootCount);
         Assert.Equal(1, wua.ScanCount);
+        Assert.Equal(1, reboot.RebootCount);
     }
 
     [Fact]

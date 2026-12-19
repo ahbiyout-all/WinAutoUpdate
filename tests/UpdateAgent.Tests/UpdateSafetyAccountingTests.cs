@@ -359,6 +359,8 @@ public sealed class UpdateSafetyAccountingTests
                 OsOverride = Windows11,
                 // 재시도 대기는 테스트에서 기다리지 않는다.
                 AutoRetryDelay = TimeSpan.Zero,
+                // 시작 전 재부팅은 PreStartRebootTests가 검증한다. 이 파일은 이후 단계의 회계를 본다.
+                SkipPreStartReboot = true,
             });
 
     private static JobDetail Detail(

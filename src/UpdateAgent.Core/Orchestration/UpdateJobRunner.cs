@@ -24,6 +24,12 @@ public sealed class UpdateJobRunnerOptions
 
     /// <summary>자동 재시도 전 대기 시간. Windows Update가 정착할 시간을 준다.</summary>
     public TimeSpan AutoRetryDelay { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// 테스트 전용: 작업 시작 전 재부팅을 건너뛴다. 시작 전 재부팅 동작 자체는
+    /// PreStartRebootTests가 검증하고, 다른 시나리오 테스트는 이 재부팅을 원하지 않는다.
+    /// </summary>
+    internal bool SkipPreStartReboot { get; init; }
 }
 
 public sealed record StartJobResult
@@ -701,7 +707,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     private async Task RunJobAsync(JobContext context, CancellationToken cancellationToken)
     {
         var installedThisRun = false;
-        // 재부팅 후 재개된 작업은 이미 사전 재부팅을 거쳤으므로 같은 검사를 반복하지 않는다.
+        // 재부팅 후 재개된 작업은 이미 사전 재부팅을 거쳤으므로 같은 재부팅을 반복하지 않는다.
         var preStartRebootEvaluated = context.RebootCount > 0;
         try
         {
@@ -719,12 +725,12 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                         retryable: false);
                 }
 
-                // Windows가 이미 받아 둔 업데이트 때문에 재부팅이 필요하면 검색/설치 전에 먼저 적용한다.
+                // 검색/설치 전에 항상 먼저 재부팅한다(교사 요청).
                 // 재부팅이 예약되면 런루프를 끝내고, 부팅 후 ResumeIfNeeded가 이 작업을 이어받는다.
                 if (!preStartRebootEvaluated)
                 {
                     preStartRebootEvaluated = true;
-                    if (await RebootBeforeScanIfNeededAsync(context, cancellationToken))
+                    if (await RebootBeforeScanAsync(context, cancellationToken))
                     {
                         return;
                     }
@@ -1301,15 +1307,18 @@ public sealed class UpdateJobRunner : IAsyncDisposable
     }
 
     /// <summary>
-    /// Windows가 이미 다운로드한 업데이트로 재부팅이 필요한 상태에서 작업을 시작하면
-    /// 검색/설치 전에 먼저 재부팅한다. 사전 재부팅 처리로 런루프를 멈췄으면 true.
+    /// 작업을 시작하면 재부팅 대기 여부와 무관하게 검색/설치 전에 항상 먼저 재부팅한다(교사 요청).
+    /// 이미 받아 둔 업데이트가 있으면 이 재부팅으로 적용되고, 새로 부팅한 환경에서 검사를 이어간다.
+    /// 사전 재부팅 처리로 런루프를 멈췄으면 true.
     /// </summary>
-    private async Task<bool> RebootBeforeScanIfNeededAsync(
+    private async Task<bool> RebootBeforeScanAsync(
         JobContext context,
         CancellationToken cancellationToken)
     {
         // 시뮬레이션은 실제 재부팅을 예약하지 않는다. 수동 재부팅 정책도 교사 의도를 존중한다.
-        if (_options.DryRun || context.Policy.RebootPolicy != RebootPolicy.Auto)
+        if (_options.SkipPreStartReboot ||
+            _options.DryRun ||
+            context.Policy.RebootPolicy != RebootPolicy.Auto)
         {
             return false;
         }
@@ -1319,39 +1328,19 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             return false;
         }
 
-        WuaSystemStatus status;
-        try
-        {
-            status = await _wua.GetSystemStatusAsync(cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // 재부팅 필요 여부를 확인하지 못했다고 작업 자체를 막지 않는다.
-            // 검색/설치 단계에서 같은 상태를 다시 확인한다.
-            _logger.LogWarning(
-                ex, "작업 시작 전 재부팅 필요 여부를 확인하지 못했습니다: {JobId}", context.JobId);
-            return false;
-        }
-
-        if (!status.RebootRequired) return false;
-
         var noticeSeconds = PreStartRebootNotice.Normalize(context.Policy.PreStartRebootNoticeSeconds);
         var message =
-            $"Windows에서 이미 받은 업데이트를 적용하기 위해 먼저 재부팅합니다. " +
+            $"업데이트 검사를 시작하기 전에 PC를 재부팅합니다. " +
             $"{noticeSeconds}초 후 자동으로 재부팅됩니다. 저장하지 않은 작업을 정리하세요. " +
             $"({context.RebootCount + 1}/{context.MaxRebootCount})";
         _logger.LogInformation(
-            "작업 시작 전 재부팅 대기 감지: job={JobId}, notice={Notice}s",
+            "작업 시작 전 재부팅 예약(항상): job={JobId}, notice={Notice}s",
             context.JobId,
             noticeSeconds);
 
         await RebootAndStopAsync(
             context,
-            "UpdateAgent: 다운로드된 Windows 업데이트 적용을 위해 재부팅합니다.",
+            "UpdateAgent: 업데이트 검사 전에 재부팅합니다.",
             cancellationToken,
             delaySeconds: noticeSeconds,
             phase: "재부팅 준비",
