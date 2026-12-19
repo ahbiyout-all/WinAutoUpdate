@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using UpdateAgent.Core.Orchestration;
@@ -98,13 +99,14 @@ public sealed class SelfUpdateConfirmationTests
         var store = new SqliteJobStore(Path.Combine(root, "agent.db"));
         await store.InitializeAsync();
         var confirmer = new SelfUpdateConfirmationService(() => true, TimeSpan.FromSeconds(30));
+        var logger = new CollectingLogger();
         var executor = new CommandExecutor(
             null!,
             null!,
             null!,
             store,
             new ServerPolicyProvider(store),
-            NullLogger<CommandExecutor>.Instance,
+            logger,
             schedules: null,
             // 사용자 확인 흐름을 검증하려면 자동 승인(기본값)을 끈다.
             options: new StubOptionsMonitor(new AgentOptions { AutoApproveAppUpdate = false }),
@@ -118,6 +120,8 @@ public sealed class SelfUpdateConfirmationTests
         var result = Assert.Single(executor.SnapshotResults());
         Assert.False(result.Success);
         Assert.Contains("연기", result.Message);
+        // 서버 DB뿐 아니라 에이전트 로그에서도 원인을 볼 수 있어야 한다.
+        Assert.Contains(logger.Messages, m => m.Contains("연기"));
     }
 
     [Fact]
@@ -127,13 +131,14 @@ public sealed class SelfUpdateConfirmationTests
         var store = new SqliteJobStore(Path.Combine(root, "agent.db"));
         await store.InitializeAsync();
         var confirmer = new SelfUpdateConfirmationService(() => true, TimeSpan.FromMilliseconds(50));
+        var logger = new CollectingLogger();
         var executor = new CommandExecutor(
             null!,
             null!,
             null!,
             store,
             new ServerPolicyProvider(store),
-            NullLogger<CommandExecutor>.Instance,
+            logger,
             schedules: null,
             // 사용자 확인 흐름을 검증하려면 자동 승인(기본값)을 끈다.
             options: new StubOptionsMonitor(new AgentOptions { AutoApproveAppUpdate = false }),
@@ -144,6 +149,7 @@ public sealed class SelfUpdateConfirmationTests
         var result = Assert.Single(executor.SnapshotResults());
         Assert.False(result.Success);
         Assert.Contains("보류", result.Message);
+        Assert.Contains(logger.Messages, m => m.Contains("보류"));
     }
 
     [Fact]
@@ -306,6 +312,32 @@ public sealed class SelfUpdateConfirmationTests
             dir = dir.Parent;
         }
         throw new InvalidOperationException("Repository root not found.");
+    }
+
+    private sealed class CollectingLogger : ILogger<CommandExecutor>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable BeginScope<TState>(TState state) where TState : notnull => new NoopDisposable();
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Messages.Add(formatter(state, exception));
+        }
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public void Dispose()
+        {
+        }
     }
 
     private sealed class RedirectStubHandler(byte[] bytes, string finalUrl) : HttpMessageHandler

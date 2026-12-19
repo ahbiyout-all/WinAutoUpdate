@@ -5,6 +5,34 @@
 
 ---
 
+## 2026-12-19 v0.1.122 — 셀프 업데이트 확인 응답 유실 수정
+
+### 증상과 근거
+
+"LabManager에서 AGENT에 업데이트를 보내면 AGENT에서 수락 후 진행이 안 됨" 신고를 실제 PC 로그로 확인했습니다.
+
+- `%ProgramData%\UpdateAgent\LabManager\labmanager.db`의 명령 기록: 2026-12-16과 12-18의 원격 에이전트 업데이트 명령이 `사용자 확인 응답이 없어 에이전트 업데이트를 보류했습니다`로 5분 후 만료됐습니다(12-18 15:32→15:37, 대상 0.1.118).
+- `service-20261218.log`: 원격 명령 수신 1줄 외에 확인 결과(연기/보류) 기록이 전혀 없었습니다.
+- `%ProgramData%\UpdateAgent\updates`: 새 설치 파일이 없어(12-06의 0.1.69만 존재) 확인 단계에서 흐름이 멈춘 것이 확정됐습니다.
+- 설치된 에이전트가 0.1.108이라 `AutoApproveAppUpdate`(0.1.119+, 기본 승인)가 적용되기 전이었고, 확인 창이 응답 없이 만료되면 업데이트가 영구히 막히는 상태였습니다.
+
+### 수정 내용
+
+- **트레이 확인 응답 재시도**: `SelfUpdatePromptTracker`(Core 순수 클래스)를 추가해 한 요청은 한 번만 묻되, 응답을 서비스에 전달하지 못하면 기억을 해제해 다음 주기(10초)에 다시 묻습니다. 전달 실패·만료 시 풍선 안내를 표시하고, 성공 시 승인/연기 결과를 표시합니다(`TrayApplication`).
+- **에이전트 로그 보강**: 셀프 업데이트 확인이 연기/응답 없음으로 끝날 때도 `CommandExecutor`가 로그를 남깁니다(이전에는 서버 DB에만 결과가 남아 현장 진단이 어려웠음).
+
+### 회귀 테스트 4개 추가
+
+- `SelfUpdatePromptTrackerTests`: 같은 요청 1회만 표시, 전달 실패 시 재표시, 빈 ID 무시, 상한 초과 시 가장 오래된 기억 제거.
+- `SelfUpdateConfirmationTests`: 연기/응답 없음 결과가 에이전트 로그에도 남는지 확인.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 959개 통과.
+
+---
+
 ## 2026-12-18 v0.1.121 — WUA 컬렉션 접근 버그 내성 강화
 
 ### 감사 범위와 수정 내용

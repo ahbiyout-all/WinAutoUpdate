@@ -629,11 +629,15 @@ public sealed class CommandExecutor
                         payload.Version, cancellationToken);
                     if (confirmation == SelfUpdateConfirmationOutcome.Declined)
                     {
+                        // 서버 DB에만 결과가 남으면 현장에서 원인을 찾기 어렵다. 에이전트 로그에도 남긴다.
+                        _logger.LogInformation("셀프 업데이트를 사용자가 연기했습니다: {Version}", payload.Version);
                         return Fail(command,
                             $"사용자가 에이전트 업데이트를 연기했습니다 ({payload.Version}).");
                     }
                     if (confirmation == SelfUpdateConfirmationOutcome.TimedOut)
                     {
+                        _logger.LogWarning(
+                            "셀프 업데이트 사용자 확인 응답이 없어 보류합니다: {Version}", payload.Version);
                         return Fail(command,
                             $"사용자 확인 응답이 없어 에이전트 업데이트를 보류했습니다 ({payload.Version}).");
                     }

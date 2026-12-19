@@ -45,7 +45,7 @@ internal sealed class TrayApplication : ApplicationContext
     private int _windowsUpdateMaxPauseDays = 35;
     private bool _disposed;
     private int _statusGeneration;
-    private readonly HashSet<string> _promptedSelfUpdateIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SelfUpdatePromptTracker _selfUpdatePrompts = new();
     private bool _selfUpdatePromptInFlight;
 
     public TrayApplication(TrayMode mode)
@@ -280,11 +280,7 @@ internal sealed class TrayApplication : ApplicationContext
     private void PromptSelfUpdate(SelfUpdateConfirmationInfo info)
     {
         if (_disposed || _selfUpdatePromptInFlight) return;
-        if (_promptedSelfUpdateIds.Count > 50) _promptedSelfUpdateIds.Clear();
-        if (!_promptedSelfUpdateIds.Add(info.RequestId))
-        {
-            return;
-        }
+        if (!_selfUpdatePrompts.TryBeginPrompt(info.RequestId)) return;
 
         _selfUpdatePromptInFlight = true;
         try
@@ -302,7 +298,8 @@ internal sealed class TrayApplication : ApplicationContext
         }
         catch
         {
-            // 확인 창 실패는 조용히 넘어간다. 서비스 쪽 제한 시간이 지나면 보류로 처리된다.
+            // 확인 창 자체가 실패하면 응답을 보낼 수 없으므로 다음 주기에 다시 시도한다.
+            _selfUpdatePrompts.Release(info.RequestId);
         }
         finally
         {
@@ -312,9 +309,10 @@ internal sealed class TrayApplication : ApplicationContext
 
     private async Task AnswerSelfUpdateAsync(string requestId, bool approved)
     {
+        LocalControlResponse? response = null;
         try
         {
-            await new LocalControlPipeClient().SendAsync(new LocalControlRequest
+            response = await new LocalControlPipeClient().SendAsync(new LocalControlRequest
             {
                 Action = LocalControlActions.AnswerSelfUpdate,
                 SelfUpdateRequestId = requestId,
@@ -323,8 +321,24 @@ internal sealed class TrayApplication : ApplicationContext
         }
         catch
         {
-            // 답변 전송 실패 시 서비스 제한 시간이 지나면 보류로 처리된다.
+            // 전송 예외도 아래에서 "전달 실패"로 함께 처리한다.
         }
+
+        if (_disposed) return;
+        if (response is { Success: true })
+        {
+            _icon.ShowBalloonTip(3000, _title,
+                approved ? "에이전트 업데이트를 승인했습니다." : "에이전트 업데이트를 연기했습니다.",
+                ToolTipIcon.Info);
+            return;
+        }
+
+        // 응답이 서비스에 닿지 못했다. 요청이 아직 대기 중이면 다음 주기에 다시 묻도록 기억을 해제한다.
+        // 이미 만료/처리된 요청이면 서비스가 대기 정보를 주지 않으므로 다시 묻지 않는다.
+        _selfUpdatePrompts.Release(requestId);
+        _icon.ShowBalloonTip(5000, _title,
+            response?.Message ?? "업데이트 확인 응답을 서비스에 전달하지 못했습니다. 잠시 후 다시 시도하세요.",
+            ToolTipIcon.Warning);
     }
 
     /// <summary>현재 작업 상태로 트레이의 일시중지/재개·취소 메뉴를 맞춘다.</summary>
