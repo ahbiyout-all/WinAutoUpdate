@@ -39,7 +39,4 @@ public sealed class SelfUpdatePromptTracker
         // 같은 ID가 다시 등록될 때 이전 항목이 남아 조기 망각되지 않도록 순서 목록에서도 지운다.
         _order.RemoveAll(id => string.Equals(id, requestId, StringComparison.OrdinalIgnoreCase));
     }
-
-    public bool WasPrompted(string? requestId) =>
-        !string.IsNullOrWhiteSpace(requestId) && _prompted.Contains(requestId);
 }

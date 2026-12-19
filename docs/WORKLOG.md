@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-12-19 v0.1.124 — 자아성찰·심층 감사 (확인 응답 경합, 미연결 API 정리)
+
+### 감사 범위
+
+명령 결과 저장·전송 경로(`CommandExecutor`), 체크인 클라이언트(`LabManagerClient`), 서버의 결과 수락/거부 처리(`AgentCheckInHandler`·`LabStore`), 체크인 상세 스로틀(`CheckInDetailThrottle`), 셀프 업데이트 확인 서비스(`SelfUpdateConfirmationService`).
+
+### 발견·수정 2건
+
+1. **제한 시간과 사용자 응답의 경합**: `RequestAsync`가 시간 초과로 끝나는 순간 사용자 응답(`TryAnswer`)이 이미 승인/연기로 완료돼 있어도 `TimedOut`으로 보고했습니다. 트레이는 "승인"을 표시했지만 명령은 보류로 실패하는, 신고 증상과 같은 계열의 문제입니다. 시간 초과 시 완료된 응답을 우선 읽도록 수정했습니다.
+2. **미연결 API 정리**: `SelfUpdatePromptTracker.WasPrompted`는 테스트에서만 사용되어 제거했습니다. 회귀 테스트는 실제 동작인 `TryBeginPrompt` 반환값으로 검증합니다.
+
+### 자아성찰 후 유지 판단
+
+- 서버 결과 처리: 제출된 모든 결과에 수락/거부 outcome을 돌려주고, 에이전트는 그 ID를 모두 큐에서 제거합니다(재전송 고착 없음). 결함 없음.
+- `CheckInDetailThrottle`: 상세를 실제로 실어 보낸 요청만 확인 처리합니다. 결함 없음.
+- `LabManagerClient`: 실패 카운터 상한·서버 시각 오프셋 보정·URL 자격 증명 마스킹이 유지됩니다.
+- 셀프 업데이트 워치 루프: 일시 오류는 다음 주기에 재시도합니다.
+- `AgentUpdateInstaller.IsInstallerRunning`의 프로세스 이름 검사: 실제 불일치 증거가 없어 유지합니다(설치 로그가 확보되면 재검토).
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 966개 통과.
+
+---
+
 ## 2026-12-19 v0.1.123 — 자아성찰·심층 감사 (셀프 업데이트 결과 보고 오류 등)
 
 ### 감사 범위

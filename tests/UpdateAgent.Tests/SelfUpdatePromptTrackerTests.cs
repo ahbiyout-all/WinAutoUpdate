@@ -15,7 +15,6 @@ public sealed class SelfUpdatePromptTrackerTests
 
         Assert.True(tracker.TryBeginPrompt("req-1"));
         Assert.False(tracker.TryBeginPrompt("req-1"));
-        Assert.True(tracker.WasPrompted("req-1"));
     }
 
     [Fact]
@@ -27,7 +26,6 @@ public sealed class SelfUpdatePromptTrackerTests
 
         tracker.Release("req-1");
 
-        Assert.False(tracker.WasPrompted("req-1"));
         Assert.True(tracker.TryBeginPrompt("req-1"));
     }
 
@@ -38,7 +36,7 @@ public sealed class SelfUpdatePromptTrackerTests
 
         Assert.False(tracker.TryBeginPrompt(null));
         Assert.False(tracker.TryBeginPrompt(""));
-        Assert.False(tracker.WasPrompted(" "));
+        Assert.False(tracker.TryBeginPrompt(" "));
         tracker.Release(null); // 예외 없이 무시된다.
     }
 
@@ -57,7 +55,8 @@ public sealed class SelfUpdatePromptTrackerTests
             Assert.True(tracker.TryBeginPrompt($"other-{i}"));
         }
 
-        Assert.True(tracker.WasPrompted("req-1"));
+        // 아직 기억 중이므로 다시 묻지 않는다.
+        Assert.False(tracker.TryBeginPrompt("req-1"));
     }
 
     [Fact]
@@ -70,8 +69,8 @@ public sealed class SelfUpdatePromptTrackerTests
         }
 
         // 상한을 넘으면 가장 오래된 기억이 버려져 다시 물을 수 있다.
-        Assert.False(tracker.WasPrompted("req-0"));
-        Assert.True(tracker.WasPrompted($"req-{SelfUpdatePromptTracker.MaxRemembered + 4}"));
         Assert.True(tracker.TryBeginPrompt("req-0"));
+        // 최근 항목은 기억에 남아 있다.
+        Assert.False(tracker.TryBeginPrompt($"req-{SelfUpdatePromptTracker.MaxRemembered + 4}"));
     }
 }

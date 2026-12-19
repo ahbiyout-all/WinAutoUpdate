@@ -101,6 +101,12 @@ public sealed class SelfUpdateConfirmationService
         }
         catch (OperationCanceledException)
         {
+            // 제한 시간과 사용자 응답이 겹치면 응답을 우선한다. TryAnswer가 승인을
+            // 반환했는데도 시간 초과로 버리면 사용자는 수락했지만 업데이트가 보류된다.
+            if (pending.Completion.Task.IsCompletedSuccessfully)
+            {
+                return pending.Completion.Task.Result;
+            }
             return SelfUpdateConfirmationOutcome.TimedOut;
         }
         finally
