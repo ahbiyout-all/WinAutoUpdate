@@ -43,6 +43,24 @@ public sealed class SelfUpdatePromptTrackerTests
     }
 
     [Fact]
+    public void ReleasedThenReadded_IsNotForgottenByLaterTrim()
+    {
+        // 해제 후 같은 ID를 다시 등록해도, 순서 목록의 이전 항목 때문에 조기에 잊히면 안 된다.
+        var tracker = new SelfUpdatePromptTracker();
+        Assert.True(tracker.TryBeginPrompt("req-1"));
+        tracker.Release("req-1");
+        Assert.True(tracker.TryBeginPrompt("req-1"));
+
+        // 다시 등록한 요청이 가장 최근이 되도록 다른 요청으로 상한을 채운다.
+        for (var i = 0; i < SelfUpdatePromptTracker.MaxRemembered - 1; i++)
+        {
+            Assert.True(tracker.TryBeginPrompt($"other-{i}"));
+        }
+
+        Assert.True(tracker.WasPrompted("req-1"));
+    }
+
+    [Fact]
     public void OverLimit_DropsOldestMemory()
     {
         var tracker = new SelfUpdatePromptTracker();

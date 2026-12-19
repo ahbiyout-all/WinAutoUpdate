@@ -49,7 +49,16 @@ public sealed class CommandExecutor
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _priorityGate = new(1, 1);
     private readonly object _processedGate = new();
-    private readonly AsyncLocal<bool> _resultHandledForCurrentCommand = new();
+
+    /// <summary>
+    /// 명령 하나의 실행 상태. 결과 전송을 명령이 직접 처리했는지(셀프 업데이트 설치 시작 등)를
+    /// 호출자에게 돌려준다. AsyncLocal은 호출자로 값이 돌아오지 않아 배치가 즉시 성공 결과를
+    /// 보내 버리므로(v0.1.100 설계 무효), 명시적인 객체로 전달한다.
+    /// </summary>
+    private sealed class CommandExecutionContext
+    {
+        public bool ResultHandled { get; set; }
+    }
 
     /// <summary>셀프 업데이트 워치 루프 중복 시작을 막는 잠금.</summary>
     private readonly object _selfUpdateWatchLock = new();
@@ -334,11 +343,12 @@ public sealed class CommandExecutor
             }
 
             CommandResult result;
+            var context = new CommandExecutionContext();
             using var commandTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             commandTimeout.CancelAfter(CommandTimeout(command.Type));
             try
             {
-                result = await ExecuteOneAsync(command, commandTimeout.Token);
+                result = await ExecuteOneAsync(command, commandTimeout.Token, context);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -355,11 +365,9 @@ public sealed class CommandExecutor
                 result = Fail(command, $"명령 실행 중 오류: {ex.Message}");
             }
 
-            if (_resultHandledForCurrentCommand.Value)
-            {
-                _resultHandledForCurrentCommand.Value = false;
-            }
-            else
+            // 셀프 업데이트 설치를 시작한 명령은 결과(성공/실패)를 서비스 재시작 후 버전 확인으로
+            // 확정한다. 지금 성공을 보내면 서버가 첫 결과만 받아들이므로 실패가 성공으로 남는다.
+            if (!context.ResultHandled)
             {
                 await AddResultAsync(result, cancellationToken);
             }
@@ -394,7 +402,8 @@ public sealed class CommandExecutor
 
     private async Task<CommandResult> ExecuteOneAsync(
         AgentCommand command,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CommandExecutionContext context)
     {
         _logger.LogInformation("원격 명령 수신: {Type} ({CommandId})", command.Type, command.CommandId);
 
@@ -721,7 +730,7 @@ public sealed class CommandExecutor
                         payload.Version, installerPath, logPath);
                     // ExecuteBatch가 지금 성공 결과를 보내지 않도록 표시한다. 설치가 실패해도
                     // 서버에 성공으로 남지 않게 서비스 재시작 후 결과를 확정한다.
-                    _resultHandledForCurrentCommand.Value = true;
+                    context.ResultHandled = true;
                     return Ok(command, $"에이전트 업데이트 설치를 시작했습니다 ({payload.Version}).");
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

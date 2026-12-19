@@ -5,6 +5,40 @@
 
 ---
 
+## 2026-12-19 v0.1.123 — 자아성찰·심층 감사 (셀프 업데이트 결과 보고 오류 등)
+
+### 감사 범위
+
+최근 변경분(셀프 업데이트 확인·결과 확정, WUA 컬렉션 우회)과 그 실행 경로를 다시 검토했습니다.
+
+### 발견·수정한 실제 결함 3건
+
+1. **셀프 업데이트 설치 시작 직후 성공 결과가 서버에 남던 문제 (v0.1.100 설계 무효 확인)**
+   - `CommandExecutor`는 `AsyncLocal`로 "이 명령은 결과를 직접 처리했다"를 배치에 전달했습니다.
+   - 그러나 .NET에서 `AsyncLocal` 값은 호출자로 되돌아오지 않습니다(별도 실험으로 확인: 동기·비동기 피호출 모두 `False`).
+   - 서버는 첫 결과만 수락하므로(`LabStore.CompleteCommandResultsAsync`가 `Pending`/`Delivered` 상태만 갱신), 설치 프로그램이 나중에 실패해도 서버에는 영구히 "성공"으로 남았습니다.
+   - 수정: `CommandExecutionContext` 객체를 명령 실행에 명시적으로 전달해 결과 처리 여부를 돌려받습니다.
+2. **COM 열거 우회의 예외 범위 부족**: KB5039302 대응 열거 폴백이 `COMException`만 잡아, 바인더 등 다른 예외가 나면 전체 검색/목록이 실패했습니다. 최선 노력 경로답게 어떤 예외든 부분 결과로 마감하도록 보강했습니다(검색·설치 목록 양쪽).
+3. **`SelfUpdatePromptTracker` 순서 목록 중복**(직전 릴리스에서 추가한 클래스의 자체 결함): 응답 전달 실패로 기억을 해제한 뒤 같은 요청을 다시 등록하면 이전 항목이 순서 목록에 남아, 상한 정리 시 최신 기억이 조기에 삭제될 수 있었습니다. 해제 시 목록에서도 제거합니다.
+
+### 자아성찰 후 유지 판단
+
+- 서버 기본값(`RequireUserConfirmation ?? true`)과 대시보드의 `requireUserConfirmation: true`는 의도된 안전 기본값으로 유지합니다(에이전트의 `AutoApproveAppUpdate` 기본 승인이 최신 에이전트에서 완화).
+- 콘솔 열거(`foreach (dynamic ...)`)는 COM `_NewEnum`을 DLR이 지원하는 범위에서만 동작하며, 실패해도 위 폴백 규칙으로 전체 실패가 되지 않습니다.
+
+### 회귀 테스트 7개 추가
+
+- `WindowsUpdateApiTests`: Count 접근 오류 시 열거 폴백, 열거도 실패할 때 전체 검색 불실패, 정상 컬렉션 읽기·중복 제거, 설치 목록의 같은 폴백 2건.
+- `SelfUpdatePromptTrackerTests`: 해제 후 재등록이 조기 망각되지 않음.
+- `SelfUpdateConfirmationTests`: 배치 결과 억제가 `AsyncLocal`에 의존하지 않음(명시 컨텍스트).
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 966개 통과.
+
+---
+
 ## 2026-12-19 v0.1.122 — 셀프 업데이트 확인 응답 유실 수정
 
 ### 증상과 근거

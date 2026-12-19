@@ -151,7 +151,7 @@ public sealed class WuaClient : IWuaClient, IDisposable
     /// </summary>
     internal static bool IsElementNotFoundError(int hResult) => (uint)hResult == 0x8002802Bu;
 
-    private static void Collect(
+    internal static void Collect(
         dynamic searcher, string criteria, List<WuaUpdate> updates,
         HashSet<string> seen, bool isOptional = false)
     {
@@ -207,9 +207,10 @@ public sealed class WuaClient : IWuaClient, IDisposable
                 AddMapped(update, updates, seen, isOptional);
             }
         }
-        catch (COMException)
+        catch
         {
-            // 열거도 실패하면 이번 검색은 결과 없이 끝낸다.
+            // 열거도 실패하면 이번 검색은 결과 없이 끝낸다. 이 우회는 최선 노력 경로이므로
+            // COM 오류뿐 아니라 바인더 등 어떤 예외도 전체 검색 실패로 키우지 않는다.
         }
     }
 
@@ -388,7 +389,7 @@ public sealed class WuaClient : IWuaClient, IDisposable
         }
     }
 
-    private static void CollectInstalled(
+    internal static void CollectInstalled(
         dynamic searcher,
         string criteria,
         string fallbackType,
@@ -423,9 +424,10 @@ public sealed class WuaClient : IWuaClient, IDisposable
                     AddInstalled(update, fallbackType, results);
                 }
             }
-            catch (COMException)
+            catch
             {
-                // 열거도 실패하면 설치 목록은 찾은 만큼만 남긴다.
+                // 열거도 실패하면 설치 목록은 찾은 만큼만 남긴다. 표시용 목록이므로
+                // COM 오류뿐 아니라 바인더 등 어떤 예외도 전체 조회 실패로 키우지 않는다.
             }
         }
     }

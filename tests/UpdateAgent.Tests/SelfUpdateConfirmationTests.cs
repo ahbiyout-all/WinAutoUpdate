@@ -254,6 +254,19 @@ public sealed class SelfUpdateConfirmationTests
     }
 
     [Fact]
+    public void BatchResultSuppression_DoesNotRelyOnAsyncLocal()
+    {
+        // AsyncLocal 값은 호출자로 돌아오지 않는다(실측). 그에 기대면 셀프 업데이트 설치 시작
+        // 즉시 성공 결과가 서버에 남고(서버는 첫 결과만 수락) 이후 실제 실패가 무시된다.
+        // 결과 처리 여부는 명시적인 실행 컨텍스트로 전달해야 한다.
+        var executor = Read("src/UpdateAgent.Service/Commands/CommandExecutor.cs");
+
+        Assert.DoesNotContain("AsyncLocal<", executor);
+        Assert.Contains("context.ResultHandled = true", executor);
+        Assert.Contains("if (!context.ResultHandled)", executor);
+    }
+
+    [Fact]
     public void LocalControl_AnswerIsNotReadOnly()
     {
         Assert.False(LocalControlActions.IsReadOnly(LocalControlActions.AnswerSelfUpdate));
