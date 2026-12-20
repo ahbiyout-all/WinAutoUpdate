@@ -1215,7 +1215,9 @@ app.MapPost("/api/agents/diagnostics", async (
 
 app.MapGet("/api/admin/agents/{agentId}/diagnostics", (string agentId) =>
 {
-    var agentDirectory = Path.Combine(dataDirectory, "diagnostics", AgentIdGuard.Canonical(agentId));
+    var canonicalAgentId = AgentIdGuard.Canonical(agentId);
+    if (!IsSafeAgentIdSegment(canonicalAgentId)) return Results.BadRequest();
+    var agentDirectory = Path.Combine(dataDirectory, "diagnostics", canonicalAgentId);
     if (!Directory.Exists(agentDirectory)) return Results.Ok(Array.Empty<object>());
 
     var files = new DirectoryInfo(agentDirectory)
@@ -1231,6 +1233,12 @@ app.MapGet("/api/admin/agents/{agentId}/diagnostics", (string agentId) =>
     return Results.Ok(files);
 });
 
+// 경로 조각으로 쓰기 전에 에이전트 ID를 제한한다. Canonical은 정규화만 하므로
+// '..\..' 같은 값이 진단 폴더 밖을 가리키지 못하게 문자 집합을 검증한다.
+static bool IsSafeAgentIdSegment(string agentId) =>
+    agentId.Length is > 0 and <= 64 &&
+    agentId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
 static bool IsDiagnosticFileName(string value) =>
     System.Text.RegularExpressions.Regex.IsMatch(
         value, @"^diag-\d{8}-\d{6}-[0-9a-f]{8}\.zip$",
@@ -1242,8 +1250,9 @@ app.MapGet("/api/admin/agents/{agentId}/diagnostics/{fileName}", (
     // 서버가 만든 이름 형식만 허용해 경로 이탈을 막는다.
     if (!IsDiagnosticFileName(fileName)) return Results.BadRequest();
 
-    var path = Path.Combine(
-        dataDirectory, "diagnostics", AgentIdGuard.Canonical(agentId), fileName);
+    var canonicalAgentId = AgentIdGuard.Canonical(agentId);
+    if (!IsSafeAgentIdSegment(canonicalAgentId)) return Results.BadRequest();
+    var path = Path.Combine(dataDirectory, "diagnostics", canonicalAgentId, fileName);
     if (!File.Exists(path)) return Results.NotFound();
 
     return Results.File(
