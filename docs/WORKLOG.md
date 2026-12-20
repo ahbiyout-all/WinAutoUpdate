@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-20 v0.1.128 — 대기 명령 취소 안전성 수정
+
+### 수정 내용 (자아성찰)
+
+- **전달된 명령 취소가 실제 동작과 어긋나던 문제**: `Delivered` 명령은 에이전트가 이미 실행 중일 수 있어, 서버에서 취소(실패 확정)해도 에이전트는 계속 실행하고 이후 결과는 중복으로 거부됐습니다. `LabStore.CancelPendingCommandAsync`가 `Pending`만 취소하도록 좁히고, 대시보드 목록·안내 문구도 대기 명령만 취소 가능하게 맞췄습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 978개 통과.
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+
+---
+
 ## 2026-12-20 v0.1.127 — 대기 명령 관리 (조회·취소)
 
 ### 추가 기능 (교사 요청)

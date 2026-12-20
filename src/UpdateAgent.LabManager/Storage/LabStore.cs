@@ -2031,8 +2031,9 @@ public sealed class LabStore
     }
 
     /// <summary>
-    /// 아직 처리되지 않은(대기/전달) 명령을 취소 상태로 확정한다.
-    /// 이미 완료·만료된 명령은 바꾸지 않고 false를 돌려준다(에이전트 결과와 충돌하지 않음).
+    /// 아직 에이전트에 전달되지 않은(대기) 명령만 취소 상태로 확정한다.
+    /// 전달된 명령은 에이전트가 이미 실행 중일 수 있어 취소 표시가 실제 동작과 어긋나므로
+    /// 대상에서 제외하고, 완료·만료된 명령도 바꾸지 않고 false를 돌려준다.
     /// </summary>
     public async Task<bool> CancelPendingCommandAsync(
         string agentId,
@@ -2045,7 +2046,7 @@ public sealed class LabStore
         command.CommandText = """
             UPDATE commands SET status = $failed, result_message = $message, completed_at = $now
             WHERE command_id = $id AND agent_id = $agent COLLATE NOCASE
-              AND status IN ($pending, $delivered);
+              AND status = $pending;
             """;
         command.Parameters.AddWithValue("$failed", (int)CommandStatus.Failed);
         command.Parameters.AddWithValue("$message", TextGuard.Truncate(message, TextGuard.MaxAuditTextLength));
@@ -2053,7 +2054,6 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$id", commandId);
         command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
         command.Parameters.AddWithValue("$pending", (int)CommandStatus.Pending);
-        command.Parameters.AddWithValue("$delivered", (int)CommandStatus.Delivered);
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
 
