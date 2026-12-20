@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-20 v0.1.127 — 대기 명령 관리 (조회·취소)
+
+### 추가 기능 (교사 요청)
+
+- **대기 명령 조회·취소**: PC 행 **대기 명령** 버튼이 해당 PC의 명령 목록을 창으로 보여 주고, 아직 처리되지 않은(`pending`/`delivered`) 명령만 **취소**할 수 있습니다.
+  - `LabStore.CancelPendingCommandAsync`: 대기/전달 상태만 실패로 확정(이미 완료·만료된 명령은 변경하지 않음). 에이전트 결과와 충돌하지 않습니다.
+  - API: `POST /api/admin/agents/{agentId}/commands/{commandId}/cancel` (취소 불가면 409). 취소는 `command-cancel` 감사 로그로 남습니다.
+  - 대시보드: `commands-modal`(목록·상태·취소·새로고침).
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 978개 통과.
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+
+---
+
 ## 2026-12-20 v0.1.126 — 서버→에이전트 제어 고도화 (서비스 재시작·진단 수집·결과 요약)
 
 ### 추가 기능 (교사 요청)

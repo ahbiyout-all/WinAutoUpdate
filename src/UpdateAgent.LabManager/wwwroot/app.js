@@ -804,6 +804,7 @@ function renderAgents() {
     actionCell.appendChild(actionButton('자동 로그온', () => openAutoLogonDialog(record)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
+    actionCell.appendChild(actionButton('대기 명령', () => openCommandsDialog(agent)));
     actionCell.appendChild(actionButton('서비스 재시작', () => restartAgentService(agent)));
     actionCell.appendChild(actionButton('진단', () => collectDiagnostics([agent.agentId])));
     actionCell.appendChild(actionButton('진단 파일', () => openLatestDiagnostics(agent)));
@@ -1076,6 +1077,63 @@ async function restartAgentService(agent) {
   await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/restart-service`, { method: 'POST' });
   toast(`${agent.machineName}: 서비스 재시작 명령을 보냈습니다.`, 'success');
   await refresh();
+}
+
+let commandsAgent = null;
+
+// 서버는 enum을 camelCase 문자열로 보내지만, 숫자로 오는 경우도 방어한다.
+function commandStatusKey(command) {
+  const status = command.status;
+  if (typeof status === 'string') return status.toLowerCase();
+  return status === 0 ? 'pending' : status === 1 ? 'delivered' : '';
+}
+
+async function openCommandsDialog(agent) {
+  commandsAgent = agent;
+  $('#commands-modal')?.classList.remove('hidden');
+  $('#commands-title').textContent = `대기 명령 · ${agent.machineName || ''}`;
+  $('#commands-pc').textContent = agent.machineName || agent.agentId;
+  await reloadCommands();
+}
+
+async function reloadCommands() {
+  const list = $('#commands-list');
+  if (!list || !commandsAgent) return;
+  list.innerHTML = '<div class="empty">불러오는 중...</div>';
+  try {
+    const commands = await api(`/api/admin/agents/${encodeURIComponent(commandsAgent.agentId)}/commands`);
+    const pending = (commands || [])
+      .filter((command) => ['pending', 'delivered'].includes(commandStatusKey(command)));
+    list.innerHTML = '';
+    if (pending.length === 0) {
+      list.innerHTML = '<div class="empty">대기 중인 명령이 없습니다.</div>';
+      return;
+    }
+    for (const command of pending) {
+      const row = el('div', 'item-row');
+      row.appendChild(el('div', 'small',
+        `${command.type} · ${timeText(command.createdAt)} (${command.issuedBy || ''})`));
+      row.appendChild(el('span', 'muted small',
+        commandStatusKey(command) === 'delivered' ? '전달됨' : '대기'));
+      row.appendChild(actionButton('취소', () => cancelCommand(command)));
+      list.appendChild(row);
+    }
+  } catch (error) {
+    list.innerHTML = '';
+    list.appendChild(el('div', 'empty', error.message || '명령을 불러오지 못했습니다.'));
+  }
+}
+
+async function cancelCommand(command) {
+  if (!commandsAgent) return;
+  if (!confirm(`${commandsAgent.machineName}: ${command.type} 명령을 취소할까요?`)) return;
+  try {
+    await api(`/api/admin/agents/${encodeURIComponent(commandsAgent.agentId)}/commands/${encodeURIComponent(command.commandId)}/cancel`, { method: 'POST' });
+    toast('명령을 취소했습니다.', 'success');
+  } catch (error) {
+    toast(error.message || '명령을 취소하지 못했습니다.', 'error');
+  }
+  await reloadCommands();
 }
 
 async function collectDiagnostics(agentIds) {
@@ -2303,6 +2361,8 @@ function wireEvents() {
     }
     renderAgents();
   });
+  $('#commands-close')?.addEventListener('click', () => $('#commands-modal')?.classList.add('hidden'));
+  $('#commands-reload')?.addEventListener('click', () => reloadCommands());
   $('#bulk-scope').addEventListener('change', (event) => {
     bulkTargetScope = event.target.value;
     updateBulkActions();

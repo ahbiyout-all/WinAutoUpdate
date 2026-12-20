@@ -379,6 +379,25 @@
     </div>
   </div>
 
+  <!-- 대기 명령 -->
+  <div id="commands-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="commands-title">대기 명령</h3>
+        <button id="commands-close" class="icon-btn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-row"><span>대상 PC</span><span id="commands-pc" class="strong"></span></div>
+        <div class="muted small">아직 에이전트가 처리하지 않은 명령만 취소할 수 있습니다.
+          취소된 명령은 서버에서 실패로 확정되며 에이전트는 실행하지 않습니다.</div>
+        <div id="commands-list" class="item-list"></div>
+        <div class="modal-foot">
+          <button id="commands-reload" class="btn">새로고침</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 작업 상세 -->
   <div id="detail-modal" class="modal hidden">
     <div class="modal-card wide">

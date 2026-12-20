@@ -770,6 +770,27 @@ app.MapGet("/api/admin/agents/{agentId}/commands", async (
     CancellationToken cancellationToken) =>
     Results.Ok(await labStore.GetCommandsAsync(agentId, 100, cancellationToken)));
 
+app.MapPost("/api/admin/agents/{agentId}/commands/{commandId}/cancel", async (
+    string agentId,
+    string commandId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
+
+    var cancelled = await labStore.CancelPendingCommandAsync(
+        agentId, commandId, "교사가 대기 명령을 취소했습니다.", cancellationToken);
+    if (!cancelled)
+    {
+        return Results.Conflict(new { error = "이미 완료·만료됐거나 대기 중이 아닌 명령입니다." });
+    }
+
+    await labStore.AddAuditAsync(
+        "teacher", "command-cancel", agent.Agent.MachineName, commandId, cancellationToken);
+    return Results.Ok(new { cancelled = true });
+});
+
 app.MapPost("/api/admin/agents/{agentId}/commands", async (
     string agentId,
     CommandRequest request,

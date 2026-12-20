@@ -149,15 +149,19 @@ public sealed class AgentControlTests
         Assert.Contains("/api/admin/agents/{agentId}/restart-service", program);
         Assert.Contains("/api/agents/diagnostics", program);
         Assert.Contains("/diagnostics/{fileName}", program);
+        Assert.Contains("/commands/{commandId}/cancel", program);
 
         var appJs = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
         Assert.Contains("bulkRestartService", appJs);
         Assert.Contains("bulkCollectDiagnostics", appJs);
         Assert.Contains("openLatestDiagnostics", appJs);
+        Assert.Contains("openCommandsDialog", appJs);
+        Assert.Contains("cancelCommand", appJs);
 
         var indexHtml = Read("src/UpdateAgent.LabManager/wwwroot/index.html");
         Assert.Contains("bulk-restart-service", indexHtml);
         Assert.Contains("bulk-diagnostics", indexHtml);
+        Assert.Contains("commands-modal", indexHtml);
     }
 
     private static int CountOf(string text, string value)
