@@ -905,10 +905,130 @@ public sealed class CommandExecutor
                 };
             }
 
+            case CommandType.RestartAgentService:
+            {
+                if (_options?.CurrentValue.DryRun == true)
+                    return Ok(command, "DRY RUN: 에이전트 서비스를 재시작하지 않았습니다.");
+
+                // 결과를 보낼 시간을 확보하기 위해 처리 상태를 먼저 저장하고 지연 후 재시작한다.
+                RememberCommand(command.CommandId);
+                if (!await PersistProcessedAsync(cancellationToken))
+                    return Fail(command, "실행 의도를 저장하지 못해 서비스 재시작을 예약하지 않았습니다.");
+
+                try
+                {
+                    using var restart = AgentServiceRestart.Start(UpdateAgentConstants.ServiceName);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "에이전트 서비스 재시작 예약 실패");
+                    return Fail(command, $"서비스 재시작을 예약하지 못했습니다: {ex.Message}");
+                }
+
+                return Ok(command,
+                    $"{AgentServiceRestart.DefaultDelaySeconds}초 후 에이전트 서비스를 재시작합니다. " +
+                    "잠시 후 체크인이 자동으로 다시 시작됩니다.");
+            }
+
+            case CommandType.CollectDiagnostics:
+            {
+                if (_options?.CurrentValue.DryRun == true)
+                    return Ok(command, "DRY RUN: 진단 자료를 수집·전송하지 않았습니다.");
+
+                try
+                {
+                    var summary = await BuildDiagnosticsSummaryAsync(cancellationToken);
+                    var zip = DiagnosticsBundle.Create(summary, UpdateAgentConstants.LogDirectory);
+                    var uploaded = await UploadDiagnosticsAsync(zip, cancellationToken);
+                    return uploaded.Success
+                        ? Ok(command, uploaded.Message)
+                        : Fail(command, uploaded.Message);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "진단 자료 수집·전송 실패");
+                    return Fail(command, $"진단 자료 수집·전송 실패: {ex.Message}");
+                }
+            }
+
             default:
                 return Fail(command, $"지원하지 않는 명령입니다: {command.Type}");
         }
     }
+
+    /// <summary>진단 ZIP의 summary.txt: 버전·서비스·설정 요약. 비밀값(암호)은 넣지 않는다.</summary>
+    private async Task<string> BuildDiagnosticsSummaryAsync(CancellationToken cancellationToken)
+    {
+        var options = _options?.CurrentValue;
+        var os = WindowsOsInfoProvider.GetCurrent();
+        var lines = new List<string>
+        {
+            $"생성 시각(UTC): {UtcClock.Now:O}",
+            $"에이전트 버전: {UpdateAgentConstants.AgentVersion}",
+            $"에이전트 ID: {AgentIdentity.GetAgentId()}",
+            $"PC 이름: {Environment.MachineName}",
+            $"OS: {os.ProductName} ({os.Build})",
+            $"서비스: {UpdateAgentConstants.ServiceName} / LabManager: {UpdateAgentConstants.LabManagerServiceName}",
+            $"서비스 실행 중: {ServiceProbe.IsRunning(UpdateAgentConstants.ServiceName)}",
+            $"LabManager 주소: {SqlOrNone(options?.LabManagerUrl)}",
+            $"체크인 사용: {options?.CheckInEnabled} / DRY RUN: {options?.DryRun}",
+            $"앱 자동 업데이트 승인: {options?.AutoApproveAppUpdate}",
+            $"Windows Update 일시중지 만료: {WindowsUpdatePause.GetPausedUntil()?.ToString("O") ?? "없음"}",
+            $"Windows 자동 로그온(구성됨): {_autoLogon?.GetStatus().Enabled}",
+        };
+
+        if (_runner?.Current?.Summary is { } job)
+        {
+            lines.Add($"현재 작업: {job.JobId} {job.State} ({job.Phase}) 재부팅 {job.RebootCount}/{job.MaxRebootCount}");
+        }
+
+        try
+        {
+            var pending = await LoadPendingSelfUpdateAsync(cancellationToken);
+            lines.Add(pending is null
+                ? "대기 중 셀프 업데이트: 없음"
+                : $"대기 중 셀프 업데이트: {pending.TargetVersion} (시작 {pending.StartedAt:O}, 시도 {pending.Attempts})");
+        }
+        catch (Exception ex)
+        {
+            lines.Add($"대기 중 셀프 업데이트: 확인 실패({ex.GetType().Name})");
+        }
+
+        lines.Add($"대기 중 명령 결과: {SnapshotResults().Count}건");
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    private async Task<(bool Success, string Message)> UploadDiagnosticsAsync(
+        byte[] zip, CancellationToken cancellationToken)
+    {
+        var url = _options?.CurrentValue.LabManagerUrl;
+        if (!UrlGuard.IsHttpUrl(url, out var baseAddress) ||
+            baseAddress is null ||
+            !string.IsNullOrEmpty(baseAddress.UserInfo))
+        {
+            return (false, "LabManager 주소가 없거나 올바르지 않아 진단 자료를 보내지 못했습니다.");
+        }
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, new Uri(baseAddress, "api/agents/diagnostics"));
+        request.Headers.Add("X-Agent-Id", AgentIdentity.GetAgentId());
+        request.Content = new ByteArrayContent(zip);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
+
+        using var response = await http.SendAsync(request, cancellationToken);
+        return response.IsSuccessStatusCode
+            ? (true, $"진단 자료를 서버로 보냈습니다 ({zip.Length / 1024}KB).")
+            : (false, $"진단 자료 전송 실패: LabManager 응답 {(int)response.StatusCode}");
+    }
+
+    private static string SqlOrNone(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "없음" : value;
 
     /// <summary>
     /// 빈 payload는 기본값 사용을 허용하지만, 파싱 실패는 기본값으로 대체하지 않는다.

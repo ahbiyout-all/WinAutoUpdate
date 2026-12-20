@@ -1117,6 +1117,108 @@ app.MapPost("/api/admin/agents/{agentId}/unlock", async (
     return Results.Ok(command);
 });
 
+app.MapPost("/api/admin/agents/{agentId}/restart-service", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "에이전트를 찾을 수 없습니다." });
+
+    var command = NewCommand(agentId, CommandType.RestartAgentService, "{}");
+    await labStore.AddCommandWithAuditAsync(
+        command,
+        "teacher", "restart-service", agent.Agent.MachineName,
+        "에이전트 서비스 재시작", cancellationToken);
+
+    return Results.Ok(command);
+});
+
+// 에이전트가 수집한 진단 ZIP을 받아 디스크에 보관한다. 인증이 없는 랩 LAN 전제는
+// 다른 /api/agents/* 경로와 같다. 파일 이름은 서버가 만든다(경로 주입 차단).
+const int maxDiagnosticsBytes = 32 * 1024 * 1024;
+app.MapPost("/api/agents/diagnostics", async (
+    HttpRequest http,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agentIdRaw = http.Headers["X-Agent-Id"].ToString();
+    if (string.IsNullOrWhiteSpace(agentIdRaw))
+        return Results.BadRequest(new { error = "에이전트 ID가 없습니다." });
+
+    var agentId = AgentIdGuard.Canonical(agentIdRaw);
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 에이전트입니다." });
+
+    // 전역 Kestrel 상한(4MB)은 체크인용이다. 진단 ZIP만 이 요청에 한해 더 허용한다.
+    if (http.HttpContext.Features
+            .Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()
+        is { IsReadOnly: false } sizeFeature)
+    {
+        sizeFeature.MaxRequestBodySize = maxDiagnosticsBytes;
+    }
+    if (http.ContentLength > maxDiagnosticsBytes) return Results.StatusCode(413);
+
+    using var buffer = new MemoryStream();
+    var chunk = new byte[81920];
+    int read;
+    while ((read = await http.Body.ReadAsync(chunk, cancellationToken)) > 0)
+    {
+        if (buffer.Length + read > maxDiagnosticsBytes) return Results.StatusCode(413);
+        buffer.Write(chunk, 0, read);
+    }
+    if (buffer.Length == 0) return Results.BadRequest(new { error = "진단 자료가 비어 있습니다." });
+
+    var agentDirectory = Path.Combine(dataDirectory, "diagnostics", agentId);
+    Directory.CreateDirectory(agentDirectory);
+    var fileName = $"diag-{UtcTimestamps.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}.zip";
+    await File.WriteAllBytesAsync(
+        Path.Combine(agentDirectory, fileName), buffer.ToArray(), cancellationToken);
+
+    await labStore.AddAuditAsync(
+        "agent", "diagnostics-upload", agent.Agent.MachineName,
+        $"{fileName} ({buffer.Length / 1024}KB)", cancellationToken);
+
+    return Results.Ok(new { fileName });
+});
+
+app.MapGet("/api/admin/agents/{agentId}/diagnostics", (string agentId) =>
+{
+    var agentDirectory = Path.Combine(dataDirectory, "diagnostics", AgentIdGuard.Canonical(agentId));
+    if (!Directory.Exists(agentDirectory)) return Results.Ok(Array.Empty<object>());
+
+    var files = new DirectoryInfo(agentDirectory)
+        .EnumerateFiles("diag-*.zip")
+        .OrderByDescending(file => file.LastWriteTimeUtc)
+        .Select(file => new
+        {
+            fileName = file.Name,
+            sizeBytes = file.Length,
+            updatedAt = file.LastWriteTimeUtc,
+        })
+        .ToList();
+    return Results.Ok(files);
+});
+
+static bool IsDiagnosticFileName(string value) =>
+    System.Text.RegularExpressions.Regex.IsMatch(
+        value, @"^diag-\d{8}-\d{6}-[0-9a-f]{8}\.zip$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+app.MapGet("/api/admin/agents/{agentId}/diagnostics/{fileName}", (
+    string agentId, string fileName) =>
+{
+    // 서버가 만든 이름 형식만 허용해 경로 이탈을 막는다.
+    if (!IsDiagnosticFileName(fileName)) return Results.BadRequest();
+
+    var path = Path.Combine(
+        dataDirectory, "diagnostics", AgentIdGuard.Canonical(agentId), fileName);
+    if (!File.Exists(path)) return Results.NotFound();
+
+    return Results.File(
+        File.ReadAllBytes(path), "application/zip", fileName);
+});
+
 // 브라우저 앱 모드에서는 window.open이 차단되므로, 교사 PC의 상주 트레이를 거쳐
 // 모니터 전용 런처(--monitor)로 별도 앱 창을 연다. 트레이가 없으면 409로 알려준다.
 app.MapPost("/api/admin/monitor/open", async (

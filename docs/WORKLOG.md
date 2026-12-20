@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-20 v0.1.126 — 서버→에이전트 제어 고도화 (서비스 재시작·진단 수집·결과 요약)
+
+### 추가 기능 (교사 요청)
+
+1. **원격 서비스 재시작** (`RestartAgentService`, 명령 21, capability 게이트)
+   - 에이전트 서비스는 실행 중인 자기 프로세스를 멈출 수 없으므로, 분리된 cmd 프로세스가 5초 후 `sc stop` → 대기 → `sc start`(일시 실패 대비 2회 시도)를 수행합니다.
+   - 대시보드: PC 행 **서비스 재시작**, 일괄 **서비스 재시작** 버튼. API: `POST /api/admin/agents/{agentId}/restart-service`.
+   - 서비스 이름은 허용 문자만 남겨 명령줄 주입을 막습니다(`AgentServiceRestart.NormalizeServiceName`).
+2. **원격 진단 수집** (`CollectDiagnostics`, 명령 22, capability 게이트)
+   - 에이전트가 요약(버전·OS·서비스 상태·LabManager 주소·체크인/DRY RUN/자동 승인 옵션·Windows 업데이트 일시중지·자동 로그온 구성 여부·현재 작업·대기 셀프 업데이트·대기 명령 결과 수)과 최근 로그(오늘 서비스 로그 + 최신 에이전트 업데이트 로그, 파일당 끝 2MB·최대 3개)를 ZIP으로 만들어 `POST /api/agents/diagnostics`로 업로드합니다. 암호 등 비밀값은 넣지 않습니다.
+   - LabManager는 `{DataDirectory}\diagnostics\{agentId}\`에 저장합니다(32MB 상한, 전역 4MB Kestrel 상한은 이 요청에 한해 완화, 파일 이름은 서버가 생성). 업로드는 감사 로그에 남습니다.
+   - 대시보드: PC 행 **진단**(수집 요청)·**진단 파일**(최신 ZIP 내려받기), 일괄 **진단 수집**.
+   - API: `GET /api/admin/agents/{agentId}/diagnostics`(목록), `GET /api/admin/agents/{agentId}/diagnostics/{fileName}`(다운로드, 서버가 만든 이름 형식만 허용).
+3. **일괄 명령 결과 요약 개선**: 실패 사유를 PC 수와 함께 묶어(예: `3대: 오프라인`) 최대 2개 사유를 표시합니다.
+
+### 회귀 테스트 12개 추가 (`AgentControlTests`)
+
+- 새 명령 2종의 capability 게이트, 재시작 명령줄(지연·중지 1회·시작 2회), 서비스 이름 정리, 지연 상한.
+- 진단 ZIP 내용(요약·로그), 로그 선택(최신 서비스 + 최신 업데이트 로그, 최대 3개), 없는 폴더 처리, 로그 끝부분만 읽기.
+- 대시보드·서버 엔드포인트 연결 확인.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 978개 통과.
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+
+---
+
 ## 2026-12-19 v0.1.125 — 업데이트 시작 시 항상 사전 재부팅
 
 ### 변경 내용 (교사 요청)

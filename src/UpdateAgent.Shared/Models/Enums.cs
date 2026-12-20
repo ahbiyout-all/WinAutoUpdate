@@ -73,6 +73,9 @@ public enum CommandType
     // Windows 부팅 자동 로그온(Winlogon) 설정/해제. 암호는 LSA 비밀 + DPAPI로만 보관한다.
     ConfigureAutoLogon = 19,
     ClearAutoLogon = 20,
+    // 에이전트 서비스 재시작과 진단 수집. 구버전 에이전트는 지원 목록으로 게이트한다.
+    RestartAgentService = 21,
+    CollectDiagnostics = 22,
 }
 
 public enum CommandStatus

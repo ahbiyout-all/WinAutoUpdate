@@ -24,7 +24,8 @@ public static class CommandCapabilities
         type is CommandType.ApplyPowerSchedule or CommandType.ClearPowerSchedule or CommandType.UpdateAgent
             or CommandType.ListInstalledUpdates or CommandType.RemoveInstalledUpdates
             or CommandType.PauseWindowsUpdate or CommandType.ResumeWindowsUpdate
-            or CommandType.ConfigureAutoLogon or CommandType.ClearAutoLogon;
+            or CommandType.ConfigureAutoLogon or CommandType.ClearAutoLogon
+            or CommandType.RestartAgentService or CommandType.CollectDiagnostics;
 
     /// <summary>에이전트가 보낸 지원 목록에 해당 명령이 있는지 확인한다.</summary>
     public static bool Supports(AgentInfo? agent, CommandType type)

@@ -804,6 +804,9 @@ function renderAgents() {
     actionCell.appendChild(actionButton('자동 로그온', () => openAutoLogonDialog(record)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
+    actionCell.appendChild(actionButton('서비스 재시작', () => restartAgentService(agent)));
+    actionCell.appendChild(actionButton('진단', () => collectDiagnostics([agent.agentId])));
+    actionCell.appendChild(actionButton('진단 파일', () => openLatestDiagnostics(agent)));
     actionCell.appendChild(actionButton('해제', () => unlockAgent(agent)));
     actionCell.appendChild(actionButton('재부팅', () => rebootAgent(agent)));
     actionCell.appendChild(actionButton('종료', () => shutdownAgent(agent)));
@@ -1066,6 +1069,55 @@ async function updateAgents(agentIds) {
 async function unlockAgent(agent) {
   await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/unlock`, { method: 'POST' });
   toast(`${agent.machineName}: 입력 잠금 해제 명령을 보냈습니다.`, 'success');
+}
+
+async function restartAgentService(agent) {
+  if (!confirm(`${agent.machineName} PC의 에이전트 서비스를 재시작할까요?\n재시작 중 잠시 체크인이 끊길 수 있습니다.`)) return;
+  await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/restart-service`, { method: 'POST' });
+  toast(`${agent.machineName}: 서비스 재시작 명령을 보냈습니다.`, 'success');
+  await refresh();
+}
+
+async function collectDiagnostics(agentIds) {
+  if (!agentIds || agentIds.length === 0) {
+    toast('먼저 대상 PC를 선택하거나 적용 대상을 바꾸세요.', 'error');
+    return;
+  }
+  let succeeded = 0;
+  const failures = [];
+  for (const agentId of agentIds) {
+    try {
+      await api(`/api/admin/agents/${encodeURIComponent(agentId)}/commands`, {
+        method: 'POST',
+        body: JSON.stringify({ type: 'collectDiagnostics' }),
+      });
+      succeeded++;
+    } catch (error) {
+      failures.push(error.message || '실패');
+    }
+  }
+  if (succeeded > 0) {
+    toast(`진단 수집: ${succeeded}대에 요청했습니다.` +
+      (failures.length ? ` (${failures.length}대 실패: ${failures[0]})` : ''), 'success');
+  } else {
+    toast(`진단 수집 실패: ${failures[0] || '요청할 PC가 없습니다.'}`, 'error');
+  }
+  await refresh();
+}
+
+async function openLatestDiagnostics(agent) {
+  const files = await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/diagnostics`);
+  if (!files || files.length === 0) {
+    toast(`${agent.machineName}: 진단 파일이 없습니다. 먼저 진단을 수집하세요.`, 'error');
+    return;
+  }
+  // 앱 모드 창에서는 window.open이 막힐 수 있어 링크 클릭으로 내려받는다.
+  const link = document.createElement('a');
+  link.href = `/api/admin/agents/${encodeURIComponent(agent.agentId)}/diagnostics/${encodeURIComponent(files[0].fileName)}`;
+  link.download = files[0].fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function windowsPauseActive(record) {
@@ -1339,11 +1391,25 @@ async function bulkAgentCommand(label, suffix, payload = null, confirmText = nul
 
   if (succeeded > 0) {
     toast(`${label}: ${succeeded}대에 적용했습니다.` +
-      (failures.length ? ` (${failures.length}대 실패: ${failures[0]})` : ''), 'success');
+      (failures.length ? ` (${summarizeFailures(failures)})` : ''), 'success');
   } else {
-    toast(`${label} 실패: ${failures[0] || '적용에 실패했습니다.'}`, 'error');
+    toast(`${label} 실패: ${summarizeFailures(failures) || '적용에 실패했습니다.'}`, 'error');
   }
   await refresh();
+}
+
+// 같은 실패 사유를 묶어 "3대: 오프라인, 1대: 지원하지 않음"처럼 요약한다.
+function summarizeFailures(failures) {
+  const groups = new Map();
+  for (const message of failures) {
+    const key = (message || '실패').trim();
+    groups.set(key, (groups.get(key) || 0) + 1);
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([message, count]) => `${count}대: ${message}`)
+    .join(', ');
 }
 
 async function bulkWake() {
@@ -1409,6 +1475,20 @@ async function bulkAutoLogonClear() {
 
 async function bulkUnlock() {
   await bulkAgentCommand('잠금 해제', 'unlock');
+}
+
+async function bulkRestartService() {
+  const summary = bulkTargetSummary();
+  await bulkAgentCommand(
+    '서비스 재시작',
+    'restart-service',
+    null,
+    `${bulkScopeLabel()} ${summary.total}대(온라인 ${summary.online}대)의 에이전트 서비스를 재시작할까요?\n` +
+    '재시작 중 잠시 체크인이 끊길 수 있습니다.');
+}
+
+async function bulkCollectDiagnostics() {
+  await collectDiagnostics(bulkTargetIds());
 }
 
 async function bulkReboot() {
@@ -2243,6 +2323,8 @@ function wireEvents() {
     ['#bulk-windows-resume', bulkWindowsResume, 'Windows 업데이트 재개'],
     ['#bulk-start', bulkStart, '업데이트 시작'],
     ['#bulk-agent-update', bulkAgentUpdate, '에이전트 업데이트'],
+    ['#bulk-restart-service', bulkRestartService, '서비스 재시작'],
+    ['#bulk-diagnostics', bulkCollectDiagnostics, '진단 수집'],
     ['#bulk-autologon-clear', bulkAutoLogonClear, '자동 로그온 해제'],
     ['#bulk-unlock', bulkUnlock, '잠금 해제'],
     ['#bulk-reboot', bulkReboot, '재부팅'],
