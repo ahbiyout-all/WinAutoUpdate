@@ -1103,19 +1103,23 @@ async function reloadCommands() {
   try {
     const commands = await api(`/api/admin/agents/${encodeURIComponent(commandsAgent.agentId)}/commands`);
     // 전달된 명령은 에이전트가 이미 실행 중일 수 있어 취소할 수 없다(서버도 대기만 허용).
+    // 다만 현재 무엇이 실행 중인지 보이도록 전달된 명령도 표시한다.
     const pending = (commands || [])
-      .filter((command) => commandStatusKey(command) === 'pending');
+      .filter((command) => ['pending', 'delivered'].includes(commandStatusKey(command)));
     list.innerHTML = '';
     if (pending.length === 0) {
       list.innerHTML = '<div class="empty">대기 중인 명령이 없습니다.</div>';
       return;
     }
     for (const command of pending) {
+      const isPending = commandStatusKey(command) === 'pending';
       const row = el('div', 'item-row');
       row.appendChild(el('div', 'small',
         `${command.type} · ${timeText(command.createdAt)} (${command.issuedBy || ''})`));
-      row.appendChild(el('span', 'muted small', '대기'));
-      row.appendChild(actionButton('취소', () => cancelCommand(command)));
+      row.appendChild(el('span', 'muted small', isPending ? '대기' : '전달됨'));
+      if (isPending) {
+        row.appendChild(actionButton('취소', () => cancelCommand(command)));
+      }
       list.appendChild(row);
     }
   } catch (error) {
