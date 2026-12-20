@@ -512,6 +512,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/agents/diagnostics` | 에이전트 진단 ZIP 업로드 (에이전트 전용) |
 | GET | `/api/admin/agents/{id}/diagnostics` | 보관된 진단 파일 목록 |
 | GET | `/api/admin/agents/{id}/diagnostics/{fileName}` | 진단 파일 다운로드 |
+| GET | `/api/admin/agents/{id}/diagnostics/{fileName}/preview` | 진단 ZIP 요약·로그 미리보기 (서버에서 읽기 전용, 항목당 최대 128KB) |
 | GET/PUT/DELETE | `/api/admin/agents/{id}/policy` | PC별 정책 조회/저장/초기화 |
 | GET | `/api/admin/agents/policies` | 개별 정책을 저장한 PC 목록 |
 | POST | `/api/admin/agents/{id}/wake` | Wake-on-LAN |

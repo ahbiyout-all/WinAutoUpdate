@@ -399,6 +399,35 @@ select.text-input { appearance: auto; }
 .diagnosis-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 /* 작업 상세 위에서 열리므로 다른 모달보다 위에 둔다. */
 #diagnosis-modal { z-index: 60; }
+.diagnostics-item { grid-template-columns: 1fr auto; align-items: center; }
+.diagnostics-actions { display: flex; gap: 4px; }
+.diagnostics-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border-radius: 8px;
+}
+.diagnostics-entry-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+.diagnostics-text {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: rgba(4, 7, 12, 0.5);
+  border-radius: 6px;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+  line-height: 1.45;
+}
 .item-state { font-size: 11px; font-weight: 600; color: var(--muted); }
 .state-installed { color: #86efac; }
 .state-failed, .state-skipped { color: #fca5a5; }

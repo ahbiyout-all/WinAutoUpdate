@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-21 v0.1.134 — 진단 ZIP 미리보기
+
+### 추가 기능
+
+- **진단 미리보기 API**: `GET /api/admin/agents/{agentId}/diagnostics/{fileName}/preview`. 서버에 보관된 진단 ZIP을 압축 해제하지 않고 메모리에서 읽어 `summary.txt`·최근 로그의 내용을 JSON으로 돌려줍니다. ZIP 다운로드 없이 대시보드에서 바로 확인할 수 있습니다.
+- **안전 상한** (`DiagnosticsPreview`): 항목 20개, 항목당 128KB(로그는 끝부분/요약은 앞부분), 전체 표시 512KB, 항목당 원본 8MB, ZIP당 압축 해제 32MB. 비텍스트 항목은 목록만 표시하고, 손상 ZIP은 422로 안내합니다. 텍스트가 아닌 항목(.txt/.log/.json 외)은 미리보기를 생략합니다.
+- **대시보드**: PC 행 **진단 파일** 버튼이 바로 다운로드하던 동작을 `diagnostics-modal`로 바꿔, 보관된 진단 파일 목록(최신순, 최대 10개)과 선택 파일의 미리보기를 보여 줍니다. **미리보기**·**다운로드**·**새로고침** 버튼 제공, 최신 파일은 자동 미리보기.
+- 경로 검증(`IsDiagnosticFileName`, `IsSafeAgentIdSegment`)은 기존 다운로드와 동일하게 적용합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 998개 통과(신규 `DiagnosticsPreviewTests` 8개 포함).
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+- 스모크: 임시 데이터 폴더로 서버 실행 → 체크인 → 진단 ZIP 업로드 → 목록·미리보기 응답(항목 2개·텍스트 길이 확인) → 잘못된 파일명 400·없는 파일 404 확인.
+
+---
+
 ## 2026-12-21 v0.1.133 — 작업 정체 원인 진단 패널
 
 ### 추가 기능

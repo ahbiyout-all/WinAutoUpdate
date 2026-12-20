@@ -1288,6 +1288,29 @@ app.MapGet("/api/admin/agents/{agentId}/diagnostics/{fileName}", (
         File.ReadAllBytes(path), "application/zip", fileName);
 });
 
+// 진단 ZIP을 내려받지 않고 서버에서 바로 요약·최근 로그를 확인한다.
+// 압축을 풀지 않고 메모리에서만 읽으며 항목 수·용량 상한은 DiagnosticsPreview가 강제한다.
+app.MapGet("/api/admin/agents/{agentId}/diagnostics/{fileName}/preview", (
+    string agentId, string fileName) =>
+{
+    if (!IsDiagnosticFileName(fileName))
+        return Results.BadRequest(new { error = "진단 파일 이름이 올바르지 않습니다." });
+
+    var canonicalAgentId = AgentIdGuard.Canonical(agentId);
+    if (!IsSafeAgentIdSegment(canonicalAgentId))
+        return Results.BadRequest(new { error = "에이전트 ID 형식이 올바르지 않습니다." });
+
+    var path = Path.Combine(dataDirectory, "diagnostics", canonicalAgentId, fileName);
+    var file = new FileInfo(path);
+    if (!file.Exists) return Results.NotFound(new { error = "진단 파일을 찾을 수 없습니다." });
+
+    var updatedAt = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
+    if (!DiagnosticsPreview.TryRead(path, fileName, updatedAt, out var preview, out var error))
+        return Results.UnprocessableEntity(new { error });
+
+    return Results.Ok(preview);
+});
+
 // 브라우저 앱 모드에서는 window.open이 차단되므로, 교사 PC의 상주 트레이를 거쳐
 // 모니터 전용 런처(--monitor)로 별도 앱 창을 연다. 트레이가 없으면 409로 알려준다.
 app.MapPost("/api/admin/monitor/open", async (

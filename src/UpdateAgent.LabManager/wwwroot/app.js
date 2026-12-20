@@ -1082,6 +1082,9 @@ async function restartAgentService(agent) {
 
 let commandsAgent = null;
 let diagnosisAgent = null;
+let diagnosticsAgent = null;
+let diagnosticsFiles = [];
+let diagnosticsSelectedFile = '';
 
 const DIAGNOSIS_LABELS = { critical: '심각', warning: '주의', info: '정보' };
 const DIAGNOSIS_TONES = { critical: 'red', warning: 'amber', info: 'gray' };
@@ -1223,19 +1226,121 @@ async function collectDiagnostics(agentIds) {
   await refresh();
 }
 
-async function openLatestDiagnostics(agent) {
-  const files = await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/diagnostics`);
-  if (!files || files.length === 0) {
-    toast(`${agent.machineName}: 진단 파일이 없습니다. 먼저 진단을 수집하세요.`, 'error');
-    return;
-  }
+function diagnosticsSizeText(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value < 0) return ABSENT;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function downloadDiagnosticsFile(fileName) {
+  if (!diagnosticsAgent || !fileName) return;
   // 앱 모드 창에서는 window.open이 막힐 수 있어 링크 클릭으로 내려받는다.
   const link = document.createElement('a');
-  link.href = `/api/admin/agents/${encodeURIComponent(agent.agentId)}/diagnostics/${encodeURIComponent(files[0].fileName)}`;
-  link.download = files[0].fileName;
+  link.href = `/api/admin/agents/${encodeURIComponent(diagnosticsAgent.agentId)}/diagnostics/${encodeURIComponent(fileName)}`;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   link.remove();
+}
+
+async function openLatestDiagnostics(agent) {
+  diagnosticsAgent = agent;
+  diagnosticsFiles = [];
+  diagnosticsSelectedFile = '';
+  $('#diagnostics-modal')?.classList.remove('hidden');
+  $('#diagnostics-title').textContent = `진단 파일 · ${agent.machineName || agent.agentId}`;
+  await reloadDiagnosticsList(true);
+}
+
+async function reloadDiagnosticsList(autoPreview = false) {
+  if (!diagnosticsAgent) return;
+  const list = $('#diagnostics-list');
+  const preview = $('#diagnostics-preview');
+  if (!list || !preview) return;
+  list.innerHTML = '<div class="empty">불러오는 중...</div>';
+  preview.innerHTML = '';
+  try {
+    const files = await api(`/api/admin/agents/${encodeURIComponent(diagnosticsAgent.agentId)}/diagnostics`);
+    diagnosticsFiles = Array.isArray(files) ? files : [];
+    diagnosticsSelectedFile = '';
+    list.innerHTML = '';
+    if (diagnosticsFiles.length === 0) {
+      list.innerHTML = '<div class="empty">보관된 진단 파일이 없습니다. 먼저 진단을 수집하세요.</div>';
+      return;
+    }
+    for (const file of diagnosticsFiles) {
+      const row = el('div', 'item-row diagnostics-item');
+      const info = el('div');
+      info.appendChild(el('div', 'small mono', file.fileName || ''));
+      info.appendChild(el('div', 'muted small',
+        `${diagnosticsSizeText(file.sizeBytes)} · ${timeText(file.updatedAt)}`));
+      row.appendChild(info);
+      const buttons = el('div', 'diagnostics-actions');
+      buttons.appendChild(actionButton('미리보기', () => loadDiagnosticsPreview(file.fileName)));
+      buttons.appendChild(actionButton('다운로드', () => downloadDiagnosticsFile(file.fileName)));
+      row.appendChild(buttons);
+      list.appendChild(row);
+    }
+    if (autoPreview) await loadDiagnosticsPreview(diagnosticsFiles[0].fileName);
+  } catch (error) {
+    diagnosticsFiles = [];
+    list.innerHTML = '';
+    list.appendChild(el('div', 'empty', error.message || '진단 파일 목록을 불러오지 못했습니다.'));
+  }
+}
+
+async function loadDiagnosticsPreview(fileName) {
+  if (!diagnosticsAgent || !fileName) return;
+  diagnosticsSelectedFile = fileName;
+  const host = $('#diagnostics-preview');
+  if (!host) return;
+  host.innerHTML = '<div class="empty">미리보기를 불러오는 중...</div>';
+  try {
+    const data = await api(`/api/admin/agents/${encodeURIComponent(diagnosticsAgent.agentId)}/diagnostics/${encodeURIComponent(fileName)}/preview`);
+    if (diagnosticsSelectedFile !== fileName) return;
+    renderDiagnosticsPreview(data);
+  } catch (error) {
+    if (diagnosticsSelectedFile !== fileName) return;
+    host.innerHTML = '';
+    host.appendChild(el('div', 'empty', error.message || '진단 파일을 미리보지 못했습니다.'));
+  }
+}
+
+function renderDiagnosticsPreview(data) {
+  const host = $('#diagnostics-preview');
+  if (!host) return;
+  const entries = Array.isArray(data.entries) ? data.entries : [];
+  host.innerHTML = '';
+  const summary = el('div', 'detail-block');
+  summary.innerHTML = `
+    <div class="detail-row"><span>파일</span><span class="mono">${escapeHtml(data.fileName || '')}</span></div>
+    <div class="detail-row"><span>크기</span><span>${escapeHtml(diagnosticsSizeText(data.fileSizeBytes))}</span></div>
+    <div class="detail-row"><span>기록</span><span>${escapeHtml(timeText(data.updatedAt))}</span></div>
+    <div class="detail-row"><span>항목</span><span>${escapeHtml(String(entries.length))}개${data.entriesTruncated ? ' (앞부분만 표시)' : ''}</span></div>`;
+  host.appendChild(summary);
+
+  if (entries.length === 0) {
+    host.appendChild(el('div', 'empty', 'ZIP 안에 표시할 항목이 없습니다.'));
+    return;
+  }
+
+  for (const entry of entries) {
+    const section = el('div', 'diagnostics-entry');
+    const head = el('div', 'diagnostics-entry-head');
+    head.appendChild(el('span', 'mono small', entry.name || ''));
+    head.appendChild(el('span', 'muted small',
+      diagnosticsSizeText(entry.sizeBytes) + (entry.truncated ? ' · 일부' : '')));
+    section.appendChild(head);
+    if (entry.text !== null && entry.text !== undefined) {
+      const pre = el('pre', 'diagnostics-text');
+      pre.textContent = entry.text;
+      section.appendChild(pre);
+    }
+    if (entry.note) section.appendChild(el('div', 'muted small', entry.note));
+    host.appendChild(section);
+  }
 }
 
 function windowsPauseActive(record) {
@@ -2431,6 +2536,15 @@ function wireEvents() {
   $('#detail-diagnosis-button')?.addEventListener('click', () => {
     if (!detailJob || !detailJob.agentId) return;
     openDiagnosis({ agentId: detailJob.agentId, machineName: detailJob.agentName });
+  });
+  $('#diagnostics-close')?.addEventListener('click', () => $('#diagnostics-modal')?.classList.add('hidden'));
+  $('#diagnostics-reload')?.addEventListener('click', () => reloadDiagnosticsList(true));
+  $('#diagnostics-download')?.addEventListener('click', () => {
+    const fileName = diagnosticsSelectedFile || diagnosticsFiles[0]?.fileName;
+    if (fileName) downloadDiagnosticsFile(fileName);
+  });
+  $('#diagnostics-modal')?.addEventListener('click', (event) => {
+    if (event.target === $('#diagnostics-modal')) $('#diagnostics-modal')?.classList.add('hidden');
   });
   $('#bulk-scope').addEventListener('change', (event) => {
     bulkTargetScope = event.target.value;
