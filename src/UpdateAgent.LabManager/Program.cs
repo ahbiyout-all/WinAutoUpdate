@@ -1196,6 +1196,16 @@ app.MapPost("/api/agents/diagnostics", async (
     await File.WriteAllBytesAsync(
         Path.Combine(agentDirectory, fileName), buffer.ToArray(), cancellationToken);
 
+    // 오래된 진단 파일은 PC별 최신 10개만 남긴다(디스크 무한 증가 방지).
+    foreach (var old in new DirectoryInfo(agentDirectory)
+                 .EnumerateFiles("diag-*.zip")
+                 .OrderByDescending(file => file.LastWriteTimeUtc)
+                 .Skip(10))
+    {
+        try { old.Delete(); }
+        catch { /* 사용 중인 파일은 다음 업로드에서 다시 시도한다. */ }
+    }
+
     await labStore.AddAuditAsync(
         "agent", "diagnostics-upload", agent.Agent.MachineName,
         $"{fileName} ({buffer.Length / 1024}KB)", cancellationToken);
