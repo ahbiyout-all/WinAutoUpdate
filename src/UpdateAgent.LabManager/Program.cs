@@ -1168,6 +1168,7 @@ app.MapPost("/api/agents/diagnostics", async (
         return Results.BadRequest(new { error = "에이전트 ID가 없습니다." });
 
     var agentId = AgentIdGuard.Canonical(agentIdRaw);
+    if (!IsSafeAgentIdSegment(agentId)) return Results.BadRequest(new { error = "에이전트 ID 형식이 올바르지 않습니다." });
     var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     if (agent is null) return Results.NotFound(new { error = "등록되지 않은 에이전트입니다." });
 
