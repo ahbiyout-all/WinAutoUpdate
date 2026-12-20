@@ -388,6 +388,17 @@ select.text-input { appearance: auto; }
   align-items: center;
 }
 .item-error { grid-column: 1 / -1; color: #fca5a5; }
+.diagnosis-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border-radius: 8px;
+}
+.diagnosis-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+/* 작업 상세 위에서 열리므로 다른 모달보다 위에 둔다. */
+#diagnosis-modal { z-index: 60; }
 .item-state { font-size: 11px; font-weight: 600; color: var(--muted); }
 .state-installed { color: #86efac; }
 .state-failed, .state-skipped { color: #fca5a5; }

@@ -770,6 +770,34 @@ app.MapGet("/api/admin/agents/{agentId}/commands", async (
     CancellationToken cancellationToken) =>
     Results.Ok(await labStore.GetCommandsAsync(agentId, 100, cancellationToken)));
 
+// "왜 멈췄나"를 한 번에 보여주기 위해 체크인·작업·명령을 서버에서 함께 판정한다.
+// 읽기 전용이며 어떤 상태도 바꾸지 않는다.
+app.MapGet("/api/admin/agents/{agentId}/diagnosis", async (
+    string agentId,
+    LabStore labStore,
+    CancellationToken cancellationToken) =>
+{
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
+    if (agent is null) return Results.NotFound(new { error = "등록되지 않은 에이전트입니다." });
+
+    var job = await labStore.GetLatestJobForAgentAsync(agentId, cancellationToken);
+    var commands = await labStore.GetCommandsAsync(agentId, 50, cancellationToken);
+    var now = UtcClock.Now;
+    var findings = StallDiagnosis.Analyze(agent, job, commands, now);
+    return Results.Ok(new
+    {
+        agentId = agent.Agent.AgentId,
+        machineName = agent.Agent.MachineName,
+        online = agent.Online,
+        lastSeen = agent.LastSeen,
+        generatedAt = now,
+        jobId = job?.Summary.JobId,
+        jobState = job?.Summary.State,
+        jobStateLabel = job?.Summary.StateLabel,
+        findings,
+    });
+});
+
 app.MapPost("/api/admin/agents/{agentId}/commands/{commandId}/cancel", async (
     string agentId,
     string commandId,

@@ -805,6 +805,7 @@ function renderAgents() {
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
     actionCell.appendChild(actionButton('대기 명령', () => openCommandsDialog(agent)));
+    actionCell.appendChild(actionButton('원인', () => openDiagnosis(agent)));
     actionCell.appendChild(actionButton('서비스 재시작', () => restartAgentService(agent)));
     actionCell.appendChild(actionButton('진단', () => collectDiagnostics([agent.agentId])));
     actionCell.appendChild(actionButton('진단 파일', () => openLatestDiagnostics(agent)));
@@ -1080,6 +1081,61 @@ async function restartAgentService(agent) {
 }
 
 let commandsAgent = null;
+let diagnosisAgent = null;
+
+const DIAGNOSIS_LABELS = { critical: '심각', warning: '주의', info: '정보' };
+const DIAGNOSIS_TONES = { critical: 'red', warning: 'amber', info: 'gray' };
+
+// "왜 멈췄나"를 서버 판정으로 보여준다. 읽기 전용이며 명령을 보내지 않는다.
+async function openDiagnosis(agent) {
+  if (!agent || !agent.agentId) return;
+  diagnosisAgent = agent;
+  $('#diagnosis-modal')?.classList.remove('hidden');
+  $('#diagnosis-title').textContent = `정체 원인 · ${agent.machineName || agent.agentId}`;
+  await reloadDiagnosis();
+}
+
+async function reloadDiagnosis() {
+  if (!diagnosisAgent) return;
+  const summary = $('#diagnosis-summary');
+  const host = $('#diagnosis-findings');
+  if (!summary || !host) return;
+  host.innerHTML = '<div class="empty">불러오는 중...</div>';
+  try {
+    const data = await api(`/api/admin/agents/${encodeURIComponent(diagnosisAgent.agentId)}/diagnosis`);
+    const findings = Array.isArray(data.findings) ? data.findings : [];
+    const counts = { critical: 0, warning: 0, info: 0 };
+    for (const finding of findings) {
+      const key = String(finding.severity || 'info').toLowerCase();
+      if (counts[key] !== undefined) counts[key] += 1;
+    }
+
+    summary.innerHTML = `
+      <div class="detail-row"><span>PC</span><span>${escapeHtml(data.machineName || diagnosisAgent.machineName || '')}</span></div>
+      <div class="detail-row"><span>연결</span><span>${data.online ? chip('온라인', 'green') : chip('오프라인', 'red')} · 마지막 체크인 ${escapeHtml(timeText(data.lastSeen))}</span></div>
+      <div class="detail-row"><span>작업</span><span>${escapeHtml(valueText(data.jobStateLabel))}${data.jobId ? ` · ${escapeHtml(data.jobId)}` : ''}</span></div>
+      <div class="detail-row"><span>판정</span><span>${chip(`심각 ${counts.critical}`, counts.critical ? 'red' : 'gray')} ${chip(`주의 ${counts.warning}`, counts.warning ? 'amber' : 'gray')} ${chip(`정보 ${counts.info}`, 'gray')}</span></div>
+      <div class="muted small">${escapeHtml(timeText(data.generatedAt))} 기준 · 읽기 전용 진단</div>`;
+
+    host.innerHTML = '';
+    if (findings.length === 0) {
+      host.innerHTML = '<div class="empty">진단 항목이 없습니다.</div>';
+      return;
+    }
+
+    for (const finding of findings) {
+      const severity = String(finding.severity || 'info').toLowerCase();
+      const row = el('div', 'diagnosis-row');
+      row.innerHTML = `<div class="diagnosis-head">${chip(DIAGNOSIS_LABELS[severity] || severity, DIAGNOSIS_TONES[severity] || 'gray')} <strong>${escapeHtml(finding.title || '')}</strong></div>
+        <div class="small">${escapeHtml(finding.detail || '')}</div>
+        ${finding.action ? `<div class="muted small">→ ${escapeHtml(finding.action)}</div>` : ''}`;
+      host.appendChild(row);
+    }
+  } catch (error) {
+    host.innerHTML = '';
+    host.appendChild(el('div', 'empty', error.message || '진단을 불러오지 못했습니다.'));
+  }
+}
 
 // 서버는 enum을 camelCase 문자열로 보내지만, 숫자로 오는 경우도 방어한다.
 function commandStatusKey(command) {
@@ -2367,6 +2423,15 @@ function wireEvents() {
   });
   $('#commands-close')?.addEventListener('click', () => $('#commands-modal')?.classList.add('hidden'));
   $('#commands-reload')?.addEventListener('click', () => reloadCommands());
+  $('#diagnosis-close')?.addEventListener('click', () => $('#diagnosis-modal')?.classList.add('hidden'));
+  $('#diagnosis-reload')?.addEventListener('click', () => reloadDiagnosis());
+  $('#diagnosis-modal')?.addEventListener('click', (event) => {
+    if (event.target === $('#diagnosis-modal')) $('#diagnosis-modal')?.classList.add('hidden');
+  });
+  $('#detail-diagnosis-button')?.addEventListener('click', () => {
+    if (!detailJob || !detailJob.agentId) return;
+    openDiagnosis({ agentId: detailJob.agentId, machineName: detailJob.agentName });
+  });
   $('#bulk-scope').addEventListener('change', (event) => {
     bulkTargetScope = event.target.value;
     updateBulkActions();

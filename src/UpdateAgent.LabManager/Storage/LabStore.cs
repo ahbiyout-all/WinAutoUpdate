@@ -1052,6 +1052,41 @@ public sealed class LabStore
         };
     }
 
+    /// <summary>이 PC의 가장 최근 작업. 정체 원인 진단이 활성/최근 작업을 고를 때 쓴다.</summary>
+    public async Task<LabJobRecord?> GetLatestJobForAgentAsync(
+        string agentId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT summary_json, detail_json, machine_name, correlation_id FROM jobs
+            WHERE agent_id = $agent COLLATE NOCASE
+            ORDER BY updated_at DESC LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+
+        var summary = UpdateAgentJson.Deserialize<JobSummary>(reader.GetString(0));
+        if (summary is null) return null;
+        summary = ToUtc(summary);
+
+        var detail = reader.IsDBNull(1)
+            ? null
+            : UpdateAgentJson.Deserialize<JobDetail>(reader.GetString(1));
+        if (detail is not null) detail = ToUtc(detail);
+
+        return new LabJobRecord
+        {
+            Summary = summary,
+            Detail = detail,
+            MachineName = reader.GetString(2),
+            CorrelationId = reader.IsDBNull(3) ? null : reader.GetString(3),
+        };
+    }
+
     /// <summary>
     /// 이 에이전트에 새 비종료 작업을 배정할 수 있는지. 체크인 경로와 교사 작업 배정
     /// 경로가 같은 상한을 사용하도록 공유 판정으로 둔다.

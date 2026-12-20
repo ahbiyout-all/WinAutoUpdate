@@ -398,6 +398,23 @@
     </div>
   </div>
 
+  <!-- 정체 원인 -->
+  <div id="diagnosis-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="diagnosis-title">정체 원인</h3>
+        <button id="diagnosis-close" class="icon-btn">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="diagnosis-summary" class="detail-block"></div>
+        <div id="diagnosis-findings" class="item-list"></div>
+        <div class="modal-foot">
+          <button id="diagnosis-reload" class="btn">새로고침</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 작업 상세 -->
   <div id="detail-modal" class="modal hidden">
     <div class="modal-card wide">
@@ -416,6 +433,7 @@
         <div class="section-label">작업 타임라인</div>
         <div id="detail-timeline" class="detail-block"></div>
         <div id="detail-actions" class="modal-foot">
+          <button id="detail-diagnosis-button" class="btn">정체 원인</button>
           <button id="detail-pause-button" class="btn">일시중지</button>
           <button id="detail-cancel-button" class="btn">취소</button>
           <button id="detail-force-button" class="btn btn-danger">강제 중단</button>

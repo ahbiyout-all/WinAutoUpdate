@@ -507,6 +507,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | GET | `/api/admin/agents/{id}` | 에이전트 상세 |
 | GET/POST | `/api/admin/agents/{id}/commands` | 명령 조회/발행 |
 | POST | `/api/admin/agents/{id}/commands/{commandId}/cancel` | 아직 전달 전인 대기 명령 취소 (전달/완료된 명령은 409) |
+| GET | `/api/admin/agents/{id}/diagnosis` | 작업 정체 원인 진단 (읽기 전용 판정 목록) |
 | POST | `/api/admin/agents/{id}/restart-service` | 에이전트 서비스 재시작 (5초 후 자동) |
 | POST | `/api/agents/diagnostics` | 에이전트 진단 ZIP 업로드 (에이전트 전용) |
 | GET | `/api/admin/agents/{id}/diagnostics` | 보관된 진단 파일 목록 |
