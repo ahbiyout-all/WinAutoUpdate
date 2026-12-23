@@ -505,7 +505,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | GET | `/api/admin/agents` | 에이전트 목록 |
 | DELETE | `/api/admin/agents/{id}` | 등록 해제(재이미징/폐기 PC 정리, 작업 이력 유지) |
 | GET | `/api/admin/agents/{id}` | 에이전트 상세 |
-| GET/POST | `/api/admin/agents/{id}/commands` | 명령 조회/발행 |
+| GET/POST | `/api/admin/agents/{id}/commands` | 명령 이력 조회(`status`=all/active/상태 이름, `from`·`to`·`limit`, `format=csv`)/발행 |
 | POST | `/api/admin/agents/{id}/commands/{commandId}/cancel` | 아직 전달 전인 대기 명령 취소 (전달/완료된 명령은 409) |
 | GET | `/api/admin/agents/{id}/diagnosis` | 작업 정체 원인 진단 (읽기 전용 판정 목록) |
 | POST | `/api/admin/agents/{id}/restart-service` | 에이전트 서비스 재시작 (5초 후 자동) |
@@ -532,7 +532,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/admin/jobs/{jobId}/maestro/protection-suspended` | 보호 중지 확인 |
 | POST | `/api/admin/jobs/{jobId}/maestro/restored` | 상태 저장/보호 복원 확인 |
 | GET/PUT | `/api/admin/policy` | 서버 기본 업데이트 정책 조회/변경 |
-| GET | `/api/admin/audit` | 감사 로그 |
+| GET | `/api/admin/audit` | 감사 로그(`actor`·`action`·`target` 부분 일치, `from`·`to` UTC 기간, `limit`, `format=csv`) |
 | GET | `/api/admin/update` | GitHub Releases 최신 버전 확인 (`force=true`로 캐시 무시, `product=agent|labmanager`) |
 | POST | `/api/admin/agents/update` | 선택한 에이전트에 원격 업데이트 명령 발급(`agentIds`) |
 | GET | `/api/admin/live` | 모니터용 SSE 스트림 (`text/event-stream`, 변경 시 즉시 + 15초 하트비트) |

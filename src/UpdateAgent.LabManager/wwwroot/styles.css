@@ -134,6 +134,16 @@ main { max-width: 1500px; margin: 0 auto; padding: 20px 24px; }
 }
 .panel-head h2 { margin: 0; font-size: 15px; }
 .panel-head p { margin: 4px 0 0; }
+.panel-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+.panel-filters .filter-input { min-width: 150px; }
+.panel-filters .filter-input[type="date"] { min-width: 125px; }
 
 .table-wrap { overflow-x: auto; }
 .data-table { width: 100%; border-collapse: collapse; min-width: 980px; }

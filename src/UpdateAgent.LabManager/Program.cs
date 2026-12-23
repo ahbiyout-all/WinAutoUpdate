@@ -764,11 +764,47 @@ app.MapGet("/api/admin/agents/{agentId}", async (
     });
 });
 
+// 명령 이력 조회. `status`로 상태를 좁히고(`active`=대기+전달), 기간·건수 제한과 CSV 내보내기를 지원한다.
 app.MapGet("/api/admin/agents/{agentId}/commands", async (
     string agentId,
+    int? limit,
+    string? status,
+    string? from,
+    string? to,
+    string? format,
     LabStore labStore,
     CancellationToken cancellationToken) =>
-    Results.Ok(await labStore.GetCommandsAsync(agentId, 100, cancellationToken)));
+{
+    if (!HistoryReportBuilder.TryParseStatuses(status, out var statuses, out var statusError))
+    {
+        return Results.BadRequest(new { error = statusError });
+    }
+    if (!JobReportBuilder.TryParseRange(from, to, out var fromUtc, out var toUtc, out var rangeError))
+    {
+        return Results.BadRequest(new { error = rangeError });
+    }
+
+    var csv = HistoryReportBuilder.IsCsv(format);
+    var normalized = HistoryReportBuilder.NormalizeLimit(limit, csv);
+    var query = new CommandQuery
+    {
+        AgentId = agentId,
+        Limit = normalized,
+        Statuses = statuses,
+        FromUtc = fromUtc,
+        ToUtc = toUtc,
+    };
+    var commands = await labStore.GetCommandsAsync(query, cancellationToken);
+
+    if (csv)
+    {
+        var total = await labStore.CountCommandsAsync(query, cancellationToken);
+        return Results.Text(
+            HistoryReportBuilder.ToCommandsCsv(commands, total, status, fromUtc, toUtc, normalized),
+            "text/csv; charset=utf-8");
+    }
+    return Results.Ok(commands);
+});
 
 // "왜 멈췄나"를 한 번에 보여주기 위해 체크인·작업·명령을 서버에서 함께 판정한다.
 // 읽기 전용이며 어떤 상태도 바꾸지 않는다.
@@ -1747,11 +1783,46 @@ app.MapPut("/api/admin/policy", async (
     return Results.Ok(stored);
 });
 
+// 감사 로그: 기간(from/to)·행위자(actor)·동작(action)·대상(target) 필터와 CSV 내보내기.
+// 알 수 없는 기간은 조용히 무시하지 않고 400으로 거부한다.
 app.MapGet("/api/admin/audit", async (
     int? limit,
+    string? actor,
+    string? action,
+    string? target,
+    string? from,
+    string? to,
+    string? format,
     LabStore labStore,
     CancellationToken cancellationToken) =>
-    Results.Ok(await labStore.GetAuditAsync(Math.Clamp(limit ?? 100, 1, 500), cancellationToken)));
+{
+    if (!JobReportBuilder.TryParseRange(from, to, out var fromUtc, out var toUtc, out var rangeError))
+    {
+        return Results.BadRequest(new { error = rangeError });
+    }
+
+    var csv = HistoryReportBuilder.IsCsv(format);
+    var normalized = HistoryReportBuilder.NormalizeLimit(limit, csv);
+    var query = new AuditQuery
+    {
+        Limit = normalized,
+        Actor = actor,
+        Action = action,
+        Target = target,
+        FromUtc = fromUtc,
+        ToUtc = toUtc,
+    };
+    var entries = await labStore.GetAuditAsync(query, cancellationToken);
+
+    if (csv)
+    {
+        var total = await labStore.CountAuditAsync(query, cancellationToken);
+        return Results.Text(
+            HistoryReportBuilder.ToAuditCsv(entries, total, fromUtc, toUtc, normalized),
+            "text/csv; charset=utf-8");
+    }
+    return Results.Ok(entries);
+});
 
 app.MapPost("/api/admin/logs/clear", async (
     LabStore labStore,

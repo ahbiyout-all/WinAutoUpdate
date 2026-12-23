@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using UpdateAgent.Guards;
@@ -38,6 +39,30 @@ public sealed record AuditEntry
     public string Target { get; init; } = "";
     public string Detail { get; init; } = "";
     public string? CorrelationId { get; init; }
+}
+
+/// <summary>
+/// 감사 로그 조회 조건. 비어 있는 항목은 필터하지 않으며, 행위자·동작·대상은 부분 일치한다.
+/// FromUtc/ToUtc는 저장된 UTC 시각 문자열과 같은 형식으로 비교한다.
+/// </summary>
+public sealed record AuditQuery
+{
+    public int Limit { get; init; } = 200;
+    public string? Actor { get; init; }
+    public string? Action { get; init; }
+    public string? Target { get; init; }
+    public DateTimeOffset? FromUtc { get; init; }
+    public DateTimeOffset? ToUtc { get; init; }
+}
+
+/// <summary>명령 이력 조회 조건. Statuses가 null이거나 비면 상태를 가리지 않는다.</summary>
+public sealed record CommandQuery
+{
+    public string? AgentId { get; init; }
+    public int Limit { get; init; } = 200;
+    public IReadOnlyList<CommandStatus>? Statuses { get; init; }
+    public DateTimeOffset? FromUtc { get; init; }
+    public DateTimeOffset? ToUtc { get; init; }
 }
 
 /// <summary>작업 상태/명령 전이 한 건. DedupeKey가 같으면 한 번만 저장된다.</summary>
@@ -2022,26 +2047,26 @@ public sealed class LabStore
         };
     }
 
-    public async Task<IReadOnlyList<AgentCommand>> GetCommandsAsync(
+    /// <summary>명령 이력 조회. 상태·기간 필터를 SQL에서 적용해 제한 건수 안에서 최신순으로 돌려준다.</summary>
+    public Task<IReadOnlyList<AgentCommand>> GetCommandsAsync(
         string? agentId = null,
         int limit = 200,
+        CancellationToken cancellationToken = default) =>
+        GetCommandsAsync(new CommandQuery { AgentId = agentId, Limit = limit }, cancellationToken);
+
+    public async Task<IReadOnlyList<AgentCommand>> GetCommandsAsync(
+        CommandQuery query,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = agentId is null
-            ? """
-              SELECT command_id, agent_id, type, status, payload_json, issued_by,
-                     created_at, expires_at, result_message, completed_at
-              FROM commands ORDER BY created_at DESC LIMIT $limit;
-              """
-            : """
-              SELECT command_id, agent_id, type, status, payload_json, issued_by,
-                     created_at, expires_at, result_message, completed_at
-              FROM commands WHERE agent_id = $agent COLLATE NOCASE ORDER BY created_at DESC LIMIT $limit;
-              """;
-        command.Parameters.AddWithValue("$limit", limit);
-        if (agentId is not null) command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(agentId));
+        var where = BuildCommandFilter(query, command);
+        command.CommandText = $"""
+            SELECT command_id, agent_id, type, status, payload_json, issued_by,
+                   created_at, expires_at, result_message, completed_at
+            FROM commands{where} ORDER BY created_at DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", query.Limit);
 
         var results = new List<AgentCommand>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -2063,6 +2088,51 @@ public sealed class LabStore
         }
 
         return results;
+    }
+
+    /// <summary>같은 조건의 전체 명령 수. CSV가 잘린 목록을 전체로 오인하지 않게 한다.</summary>
+    public async Task<int> CountCommandsAsync(
+        CommandQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        var where = BuildCommandFilter(query, command);
+        command.CommandText = $"SELECT COUNT(*) FROM commands{where};";
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken) ?? 0);
+    }
+
+    private static string BuildCommandFilter(CommandQuery query, SqliteCommand command)
+    {
+        var clauses = new List<string>();
+        if (query.AgentId is not null)
+        {
+            clauses.Add("agent_id = $agent COLLATE NOCASE");
+            command.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(query.AgentId));
+        }
+        if (query.Statuses is { Count: > 0 } statuses)
+        {
+            var names = new List<string>(statuses.Count);
+            for (var i = 0; i < statuses.Count; i++)
+            {
+                var name = "$status" + i.ToString(CultureInfo.InvariantCulture);
+                names.Add(name);
+                command.Parameters.AddWithValue(name, (int)statuses[i]);
+            }
+            clauses.Add($"status IN ({string.Join(", ", names)})");
+        }
+        if (query.FromUtc is { } from)
+        {
+            clauses.Add("created_at >= $from");
+            command.Parameters.AddWithValue("$from", UtcTimestamps.Format(from));
+        }
+        if (query.ToUtc is { } to)
+        {
+            clauses.Add("created_at <= $to");
+            command.Parameters.AddWithValue("$to", UtcTimestamps.Format(to));
+        }
+
+        return clauses.Count > 0 ? " WHERE " + string.Join(" AND ", clauses) : "";
     }
 
     /// <summary>
@@ -2393,17 +2463,24 @@ public sealed class LabStore
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<AuditEntry>> GetAuditAsync(
+    public Task<IReadOnlyList<AuditEntry>> GetAuditAsync(
         int limit = 200,
+        CancellationToken cancellationToken = default) =>
+        GetAuditAsync(new AuditQuery { Limit = limit }, cancellationToken);
+
+    public async Task<IReadOnlyList<AuditEntry>> GetAuditAsync(
+        AuditQuery query,
         CancellationToken cancellationToken = default)
     {
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT id, ts, actor, action, target, detail, correlation_id FROM audit
+            {AuditFilterSql}
             ORDER BY id DESC LIMIT $limit;
             """;
-        command.Parameters.AddWithValue("$limit", limit);
+        AddAuditParameters(query, command);
+        command.Parameters.AddWithValue("$limit", query.Limit);
 
         var results = new List<AuditEntry>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -2422,6 +2499,40 @@ public sealed class LabStore
         }
 
         return results;
+    }
+
+    /// <summary>같은 조건의 전체 감사 행 수. CSV가 잘린 목록을 전체로 오인하지 않게 한다.</summary>
+    public async Task<int> CountAuditAsync(
+        AuditQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT COUNT(*) FROM audit
+            {AuditFilterSql};
+            """;
+        AddAuditParameters(query, command);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken) ?? 0);
+    }
+
+    // 부분 일치는 SQLite LIKE(ASCII 대소문자 무시)를 쓴다. 값은 모두 매개변수로만 전달한다.
+    // 기간은 저장 형식(UTC ISO-8601 'O')과 같은 문자열로 비교한다.
+    private const string AuditFilterSql = """
+        WHERE ($actor = '' OR actor LIKE '%' || $actor || '%')
+          AND ($action = '' OR action LIKE '%' || $action || '%')
+          AND ($target = '' OR target LIKE '%' || $target || '%')
+          AND ($from = '' OR ts >= $from)
+          AND ($to = '' OR ts <= $to)
+        """;
+
+    private static void AddAuditParameters(AuditQuery query, SqliteCommand command)
+    {
+        command.Parameters.AddWithValue("$actor", query.Actor?.Trim() ?? "");
+        command.Parameters.AddWithValue("$action", query.Action?.Trim() ?? "");
+        command.Parameters.AddWithValue("$target", query.Target?.Trim() ?? "");
+        command.Parameters.AddWithValue("$from", query.FromUtc is { } from ? UtcTimestamps.Format(from) : "");
+        command.Parameters.AddWithValue("$to", query.ToUtc is { } to ? UtcTimestamps.Format(to) : "");
     }
 
     // ---------- 작업 전이 타임라인 ----------

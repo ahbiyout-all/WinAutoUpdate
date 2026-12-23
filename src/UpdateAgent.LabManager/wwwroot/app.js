@@ -804,7 +804,7 @@ function renderAgents() {
     actionCell.appendChild(actionButton('자동 로그온', () => openAutoLogonDialog(record)));
     actionCell.appendChild(actionButton('업데이트', () => openStartDialog([agent.agentId])));
     actionCell.appendChild(actionButton('앱 업데이트', () => updateAgents([agent.agentId])));
-    actionCell.appendChild(actionButton('대기 명령', () => openCommandsDialog(agent)));
+    actionCell.appendChild(actionButton('명령 이력', () => openCommandsDialog(agent)));
     actionCell.appendChild(actionButton('원인', () => openDiagnosis(agent)));
     actionCell.appendChild(actionButton('서비스 재시작', () => restartAgentService(agent)));
     actionCell.appendChild(actionButton('진단', () => collectDiagnostics([agent.agentId])));
@@ -948,11 +948,72 @@ async function clearJobHistory() {
   }
 }
 
+// 감사 로그 필터 입력. 키는 API 쿼리 이름과 1:1로 맞춘다.
+const AUDIT_FILTER_FIELDS = [
+  ['action', '#audit-filter-action'],
+  ['actor', '#audit-filter-actor'],
+  ['target', '#audit-filter-target'],
+  ['from', '#audit-filter-from'],
+  ['to', '#audit-filter-to'],
+];
+const AUDIT_PAGE_LIMIT = '60';
+const AUDIT_CSV_LIMIT = '5000';
+let auditFilterTimer = null;
+
+function readAuditFilters() {
+  const params = new URLSearchParams({ limit: AUDIT_PAGE_LIMIT });
+  for (const [key, selector] of AUDIT_FILTER_FIELDS) {
+    const value = ($(selector)?.value || '').trim();
+    if (value) params.set(key, value);
+  }
+  return params;
+}
+
+function hasAuditFilters() {
+  return AUDIT_FILTER_FIELDS.some(([, selector]) => ($(selector)?.value || '').trim() !== '');
+}
+
+function resetAuditFilters() {
+  for (const [, selector] of AUDIT_FILTER_FIELDS) {
+    const field = $(selector);
+    if (field) field.value = '';
+  }
+}
+
+function scheduleAuditRefresh() {
+  if (auditFilterTimer) clearTimeout(auditFilterTimer);
+  auditFilterTimer = setTimeout(() => {
+    auditFilterTimer = null;
+    refresh();
+  }, 300);
+}
+
+function dateStamp() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+// 앱 모드 창에서는 window.open이 막힐 수 있어 링크 클릭으로 내려받는다.
+function downloadFile(url, fileName) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+function downloadAuditCsv() {
+  const params = readAuditFilters();
+  params.set('limit', AUDIT_CSV_LIMIT);
+  params.set('format', 'csv');
+  downloadFile(`/api/admin/audit?${params}`, `audit-log-${dateStamp()}.csv`);
+}
+
 function renderAudit() {
   const host = $('#audit-list');
   host.innerHTML = '';
   if (audit.length === 0) {
-    host.innerHTML = '<div class="empty">감사 로그가 없습니다.</div>';
+    host.innerHTML = `<div class="empty">${hasAuditFilters() ? '조건에 맞는 감사 로그가 없습니다.' : '감사 로그가 없습니다.'}</div>`;
     return;
   }
 
@@ -960,7 +1021,7 @@ function renderAudit() {
     const row = el('div', 'audit-row');
     row.innerHTML = `<div class="audit-time">${escapeHtml(formatTime(entry.timestamp))}</div>
       <div class="audit-main"><span class="mono small">${escapeHtml(entry.action)}</span>
-      <span class="muted small"> ${escapeHtml(entry.target)}</span>
+      <span class="muted small"> ${escapeHtml(entry.actor)} → ${escapeHtml(entry.target)}</span>
       <div class="small">${escapeHtml(entry.detail)}</div></div>`;
     host.appendChild(row);
   }
@@ -975,7 +1036,7 @@ async function refresh() {
       api('/api/admin/agents/policies'),
       api('/api/admin/jobs?limit=60'),
       api('/api/admin/overview'),
-      api('/api/admin/audit?limit=60'),
+      api(`/api/admin/audit?${readAuditFilters()}`),
     ]);
     agents = agentsData || [];
     agentPolicies = Object.fromEntries((policiesData || []).map((item) => [item.agentId, item]));
@@ -1147,12 +1208,44 @@ function commandStatusKey(command) {
   return status === 0 ? 'pending' : status === 1 ? 'delivered' : '';
 }
 
+const COMMAND_STATUS_LABELS = {
+  pending: '대기',
+  delivered: '전달됨',
+  succeeded: '성공',
+  failed: '실패',
+  expired: '만료',
+  rejected: '거부',
+};
+
+function commandStatusLabel(command) {
+  return COMMAND_STATUS_LABELS[commandStatusKey(command)] || UNKNOWN;
+}
+
+function commandsStatusFilterValue() {
+  return $('#commands-status-filter')?.value || 'active';
+}
+
 async function openCommandsDialog(agent) {
   commandsAgent = agent;
   $('#commands-modal')?.classList.remove('hidden');
-  $('#commands-title').textContent = `대기 명령 · ${agent.machineName || ''}`;
+  $('#commands-title').textContent = `명령 이력 · ${agent.machineName || ''}`;
   $('#commands-pc').textContent = agent.machineName || agent.agentId;
+  const select = $('#commands-status-filter');
+  if (select) select.value = 'active';
   await reloadCommands();
+}
+
+function downloadCommandsCsv() {
+  if (!commandsAgent) return;
+  const params = new URLSearchParams({
+    status: commandsStatusFilterValue(),
+    limit: '5000',
+    format: 'csv',
+  });
+  const agentSegment = String(commandsAgent.agentId || '').replace(/[^A-Za-z0-9_-]/g, '_') || 'unknown';
+  downloadFile(
+    `/api/admin/agents/${encodeURIComponent(commandsAgent.agentId)}/commands?${params}`,
+    `commands-${agentSegment}-${dateStamp()}.csv`);
 }
 
 async function reloadCommands() {
@@ -1160,22 +1253,22 @@ async function reloadCommands() {
   if (!list || !commandsAgent) return;
   list.innerHTML = '<div class="empty">불러오는 중...</div>';
   try {
-    const commands = await api(`/api/admin/agents/${encodeURIComponent(commandsAgent.agentId)}/commands`);
-    // 전달된 명령은 에이전트가 이미 실행 중일 수 있어 취소할 수 없다(서버도 대기만 허용).
-    // 다만 현재 무엇이 실행 중인지 보이도록 전달된 명령도 표시한다.
-    const pending = (commands || [])
-      .filter((command) => ['pending', 'delivered'].includes(commandStatusKey(command)));
+    // 상태 필터는 서버에서 적용한다(active=대기+전달됨). 전달된 명령은 에이전트가 이미 실행 중일 수
+    // 있어 취소할 수 없지만(서버도 대기만 허용), 현재 무엇이 실행 중인지 보이도록 함께 표시한다.
+    const params = new URLSearchParams({ status: commandsStatusFilterValue(), limit: '200' });
+    const commands = await api(`/api/admin/agents/${encodeURIComponent(commandsAgent.agentId)}/commands?${params}`);
+    const rows = Array.isArray(commands) ? commands : [];
     list.innerHTML = '';
-    if (pending.length === 0) {
-      list.innerHTML = '<div class="empty">대기 중인 명령이 없습니다.</div>';
+    if (rows.length === 0) {
+      list.innerHTML = '<div class="empty">조건에 맞는 명령이 없습니다.</div>';
       return;
     }
-    for (const command of pending) {
+    for (const command of rows) {
       const isPending = commandStatusKey(command) === 'pending';
       const row = el('div', 'item-row');
       row.appendChild(el('div', 'small',
         `${command.type} · ${timeText(command.createdAt)} (${command.issuedBy || ''})`));
-      row.appendChild(el('span', 'muted small', isPending ? '대기' : '전달됨'));
+      row.appendChild(el('span', 'muted small', commandStatusLabel(command)));
       if (isPending) {
         row.appendChild(actionButton('취소', () => cancelCommand(command)));
       }
@@ -1236,13 +1329,9 @@ function diagnosticsSizeText(bytes) {
 
 function downloadDiagnosticsFile(fileName) {
   if (!diagnosticsAgent || !fileName) return;
-  // 앱 모드 창에서는 window.open이 막힐 수 있어 링크 클릭으로 내려받는다.
-  const link = document.createElement('a');
-  link.href = `/api/admin/agents/${encodeURIComponent(diagnosticsAgent.agentId)}/diagnostics/${encodeURIComponent(fileName)}`;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+  downloadFile(
+    `/api/admin/agents/${encodeURIComponent(diagnosticsAgent.agentId)}/diagnostics/${encodeURIComponent(fileName)}`,
+    fileName);
 }
 
 async function openLatestDiagnostics(agent) {
@@ -2515,6 +2604,16 @@ function wireEvents() {
   $('#refresh-button').addEventListener('click', () => refresh());
   $('#audit-clear-button').addEventListener('click', clearLogs);
   $('#jobs-clear-button').addEventListener('click', clearJobHistory);
+  for (const [, selector] of AUDIT_FILTER_FIELDS) {
+    const field = $(selector);
+    if (!field) continue;
+    field.addEventListener(field.type === 'date' ? 'change' : 'input', scheduleAuditRefresh);
+  }
+  $('#audit-filter-reset')?.addEventListener('click', () => {
+    resetAuditFilters();
+    refresh();
+  });
+  $('#audit-csv-button')?.addEventListener('click', downloadAuditCsv);
   window.addEventListener('popstate', () => {
     applyDashboardFilters(readDashboardFilters(location.search), { writeUrl: false });
   });
@@ -2528,6 +2627,8 @@ function wireEvents() {
   });
   $('#commands-close')?.addEventListener('click', () => $('#commands-modal')?.classList.add('hidden'));
   $('#commands-reload')?.addEventListener('click', () => reloadCommands());
+  $('#commands-status-filter')?.addEventListener('change', () => reloadCommands());
+  $('#commands-csv')?.addEventListener('click', downloadCommandsCsv);
   $('#diagnosis-close')?.addEventListener('click', () => $('#diagnosis-modal')?.classList.add('hidden'));
   $('#diagnosis-reload')?.addEventListener('click', () => reloadDiagnosis());
   $('#diagnosis-modal')?.addEventListener('click', (event) => {

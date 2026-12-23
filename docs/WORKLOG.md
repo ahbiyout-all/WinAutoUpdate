@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-23 v0.1.135 — 감사 로그·명령 이력 필터와 CSV 내보내기
+
+### 추가 기능
+
+- **감사 로그 필터 API**: `GET /api/admin/audit`에 `actor`·`action`·`target`(부분 일치, ASCII 대소문자 무시), `from`·`to`(UTC 기간), `limit`, `format=csv` 쿼리를 추가했습니다. 잘못된 기간은 400으로 거절합니다. 기존 `limit`만 보내는 호출은 그대로 동작합니다.
+- **명령 이력 필터 API**: `GET /api/admin/agents/{agentId}/commands`에 `status`=`all`(또는 생략)·`active`(Pending+Delivered)·상태 이름(`pending`/`delivered`/`succeeded`/`failed`/`expired`/`rejected`, 대소문자 무시), `from`·`to`, `limit`, `format=csv` 쿼리를 추가했습니다. 숫자·쉼표 목록·모르는 상태는 400으로 거절합니다.
+- **CSV 내보내기** (`HistoryReportBuilder`, `CsvExport`): 작업 보고서 CSV와 같은 이스케이프(쉼표·따옴표·줄바꿈 인용, `=`·`+`·`-`·`@` 선행 값은 `'` 접두로 수식 주입 방지)를 공용 `CsvExport`로 분리했습니다. 빈 결과도 조건과 0건을 남기고, `totalCount`/`truncated`/`omittedCount`로 제한에 걸린 목록을 전체로 오인하지 않게 했습니다. 명령 CSV는 `payloadJson` 열을 만들지 않고 결과 메시지는 `ObservabilityEvent.MaskSecrets`로 비밀값을 마스킹합니다. 감사 CSV에도 같은 마스킹을 적용합니다.
+- **저장소 조회 확장**: `LabStore.GetAuditAsync(AuditQuery)`·`CountAuditAsync`와 `GetCommandsAsync(CommandQuery)`·`CountCommandsAsync`를 추가했습니다. 필터는 모두 매개변수화된 SQL에서 적용하며 기존 정수/문자열 인자 메서드는 그대로 위임합니다.
+- **대시보드**: 감사 로그 패널에 행위자·동작·대상·기간 필터와 초기화·**CSV 내보내기** 버튼을 추가했고(입력 300ms 디바운스), **명령 이력** 창에 상태 선택(기본 `active`)·CSV 버튼을 추가했습니다. 전달된 명령은 읽기 전용으로 표시하며 취소 버튼은 `Pending`에만 보입니다. 다운로드 파일명의 에이전트 ID는 기존 `IsSafeAgentIdSegment` 규칙으로 정리합니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1006개 통과(신규 `HistoryFilterCsvTests` 8개 포함).
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+- 스모크: 임시 데이터 폴더로 서버 실행 → 체크인·명령 발급 → 감사 필터(`action=COMMAND&actor=teacher` 1건, 없는 동작 0건 `[]`, 잘못된 기간 400), 감사 CSV 헤더·UTF-8, 명령 상태 필터(`active` 1건, `succeeded` 0건 `[]`, 모르는 상태 400), 명령 CSV 헤더·UTF-8 확인.
+
+---
+
 ## 2026-12-21 v0.1.134 — 진단 ZIP 미리보기
 
 ### 추가 기능
