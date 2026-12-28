@@ -293,6 +293,18 @@ public sealed record StartJobCommandPayload
     public string? CorrelationId { get; init; }
 }
 
+/// <summary>
+/// 작업 일시정지 명령 본문. reason이 maintenanceWindow면 유지보수 창 종료로 인한
+/// 서버 자동 일시정지다. 기존 서버가 보내는 빈 본문({})은 교사 수동 일시정지로 해석한다.
+/// </summary>
+public sealed record PauseJobCommandPayload
+{
+    public PauseReason Reason { get; init; } = PauseReason.Manual;
+
+    /// <summary>작업 추적용 상관관계 ID. 에이전트는 무시해도 된다.</summary>
+    public string? CorrelationId { get; init; }
+}
+
 /// <summary>작업 중단 명령 본문. Force=true면 예약 재부팅·남은 업데이트·오버레이 잠금을 즉시 해제한다.</summary>
 public sealed record CancelJobCommandPayload
 {

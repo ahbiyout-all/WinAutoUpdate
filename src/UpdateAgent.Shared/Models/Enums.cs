@@ -98,6 +98,8 @@ public enum PauseReason
     RestoreRisk = 4,
     PreflightBlocked = 5,
     WaitingForNetwork = 6,
+    /// <summary>유지보수 창이 종료되어 서버가 자동으로 일시정지했다. 교사가 재개할 때까지 유지한다.</summary>
+    MaintenanceWindow = 7,
 }
 
 public enum PreflightStatus

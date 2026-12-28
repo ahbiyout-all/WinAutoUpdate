@@ -182,7 +182,7 @@ public sealed class JobStartService
                 ReportedAt = utcNow,
                 MaxRebootCount = policy.MaxRebootCount,
                 RequiresMaestroAttention = policy.RequireMaestroManualConfirmation,
-            }, agent.Agent.MachineName, cancellationToken, correlationId);
+            }, agent.Agent.MachineName, cancellationToken, correlationId, policy);
 
             await _store.AddJobTransitionAsync(new JobTransition
             {

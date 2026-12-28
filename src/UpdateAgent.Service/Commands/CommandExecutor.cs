@@ -442,8 +442,19 @@ public sealed class CommandExecutor
 
             case CommandType.PauseJob:
             {
-                var summary = await _runner.PauseAsync(PauseReason.Manual, cancellationToken);
-                return Ok(command, summary is null ? "일시중지할 작업이 없습니다." : "작업을 일시중지했습니다.");
+                if (!TryDeserialize(command.PayloadJson, out PauseJobCommandPayload? payload, out var payloadError))
+                    return Fail(command, payloadError);
+                payload ??= new PauseJobCommandPayload();
+                // 예전 서버의 빈 본문({})은 Manual로 해석한다. 유지보수 창 자동 일시정지만
+                // MaintenanceWindow 사유를 전달하며, 그 외의 값은 수동 일시정지로 취급한다.
+                var reason = payload.Reason == PauseReason.MaintenanceWindow
+                    ? PauseReason.MaintenanceWindow
+                    : PauseReason.Manual;
+                var summary = await _runner.PauseAsync(reason, cancellationToken);
+                if (summary is null) return Ok(command, "일시중지할 작업이 없습니다.");
+                return Ok(command, reason == PauseReason.MaintenanceWindow
+                    ? "유지보수 시간이 종료되어 작업을 일시정지했습니다."
+                    : "작업을 일시중지했습니다.");
             }
 
             case CommandType.ResumeJob:

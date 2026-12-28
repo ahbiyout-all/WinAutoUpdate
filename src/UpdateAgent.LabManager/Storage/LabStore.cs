@@ -215,7 +215,9 @@ public sealed class LabStore
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 summary_json TEXT NOT NULL,
-                detail_json TEXT
+                detail_json TEXT,
+                policy_json TEXT,
+                maintenance_paused_at TEXT
             );
 
             CREATE INDEX IF NOT EXISTS ix_jobs_agent ON jobs(agent_id, updated_at DESC);
@@ -346,6 +348,10 @@ public sealed class LabStore
         // 기존 DB도 상관관계 ID 컬럼을 갖도록 한다. 값이 없는 이전 작업은 null로 남는다.
         await EnsureColumnAsync(connection, "jobs", "correlation_id", cancellationToken);
         await EnsureColumnAsync(connection, "audit", "correlation_id", cancellationToken);
+        // 작업 시작 시 적용한 정책과 유지보수 창 자동 일시정지 여부를 보관한다.
+        // 이전 작업은 null이며, 자동 일시정지 판정 시 상세/예약 payload에서 보완한다.
+        await EnsureColumnAsync(connection, "jobs", "policy_json", cancellationToken);
+        await EnsureColumnAsync(connection, "jobs", "maintenance_paused_at", cancellationToken);
     }
 
     private static async Task EnsureColumnAsync(
@@ -630,8 +636,10 @@ public sealed class LabStore
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO jobs(job_id, agent_id, machine_name, state, phase, progress,
-                             created_at, updated_at, summary_json, detail_json, correlation_id)
-            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, $detail, $correlation)
+                             created_at, updated_at, summary_json, detail_json, correlation_id,
+                             policy_json)
+            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, $detail, $correlation,
+                   $policy)
             ON CONFLICT(job_id) DO UPDATE SET
                 machine_name = excluded.machine_name,
                 state = excluded.state,
@@ -640,7 +648,8 @@ public sealed class LabStore
                 updated_at = excluded.updated_at,
                 summary_json = excluded.summary_json,
                 detail_json = COALESCE(excluded.detail_json, jobs.detail_json),
-                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id);
+                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id),
+                policy_json = COALESCE(jobs.policy_json, excluded.policy_json);
             """;
         command.Parameters.AddWithValue("$id", summary.JobId);
         command.Parameters.AddWithValue("$agent", summary.AgentId);
@@ -653,6 +662,7 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$summary", UpdateAgentJson.Serialize(summary));
         command.Parameters.AddWithValue("$detail", UpdateAgentJson.Serialize(detail));
         command.Parameters.AddWithValue("$correlation", string.IsNullOrWhiteSpace(correlationId) ? DBNull.Value : correlationId);
+        command.Parameters.AddWithValue("$policy", UpdateAgentJson.Serialize(detail.Policy));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -660,15 +670,18 @@ public sealed class LabStore
         JobSummary summary,
         string machineName,
         CancellationToken cancellationToken = default,
-        string? correlationId = null)
+        string? correlationId = null,
+        UpdatePolicy? policy = null)
     {
         summary = ToUtc(summary with { AgentId = AgentIdGuard.Canonical(summary.AgentId) });
         await using var connection = await OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO jobs(job_id, agent_id, machine_name, state, phase, progress,
-                             created_at, updated_at, summary_json, detail_json, correlation_id)
-            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, NULL, $correlation)
+                             created_at, updated_at, summary_json, detail_json, correlation_id,
+                             policy_json)
+            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, NULL, $correlation,
+                   $policy)
             ON CONFLICT(job_id) DO UPDATE SET
                 machine_name = excluded.machine_name,
                 state = excluded.state,
@@ -676,7 +689,8 @@ public sealed class LabStore
                 progress = excluded.progress,
                 updated_at = excluded.updated_at,
                 summary_json = excluded.summary_json,
-                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id);
+                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id),
+                policy_json = COALESCE(excluded.policy_json, jobs.policy_json);
             """;
         command.Parameters.AddWithValue("$id", summary.JobId);
         command.Parameters.AddWithValue("$agent", summary.AgentId);
@@ -688,6 +702,7 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$updated", UtcTimestamps.Format(summary.UpdatedAt));
         command.Parameters.AddWithValue("$summary", UpdateAgentJson.Serialize(summary));
         command.Parameters.AddWithValue("$correlation", string.IsNullOrWhiteSpace(correlationId) ? DBNull.Value : correlationId);
+        command.Parameters.AddWithValue("$policy", policy is null ? DBNull.Value : UpdateAgentJson.Serialize(policy));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -749,8 +764,10 @@ public sealed class LabStore
         await using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO jobs(job_id, agent_id, machine_name, state, phase, progress,
-                             created_at, updated_at, summary_json, detail_json, correlation_id)
-            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, $detail, $correlation)
+                             created_at, updated_at, summary_json, detail_json, correlation_id,
+                             policy_json)
+            VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, $detail, $correlation,
+                   $policy)
             ON CONFLICT(job_id) DO UPDATE SET
                 machine_name = excluded.machine_name,
                 state = excluded.state,
@@ -759,7 +776,8 @@ public sealed class LabStore
                 updated_at = excluded.updated_at,
                 summary_json = excluded.summary_json,
                 detail_json = COALESCE(excluded.detail_json, jobs.detail_json),
-                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id)
+                correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id),
+                policy_json = COALESCE(jobs.policy_json, excluded.policy_json)
             WHERE jobs.state = $expected;
             """;
         command.Parameters.AddWithValue("$id", summary.JobId);
@@ -773,6 +791,7 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$summary", UpdateAgentJson.Serialize(summary));
         command.Parameters.AddWithValue("$detail", UpdateAgentJson.Serialize(detail));
         command.Parameters.AddWithValue("$correlation", string.IsNullOrWhiteSpace(correlationId) ? DBNull.Value : correlationId);
+        command.Parameters.AddWithValue("$policy", UpdateAgentJson.Serialize(detail.Policy));
         command.Parameters.AddWithValue("$expected", (int)expectedState);
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
@@ -913,8 +932,10 @@ public sealed class LabStore
             {
                 insert.CommandText = """
                     INSERT INTO jobs(job_id, agent_id, machine_name, state, phase, progress,
-                                     created_at, updated_at, summary_json, detail_json, correlation_id)
-                    VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, $detail, $correlation)
+                                     created_at, updated_at, summary_json, detail_json, correlation_id,
+                                     policy_json)
+                    VALUES($id, $agent, $machine, $state, $phase, $progress, $created, $updated, $summary, $detail, $correlation,
+                           $policy)
                     ON CONFLICT(job_id) DO UPDATE SET
                         machine_name = excluded.machine_name,
                         state = excluded.state,
@@ -923,7 +944,8 @@ public sealed class LabStore
                         updated_at = excluded.updated_at,
                         summary_json = excluded.summary_json,
                         detail_json = COALESCE(excluded.detail_json, jobs.detail_json),
-                        correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id);
+                        correlation_id = COALESCE(excluded.correlation_id, jobs.correlation_id),
+                        policy_json = COALESCE(jobs.policy_json, excluded.policy_json);
                     """;
                 insert.Parameters.AddWithValue("$id", summary.JobId);
                 insert.Parameters.AddWithValue("$agent", summary.AgentId);
@@ -936,6 +958,7 @@ public sealed class LabStore
                 insert.Parameters.AddWithValue("$summary", UpdateAgentJson.Serialize(summary));
                 insert.Parameters.AddWithValue("$detail", UpdateAgentJson.Serialize(detail));
                 insert.Parameters.AddWithValue("$correlation", string.IsNullOrWhiteSpace(correlationId) ? DBNull.Value : correlationId);
+                insert.Parameters.AddWithValue("$policy", UpdateAgentJson.Serialize(detail.Policy));
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 
@@ -2431,6 +2454,212 @@ public sealed class LabStore
         command.Parameters.AddWithValue("$id", jobId);
         return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
     }
+
+    /// <summary>
+    /// 유지보수 창이 설정된 작업 중 창 밖에서 아직 진행 중인 작업에 한 번만 자동 일시정지
+    /// 명령을 발급한다. 발급 여부는 jobs.maintenance_paused_at으로 원자적으로 확정하므로
+    /// 중복 틱·서버 재시작에서도 같은 작업에 두 번 발급하지 않는다.
+    /// 아직 발송되지 않은 예약 배치는 디스패처가 창 밖에서 보류하므로 건드리지 않는다.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> AutoPauseJobsOutsideMaintenanceWindowAsync(
+        DateTimeOffset localNow,
+        DateTimeOffset utcNow,
+        int maxJobs = 100,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxJobs <= 0) throw new ArgumentOutOfRangeException(nameof(maxJobs));
+
+        var reference = utcNow.ToUniversalTime();
+        var stamp = UtcTimestamps.Format(reference);
+        var paused = new List<string>();
+
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var transaction = connection.BeginTransaction();
+
+        var candidates = new List<(
+            string JobId,
+            string AgentId,
+            string MachineName,
+            int State,
+            string? PolicyJson,
+            string? DetailJson,
+            string? RolloutPayloadJson,
+            string? CorrelationId)>();
+        await using (var select = connection.CreateCommand())
+        {
+            select.Transaction = transaction;
+            select.CommandText = """
+                SELECT j.job_id, j.agent_id, j.machine_name, j.state,
+                       j.policy_json, j.detail_json, r.payload_json, j.correlation_id
+                FROM jobs j
+                LEFT JOIN job_rollout r ON r.job_id = j.job_id
+                WHERE j.state NOT IN ($completed, $failed, $cancelled, $paused)
+                  AND j.maintenance_paused_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM job_rollout pending
+                      WHERE pending.job_id = j.job_id AND pending.dispatched_at IS NULL)
+                ORDER BY j.updated_at, j.job_id;
+                """;
+            select.Parameters.AddWithValue("$completed", (int)UpdateJobState.Completed);
+            select.Parameters.AddWithValue("$failed", (int)UpdateJobState.Failed);
+            select.Parameters.AddWithValue("$cancelled", (int)UpdateJobState.Cancelled);
+            select.Parameters.AddWithValue("$paused", (int)UpdateJobState.Paused);
+
+            await using var reader = await select.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                candidates.Add((
+                    reader.GetString(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetInt32(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4),
+                    reader.IsDBNull(5) ? null : reader.GetString(5),
+                    reader.IsDBNull(6) ? null : reader.GetString(6),
+                    reader.IsDBNull(7) ? null : reader.GetString(7)));
+            }
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (paused.Count >= maxJobs) break;
+
+            var policy = ResolveJobPolicy(
+                candidate.PolicyJson, candidate.DetailJson, candidate.RolloutPayloadJson);
+            if (policy is null) continue;
+            if (!RolloutConfiguration.TryCreate(policy, out var rollout, out _)) continue;
+            if (!rollout.HasWindow || rollout.IsWithinWindow(localNow)) continue;
+
+            await using (var claim = connection.CreateCommand())
+            {
+                claim.Transaction = transaction;
+                claim.CommandText = """
+                    UPDATE jobs SET maintenance_paused_at = $stamp
+                    WHERE job_id = $id
+                      AND maintenance_paused_at IS NULL
+                      AND state NOT IN ($completed, $failed, $cancelled, $paused);
+                    """;
+                claim.Parameters.AddWithValue("$stamp", stamp);
+                claim.Parameters.AddWithValue("$id", candidate.JobId);
+                claim.Parameters.AddWithValue("$completed", (int)UpdateJobState.Completed);
+                claim.Parameters.AddWithValue("$failed", (int)UpdateJobState.Failed);
+                claim.Parameters.AddWithValue("$cancelled", (int)UpdateJobState.Cancelled);
+                claim.Parameters.AddWithValue("$paused", (int)UpdateJobState.Paused);
+                if (await claim.ExecuteNonQueryAsync(cancellationToken) != 1) continue;
+            }
+
+            var commandId = Guid.NewGuid().ToString("N");
+            var payloadJson = UpdateAgentJson.Serialize(new PauseJobCommandPayload
+            {
+                Reason = PauseReason.MaintenanceWindow,
+                CorrelationId = candidate.CorrelationId,
+            });
+            var detailText =
+                $"유지보수 시간({rollout.WindowLabel}) 종료로 자동 일시정지 명령 발급";
+
+            await using (var insert = connection.CreateCommand())
+            {
+                insert.Transaction = transaction;
+                insert.CommandText = """
+                    INSERT INTO commands(command_id, agent_id, type, status, payload_json,
+                                         issued_by, created_at, expires_at)
+                    VALUES($id, $agent, $type, $status, $payload, $issued, $created, $expires);
+                    """;
+                insert.Parameters.AddWithValue("$id", commandId);
+                insert.Parameters.AddWithValue("$agent", AgentIdGuard.Canonical(candidate.AgentId));
+                insert.Parameters.AddWithValue("$type", (int)CommandType.PauseJob);
+                insert.Parameters.AddWithValue("$status", (int)CommandStatus.Pending);
+                insert.Parameters.AddWithValue("$payload", payloadJson);
+                insert.Parameters.AddWithValue("$issued", "system");
+                insert.Parameters.AddWithValue("$created", stamp);
+                insert.Parameters.AddWithValue(
+                    "$expires",
+                    UtcTimestamps.Format(CommandPolicy.ExpiresAt(CommandType.PauseJob, reference)));
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var audit = connection.CreateCommand())
+            {
+                audit.Transaction = transaction;
+                audit.CommandText = """
+                    INSERT INTO audit(ts, actor, action, target, detail, correlation_id)
+                    VALUES($ts, $actor, $action, $target, $detail, $correlation);
+                    """;
+                audit.Parameters.AddWithValue("$ts", stamp);
+                audit.Parameters.AddWithValue("$actor", "system");
+                audit.Parameters.AddWithValue("$action", "job-maintenance-pause");
+                audit.Parameters.AddWithValue(
+                    "$target", $"{candidate.MachineName}/{candidate.JobId}");
+                audit.Parameters.AddWithValue(
+                    "$detail", ObservedAuditText(detailText));
+                audit.Parameters.AddWithValue(
+                    "$correlation",
+                    candidate.CorrelationId is { } correlation
+                        ? ObservedAuditText(correlation)
+                        : DBNull.Value);
+                await audit.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await AddJobTransitionAsync(new JobTransition
+            {
+                JobId = candidate.JobId,
+                Timestamp = reference,
+                Event = "maintenance-window-pause",
+                FromState = Enum.IsDefined(typeof(UpdateJobState), candidate.State)
+                    ? ((UpdateJobState)candidate.State).ToString()
+                    : null,
+                Phase = "일시정지 명령 발급",
+                Message = detailText,
+                Actor = "system",
+                CorrelationId = candidate.CorrelationId,
+                DedupeKey = $"maintenance-pause:{commandId}",
+            }, connection, transaction, cancellationToken);
+
+            paused.Add(candidate.JobId);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return paused;
+    }
+
+    private static UpdatePolicy? ResolveJobPolicy(
+        string? policyJson,
+        string? detailJson,
+        string? rolloutPayloadJson)
+    {
+        // 손상된 과거 데이터가 한 곳에 있어도 다음 보완 출처를 계속 확인한다.
+        var policy = TryDeserializePolicy<UpdatePolicy>(policyJson, value => value);
+        if (policy is not null) return policy;
+
+        policy = TryDeserializePolicy<JobDetail>(detailJson, detail => detail.Policy);
+        if (policy is not null) return policy;
+
+        return TryDeserializePolicy<StartJobCommandPayload>(
+            rolloutPayloadJson, payload => payload.Policy);
+    }
+
+    private static UpdatePolicy? TryDeserializePolicy<T>(string? json, Func<T, UpdatePolicy?> select)
+        where T : class
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        try
+        {
+            var parsed = UpdateAgentJson.Deserialize<T>(json);
+            return parsed is null ? null : select(parsed);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static string ObservedAuditText(string value) =>
+        TextGuard.Truncate(ObservabilityEvent.MaskSecrets(value) ?? "", TextGuard.MaxAuditTextLength);
 
     // ---------- Audit ----------
 

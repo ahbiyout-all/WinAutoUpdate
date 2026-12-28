@@ -402,10 +402,11 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 _activeContext.PauseReason = reason;
                 // 마감 시각을 즉시 기록해 둔다. 체크포인트 전에 서비스가 종료돼도
                 // 재시작 시 일시중지 기간이 처음부터 다시 늘어나지 않는다.
-                _activeContext.PauseUntil = PauseDeadline(_activeContext.Policy);
-                _activeContext.Message = reason == PauseReason.Manual
-                    ? "교사가 작업을 일시중지했습니다."
-                    : "일시중지 중입니다.";
+                // 유지보수 창 종료 일시정지는 교사가 직접 재개할 때까지 유지하므로 마감을 두지 않는다.
+                _activeContext.PauseUntil = reason == PauseReason.MaintenanceWindow
+                    ? null
+                    : PauseDeadline(_activeContext.Policy);
+                _activeContext.Message = PauseMessage(reason);
                 // 재부팅이 이미 예약됐으면 상태만 Paused로 바꿔서는 막을 수 없다.
                 // 이 작업이 직접 건 예약만 취소하고, 취소했으면 소모한 횟수도 되돌린다.
                 if (_activeContext.State is UpdateJobState.PendingReboot or UpdateJobState.Rebooting
@@ -422,7 +423,9 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 {
                     _activeContext.State = UpdateJobState.Paused;
                     _activeContext.Phase = "일시중지";
-                    _activeContext.PauseUntil = PauseDeadline(_activeContext.Policy);
+                    _activeContext.PauseUntil = reason == PauseReason.MaintenanceWindow
+                        ? null
+                        : PauseDeadline(_activeContext.Policy);
                     await PersistAsync(_activeContext, cancellationToken);
                 }
             }
@@ -443,8 +446,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                     context.State = UpdateJobState.Paused;
                     context.Phase = "일시중지";
                     context.PauseReason = reason;
-                    context.Message = "교사가 작업을 일시중지했습니다.";
-                    context.PauseUntil = PauseDeadline(context.Policy);
+                    context.Message = PauseMessage(reason);
+                    context.PauseUntil = reason == PauseReason.MaintenanceWindow
+                        ? null
+                        : PauseDeadline(context.Policy);
                     await PersistAsync(context, cancellationToken);
                     _current = context.ToDetail();
                     acted = true;
@@ -664,7 +669,10 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.State = UpdateJobState.Paused;
             context.Phase = "일시중지";
             context.PauseReason = _pauseReason == PauseReason.None ? PauseReason.Manual : _pauseReason;
-            context.PauseUntil ??= PauseDeadline(context.Policy);
+            if (_pauseReason != PauseReason.MaintenanceWindow)
+            {
+                context.PauseUntil ??= PauseDeadline(context.Policy);
+            }
             context.Message = "서비스 종료로 중단되었습니다. 다시 시작하면 이어서 진행합니다.";
             return;
         }
@@ -1224,13 +1232,14 @@ public sealed class UpdateJobRunner : IAsyncDisposable
 
         var pauseStartedAt = _pausedSince;
         context.State = UpdateJobState.Paused;
-        context.Phase = _pauseReason == PauseReason.UserLoggedOn
-            ? "사용자 로그온으로 일시중지"
-            : "교사 일시중지";
+        context.Phase = PausePhase(_pauseReason);
         context.PauseReason = _pauseReason;
-        context.PauseUntil = maxPauseHours > 0 && _pausedSince.HasValue
-            ? AddHoursSafely(_pausedSince.Value, maxPauseHours)
-            : null;
+        // 유지보수 창 종료 일시정지는 자동 재개하지 않으므로 마감 시각을 표시하지 않는다.
+        context.PauseUntil = _pauseReason == PauseReason.MaintenanceWindow
+            ? null
+            : maxPauseHours > 0 && _pausedSince.HasValue
+                ? AddHoursSafely(_pausedSince.Value, maxPauseHours)
+                : null;
         context.Message = _pauseReason switch
         {
             PauseReason.UserLoggedOn =>
@@ -1243,6 +1252,8 @@ public sealed class UpdateJobRunner : IAsyncDisposable
                 "사전 점검에서 차단되어 일시중지했습니다. 교사가 확인한 뒤 재개하세요.",
             PauseReason.WaitingForNetwork =>
                 "네트워크를 확인할 수 없어 일시중지했습니다. 교사가 확인한 뒤 재개하세요.",
+            PauseReason.MaintenanceWindow =>
+                "유지보수 시간이 종료되어 작업을 일시정지했습니다. 교사가 재개할 때까지 대기합니다.",
             _ => "교사가 작업을 일시중지했습니다.",
         };
         await PersistAsync(context, cancellationToken);
@@ -1402,7 +1413,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             effectiveDelaySeconds);
 
         // 스케줄 직전에 다시 확인한다. 그 사이 교사 취소/일시중지가 도착했으면 예약하지 않는다.
-        if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
+        if (_cancelRequested || _manualPause || IsRestartBlockingPause(_pauseReason))
         {
             context.RebootCount = previousRebootCount;
             context.RecheckCount = previousRecheckCount;
@@ -1415,11 +1426,18 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             }
             else
             {
+                var pauseReason = _pauseReason == PauseReason.MaintenanceWindow
+                    ? PauseReason.MaintenanceWindow
+                    : PauseReason.Manual;
                 context.State = UpdateJobState.Paused;
                 context.Phase = "일시중지";
-                context.PauseReason = PauseReason.Manual;
-                context.PauseUntil = PauseDeadline(context.Policy);
-                context.Message = "재부팅 예약 전에 일시중지되어 예약하지 않았습니다.";
+                context.PauseReason = pauseReason;
+                context.PauseUntil = pauseReason == PauseReason.MaintenanceWindow
+                    ? null
+                    : PauseDeadline(context.Policy);
+                context.Message = pauseReason == PauseReason.MaintenanceWindow
+                    ? "유지보수 시간 종료로 일시정지되어 재부팅을 예약하지 않았습니다."
+                    : "재부팅 예약 전에 일시중지되어 예약하지 않았습니다.";
             }
 
             await PersistAsync(context, CancellationToken.None);
@@ -1467,7 +1485,7 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         }
 
         // 예약 직후에도 다시 확인한다. 그 사이 도착한 취소/일시중지가 있으면 예약을 취소한다.
-        if (_cancelRequested || _manualPause || _pauseReason == PauseReason.Manual)
+        if (_cancelRequested || _manualPause || IsRestartBlockingPause(_pauseReason))
         {
             if (context.PowerActionScheduled)
             {
@@ -1485,11 +1503,18 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             }
             else
             {
+                var pauseReason = _pauseReason == PauseReason.MaintenanceWindow
+                    ? PauseReason.MaintenanceWindow
+                    : PauseReason.Manual;
                 context.State = UpdateJobState.Paused;
                 context.Phase = "일시중지";
-                context.PauseReason = PauseReason.Manual;
-                context.PauseUntil = PauseDeadline(context.Policy);
-                context.Message = "재부팅 예약 후 일시중지되어 예약을 취소했습니다.";
+                context.PauseReason = pauseReason;
+                context.PauseUntil = pauseReason == PauseReason.MaintenanceWindow
+                    ? null
+                    : PauseDeadline(context.Policy);
+                context.Message = pauseReason == PauseReason.MaintenanceWindow
+                    ? "유지보수 시간 종료로 일시정지되어 재부팅 예약을 취소했습니다."
+                    : "재부팅 예약 후 일시중지되어 예약을 취소했습니다.";
             }
 
             await PersistAsync(context, CancellationToken.None);
@@ -1724,6 +1749,23 @@ public sealed class UpdateJobRunner : IAsyncDisposable
             context.Message = $"{item.KbArticleIds}은(는) {failureCount}회 실패하여 제외했습니다.";
         }
     }
+
+    private static bool IsRestartBlockingPause(PauseReason reason) =>
+        reason is PauseReason.Manual or PauseReason.MaintenanceWindow;
+
+    private static string PauseMessage(PauseReason reason) => reason switch
+    {
+        PauseReason.MaintenanceWindow =>
+            "유지보수 시간이 종료되어 작업을 일시정지했습니다. 교사가 재개할 때까지 대기합니다.",
+        _ => "교사가 작업을 일시중지했습니다.",
+    };
+
+    private static string PausePhase(PauseReason reason) => reason switch
+    {
+        PauseReason.UserLoggedOn => "사용자 로그온으로 일시정지",
+        PauseReason.MaintenanceWindow => "유지보수 시간 종료로 일시정지",
+        _ => "교사 일시중지",
+    };
 
     /// <summary>정책/OS를 합친 실제 최대 일시중지 시간(시간). OS를 모르면 정책값을 그대로 쓴다.</summary>
     private int EffectiveMaxPauseHours(UpdatePolicy policy) =>

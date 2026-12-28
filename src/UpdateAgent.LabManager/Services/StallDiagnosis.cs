@@ -352,6 +352,7 @@ public static class StallDiagnosis
         PauseReason.RestoreRisk => "복원 위험",
         PauseReason.PreflightBlocked => "사전 점검 차단",
         PauseReason.WaitingForNetwork => "네트워크 대기",
+        PauseReason.MaintenanceWindow => "유지보수 시간 종료",
         _ => "알 수 없음",
     };
 

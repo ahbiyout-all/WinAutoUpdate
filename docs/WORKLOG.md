@@ -5496,3 +5496,18 @@ v0.1.24~v0.1.26 배포·검증 후 설치 관리자, 배포 스크립트/CI, 에
 - 대시보드/모니터에 관리자 로그인 게이트를 추가했습니다. 인증이 켜진 경우에만 토큰 입력을 요구하고, 토큰은 브라우저 세션 저장소(`sessionStorage`의 `updateagent.admin.token`)에만 보관합니다. 인증 실패 시 상태 갱신/재연결 잡음을 억제하고, CSV/진단 ZIP 다운로드도 인증 헤더를 붙여 blob으로 저장합니다.
 - `scripts/configure-labmanager.ps1`는 기존 `AdminAuth`/`Https` 설정을 보존하면서 레거시 토큰 키만 제거합니다. `scripts/setup-labmanager-lab.ps1`는 HTTPS가 켜진 설정을 감지해 헬스체크/표시 URL을 `https://`로 맞추고, 로컬 자체 서명 인증서 헬스 프로브를 허용합니다.
 - 회귀 테스트 `AdminAuthHttpsTests`를 추가하고, 릴리스 노트/문서의 “앱 토큰 인증 없음” 문구를 “기본 비활성/선택적 관리자 인증”으로 정리했습니다.
+
+## 2026-12-28 v0.1.137 — 유지보수 창 종료 시 자동 일시정지
+
+- 유지보수 창이 설정된 작업이 창 종료 후에도 진행되지 않도록 서버가 `PauseJob` 명령을 자동으로 발급합니다. `LabStore.AutoPauseJobsOutsideMaintenanceWindowAsync`가 작업 행의 `maintenance_paused_at`을 트랜잭션으로 원자적 확보해 중복 틱·서버 재시작에서도 한 번만 발급하며, 대상은 종료·실패·취소·일시정지·미발송 예약 배치·창 없는 작업을 제외합니다.
+- 작업 시작 시 적용한 정책을 `jobs.policy_json`에 저장하고, 이전 작업은 `detail_json` 또는 예약 `StartJob` payload의 정책으로 보완합니다. 손상된 정책 JSON은 다음 출처로 넘어가며, 정책을 확인할 수 없으면 일시정지하지 않습니다.
+- `PauseReason.MaintenanceWindow = 7`과 `PauseJobCommandPayload`(`reason`, `correlationId`)를 추가했습니다. 서버는 본문 `{"reason":"maintenanceWindow"}`를 `issued_by="system"`, 12시간 유효로 발급하고 감사 로그 `job-maintenance-pause`와 타임라인 `maintenance-window-pause`를 남깁니다.
+- 에이전트는 `PauseJob` 본문에서 `maintenanceWindow`만 특별 처리하고 빈 본문(`{}`)·수동·알 수 없는 사유는 수동 일시정지로 해석하며, 잘못된 JSON은 기존처럼 명령 실패로 처리합니다. 자동 일시정지는 `PauseUntil` 없이 교사가 재개할 때까지 유지되며 최대 일시정지 시간 자동 재개와 재부팅 예약에서 제외·차단되고, 서비스 종료 시에도 사유를 보존합니다.
+- 백그라운드 서비스 `MaintenanceWindowPauseService`를 5초 주기로 등록하고, 대시보드 정체 원인 진단에 `유지보수 시간 종료` 사유를 추가했습니다. 회귀 테스트 `Improvement05MaintenanceAutoPauseTests` 9개와 문서·버전(0.1.137)을 갱신했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1041개 통과(신규 `Improvement05MaintenanceAutoPauseTests` 9개 포함).
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+- 문서 확인: `docs/DEPLOYMENT.md` 8-D 자동 일시정지 절, 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.137).

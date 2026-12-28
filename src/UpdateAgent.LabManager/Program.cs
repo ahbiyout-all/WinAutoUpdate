@@ -128,6 +128,8 @@ builder.Services.AddSingleton<CheckinGateRegistry>();
 
 // 저장된 배치 예약을 읽어 도래한 StartJob을 발급한다. 기본 설정에서는 할 일이 없어 동작하지 않는다.
 builder.Services.AddHostedService<JobRolloutDispatcherService>();
+// 유지보수 창이 끝난 뒤에도 진행 중인 작업을 자동으로 일시정지한다.
+builder.Services.AddHostedService<MaintenanceWindowPauseService>();
 
 var app = builder.Build();
 
