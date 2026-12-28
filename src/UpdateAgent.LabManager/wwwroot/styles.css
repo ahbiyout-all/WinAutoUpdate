@@ -642,6 +642,54 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .filter-input:focus { outline: none; border-color: var(--blue); }
 .filter-input::placeholder { color: var(--muted); }
 
+/* ---------- 선택적 관리자 인증 ---------- */
+.auth-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(2, 6, 23, 0.86);
+  backdrop-filter: blur(4px);
+}
+.auth-card {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+.auth-kicker {
+  color: #93c5fd;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.auth-title { margin: 0; font-size: 20px; }
+.auth-help { margin: 0 0 4px; line-height: 1.55; }
+.auth-label { font-size: 12px; font-weight: 600; }
+.auth-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+}
+.auth-input:focus { outline: none; border-color: var(--blue); }
+.auth-error { min-height: 18px; color: #fca5a5; font-size: 12px; }
+.auth-submit { width: 100%; margin-top: 2px; }
+
 .filter-state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .filter-select {
   background: var(--panel-2);

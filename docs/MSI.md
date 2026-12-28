@@ -462,8 +462,8 @@ installer\
 artifacts\
   staging\                    ← build-msi.ps1이 만드는 임시 게시물
   msi\
-    UpdateAgent.Agent-0.1.135-x64.msi
-    UpdateAgent.Agent-0.1.135-x64.msi.sha256
+    UpdateAgent.Agent-0.1.136-x64.msi
+    UpdateAgent.Agent-0.1.136-x64.msi.sha256
     build-info.json
 ```
 
@@ -474,7 +474,7 @@ artifacts\
   <PropertyGroup>
     <OutputType>Package</OutputType>
     <Platform>x64</Platform>
-    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.135</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.1.136</ProductVersion>
     <PublishRoot Condition="'$(PublishRoot)' == ''">$(MSBuildThisFileDirectory)..\..\publish</PublishRoot>
     <DefineConstants>ProductVersion=$(ProductVersion);PublishRoot=$(PublishRoot)</DefineConstants>
   </PropertyGroup>
@@ -503,7 +503,7 @@ artifacts\
 
 ```powershell
 .\scripts\publish.ps1
-.\scripts\build-msi.ps1 -ProductVersion 0.1.135
+.\scripts\build-msi.ps1 -ProductVersion 0.1.136
 ```
 
 ```powershell
@@ -512,12 +512,12 @@ dotnet build .\installer\UpdateAgent.Agent.Installer\UpdateAgent.Agent.Installer
   -c Release `
   -t:Rebuild `
   -p:Platform=x64 `
-  -p:ProductVersion=0.1.135 `
+  -p:ProductVersion=0.1.136 `
   -p:PublishRoot="$PWD\artifacts\staging"
 
 # 검증 (저장소 루트에서)
 dotnet tool restore
-dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.135-x64.msi
+dotnet wix msi validate -sice ICE60 .\artifacts\msi\UpdateAgent.Agent-0.1.136-x64.msi
 ```
 
 ### 8-4. 버전 규칙
@@ -565,7 +565,7 @@ self-contained 게시물이 수백 MB이므로, CAB 압축 후 MSI는 대략 150
 사전 조건: 모든 학생 PC에 Microsoft .NET Desktop Runtime(win-x64,
 `*.runtimeconfig.json`이 지정한 버전 이상)이 설치되어 있어야 합니다. 확인할 수
 없으면 `확인 불가`로 보고하며 설치된 런타임이 없는 PC에서는 앱 실행을 보장할 수
-없습니다. 앱 토큰 인증이 없어 토큰 주입은 없으며, LabManager URL은 설치 후 `agent.json`으로 기록합니다. 방화벽 규칙
+없습니다. 관리자 인증은 기본 비활성이며 토큰 주입은 없습니다(필요 시 설치 후 `appsettings.json`의 `AdminAuth.Token` 설정). LabManager URL은 설치 후 `agent.json`으로 기록합니다. 방화벽 규칙
 변경도 없습니다(학생 PC 인바운드 규칙 없음). `build-info.json`의 `selfContained`
 가 `false`, `runtimeMode`가 `framework-dependent`인지와 **실측** `msiSizeBytes`를
 확인하세요. ICE60 억제와 서명 흐름은 동일합니다.
@@ -575,6 +575,9 @@ self-contained 게시물이 수백 MB이므로, CAB 압축 후 MSI는 대략 150
 `build-msi.ps1`과 `build-inno.ps1`은 `scripts\sign-artifacts.ps1`을 공유해 같은
 Authenticode 흐름을 사용합니다. 서명은 **선택 사항(`-Sign`)** 이며 기본 빌드는
 미서명입니다.
+
+
+> 설치 시 토큰 주입은 없습니다. 관리자 인증은 기본 비활성이며(`LabManager:AdminAuth:Token`), 필요하면 설치 후 `appsettings.json`에서 설정하세요.
 
 ### 9-1. 준비물과 설정
 
@@ -619,9 +622,9 @@ $env:UPDATEAGENT_SIGN_THUMBPRINT = '<secret-store-value>'
 .\scripts\build-inno.ps1 -Sign -TimestampUrl "http://timestamp.digicert.com"
 
 # 수동 재검증(빌드 스크립트도 같은 명령을 모든 서명 파일에 실행합니다)
-signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.135-x64.msi
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.135-x64.exe
-signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.135-x64.exe
+signtool verify /pa /all .\artifacts\msi\UpdateAgent.Agent-0.1.136-x64.msi
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.Agent-Setup-0.1.136-x64.exe
+signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.136-x64.exe
 ```
 
 - `/pa`는 Authenticode 검증 정책을 사용하고 `/all`은 타임스탬프를 포함한
@@ -670,13 +673,13 @@ signtool verify /pa /all .\artifacts\inno\UpdateAgent.LabManager-Setup-0.1.135-x
 
 ```powershell
 # 최소 UI (수동 설치)
-msiexec /i ".\UpdateAgent.Agent-0.1.135-x64.msi" /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.136-x64.msi" /norestart /l*v ".\install.log"
 
 # 무인 설치
-msiexec /i ".\UpdateAgent.Agent-0.1.135-x64.msi" /qn /norestart /l*v ".\install.log"
+msiexec /i ".\UpdateAgent.Agent-0.1.136-x64.msi" /qn /norestart /l*v ".\install.log"
 
 # 무인 + CLI
-msiexec /i ".\UpdateAgent.Agent-0.1.135-x64.msi" /qn /norestart ADDLOCAL=CliFeature
+msiexec /i ".\UpdateAgent.Agent-0.1.136-x64.msi" /qn /norestart ADDLOCAL=CliFeature
 ```
 
 - URL은 이 명령으로 설정되지 않습니다. 설치 후 래퍼 또는 `configure-agent.ps1`을 실행해야 원격 관리가 활성화됩니다.
@@ -695,7 +698,7 @@ msiexec /i ".\UpdateAgent.Agent-0.1.135-x64.msi" /qn /norestart ADDLOCAL=CliFeat
 ### 10-4. 제거
 
 ```powershell
-msiexec /x ".\UpdateAgent.Agent-0.1.135-x64.msi" /qn /norestart /l*v ".\uninstall.log"
+msiexec /x ".\UpdateAgent.Agent-0.1.136-x64.msi" /qn /norestart /l*v ".\uninstall.log"
 ```
 
 또는:

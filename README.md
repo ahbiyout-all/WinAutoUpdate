@@ -47,7 +47,7 @@ Edge를 우선, 없으면 Chrome을 찾아 `--app=http://127.0.0.1:5080/`(기본
 서버가 없으면 같은 폴더의 `UpdateAgent.LabManager.exe --headless`를 자동 실행합니다.
 앱 모드 창을 닫아도 서버는 계속 실행되어 학생 PC 체크인을 유지합니다.
 전용 브라우저 프로필(`%LOCALAPPDATA%\UpdateAgent\LabManager\browser-profile`)을 사용하므로
-일반 브라우저 창/탭과 섞이지 않습니다. 앱에는 토큰 인증이 없습니다.
+일반 브라우저 창/탭과 섞이지 않습니다. 관리자 인증은 기본 비활성이며, `LabManager:AdminAuth:Token`을 설정하면 `/api/admin/*`에 `X-Admin-Token` 또는 `Authorization: Bearer` 인증이 필요합니다.
 
 | 경로 | 설명 |
 |---|---|
@@ -248,12 +248,12 @@ dotnet run --project src/UpdateAgent.LabManager
 # 기본 주소: http://0.0.0.0:5080, 대시보드: http://localhost:5080
 ```
 
-> 앱에는 토큰 인증이 없으므로 별도 토큰 설정 없이 서버가 시작됩니다.
+> 관리자 인증은 기본 비활성입니다. `appsettings.json`의 `LabManager:AdminAuth:Token`이 비어 있으면 기존처럼 토큰 없이 동작하고, 값을 설정하면 `/api/admin/*` 관리자 API에만 토큰이 필요합니다(일반 에이전트 체크인 `/api/agent/*`는 제외).
 > 랩 LAN에서만 접근하도록 방화벽/네트워크를 제한하세요.
 
 - 데이터베이스: `%LOCALAPPDATA%\UpdateAgent\LabManager\labmanager.db`
 - 로그: 같은 폴더의 `logs\`
-- 대시보드는 인증 없이 열립니다. 랩 LAN 밖에 노출하지 마세요.
+- 관리자 인증이 꺼져 있으면 대시보드는 그대로 열립니다. 인증을 켜면 대시보드/모니터가 로그인 토큰을 요청하며, 토큰은 브라우저 세션 저장소(`sessionStorage`)에만 보관됩니다. 랩 LAN 밖에 노출하지 마세요.
 - 앱 모드 창을 닫아도 서버는 계속 실행됩니다.
 
 실제 배포용으로는 파일럿 키트를 사용합니다.
@@ -324,7 +324,7 @@ LabManagerUrl=http://<교사-PC-IP>:5080
   /LabManagerUrl=http://<교사-PC-IP>:5080
 ```
 
-앱에는 토큰 인증이 없으므로 설치 파일에 토큰을 전달할 필요가 없습니다.
+관리자 인증은 기본 비활성이므로 보통 설치 파일에 토큰을 전달할 필요가 없습니다. 인증을 켤 경우 `appsettings.json`의 `LabManager:AdminAuth:Token`(또는 배포 환경 변수)로 설정하고, 토큰은 URL/로그에 남기지 마세요.
 새 URL을 지정하지 않으면 기존 URL을 유지합니다.
 설치 파일의 전체 옵션과 체크리스트는 [`docs/INSTALLER.md`](docs/INSTALLER.md)를 참고하세요.
 
@@ -450,7 +450,7 @@ $env:Agent__LabManagerUrl = "http://192.168.0.10:5080"
 
 ## 보안
 
-- 앱에는 토큰 인증이 없습니다. 모든 `/api/*` 엔드포인트는 인증 없이 동작하므로
+- 관리자 인증은 기본 비활성입니다. 토큰이 비어 있으면 기존처럼 `/api/*`가 무인증으로 동작하므로
   LabManager API와 대시보드는 랩 LAN에서만 사용하고 외부에 노출하지 마세요.
   방화벽/VLAN 분리가 유일한 경계입니다.
 - 학생 PC가 로컬 관리자인 환경에서는 완전한 변조 방지가 불가능합니다.
@@ -495,7 +495,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 
 ## API 요약
 
-인증: 없음 (모든 엔드포인트 무인증 — 랩 LAN에서만 사용)
+인증: 기본 비활성(선택적). `LabManager:AdminAuth:Token` 설정 시 `/api/admin/*`만 `X-Admin-Token`/`Authorization: Bearer` 필요, `/api/agent/*`·`/api/health`는 공개 — 랩 LAN에서만 사용
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|

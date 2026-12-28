@@ -246,7 +246,7 @@ jobs:
           $lines.Add(('.\UpdateAgent.Agent-Setup-{0}-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -f $version))
           $lines.Add('```')
           $lines.Add('- IP 주소는 `scripts\deploy-agents.ps1`이 `-LabManagerUrl` 또는 `-DiscoverLabManager`로 자동 생성합니다. 둘 다 없으면 패키지를 만들지 않습니다. 다른 주소는 `-LabManagerUrl`로 명시하세요.')
-          $lines.Add('- 앱에는 토큰 인증이 없으므로 INI에는 LabManager URL만 기록하면 됩니다.')
+          $lines.Add('- 관리자 인증은 기본 비활성이며, 켜도 INI에는 LabManager URL만 기록하면 됩니다(토큰은 URL/INI에 넣지 않음).')
           $lines.Add('- 명령줄 `/LabManagerUrl`은 대안으로 지원합니다.')
           $lines.Add('- 전체 안내: https://github.com/ahbiyout-all/WinAutoUpdate/blob/master/docs/INSTALLER.md')
           $lines.Add('')

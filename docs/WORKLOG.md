@@ -5488,3 +5488,11 @@ v0.1.24~v0.1.26 배포·검증 후 설치 관리자, 배포 스크립트/CI, 에
 ### 문제와 해결
 ### 남은 작업
 ```
+## 2026-12-25 v0.1.136 — 선택적 관리자 인증과 HTTPS
+
+- `/api/admin/*` 관리자 API에 선택적 토큰 인증을 추가했습니다. `LabManager:AdminAuth:Token`이 비어 있거나 공백이면 기존처럼 무인증으로 동작하고, 값이 있으면 `X-Admin-Token` 또는 `Authorization: Bearer <token>` 헤더가 일치할 때만 통과합니다. 쿼리 문자열/쿠키 토큰은 받지 않고, 비교는 SHA-256 해시의 상수 시간 비교로 수행합니다.
+- 인증 실패는 `401` JSON(`{"error":"관리자 인증이 필요합니다."}`)으로 응답하며, 토큰/비밀번호 값은 로그에 남기지 않습니다. `/api/health`에는 `adminAuthRequired`가 추가됐고, 로그인 확인용 `GET /api/admin/auth/check`(보호 경로)를 제공합니다. `/api/agent/*` 체크인·명령 결과·진단 업로드와 `/api/health`, 정적 대시보드 파일은 기존 공개 동작을 유지합니다.
+- 선택적 HTTPS 바인딩을 추가했습니다. `LabManager:Https:Enabled=true`이면 PFX 인증서(`CertificatePath`, 선택 `CertificatePassword`)로 Kestrel HTTPS를 바인딩합니다. 포트는 `Https.Port` → `Urls` 첫 포트 → `5080` 순으로 결정하고, 상대 인증서 경로는 앱 기준 디렉터리로 해석합니다. 인증서가 없거나 설정이 잘못되면 시작 시 명확한 오류로 실패합니다. 기본값은 HTTP 유지입니다.
+- 대시보드/모니터에 관리자 로그인 게이트를 추가했습니다. 인증이 켜진 경우에만 토큰 입력을 요구하고, 토큰은 브라우저 세션 저장소(`sessionStorage`의 `updateagent.admin.token`)에만 보관합니다. 인증 실패 시 상태 갱신/재연결 잡음을 억제하고, CSV/진단 ZIP 다운로드도 인증 헤더를 붙여 blob으로 저장합니다.
+- `scripts/configure-labmanager.ps1`는 기존 `AdminAuth`/`Https` 설정을 보존하면서 레거시 토큰 키만 제거합니다. `scripts/setup-labmanager-lab.ps1`는 HTTPS가 켜진 설정을 감지해 헬스체크/표시 URL을 `https://`로 맞추고, 로컬 자체 서명 인증서 헬스 프로브를 허용합니다.
+- 회귀 테스트 `AdminAuthHttpsTests`를 추가하고, 릴리스 노트/문서의 “앱 토큰 인증 없음” 문구를 “기본 비활성/선택적 관리자 인증”으로 정리했습니다.

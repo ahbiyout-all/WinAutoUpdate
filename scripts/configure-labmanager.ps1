@@ -4,7 +4,8 @@ Configures the published UpdateAgent LabManager for a pilot.
 
 .DESCRIPTION
 Writes the listen URL into publish\labmanager\appsettings.json.
-Run this before starting the LabManager. The app has no token authentication.
+Run this before starting the LabManager. Admin token auth and HTTPS are optional
+and disabled by default; existing AdminAuth/Https settings are preserved.
 
 .EXAMPLE
 .\scripts\configure-labmanager.ps1

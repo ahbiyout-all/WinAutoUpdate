@@ -56,7 +56,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 | 필드 | 의미 |
 |---|---|
 | `generatedAtUtc`, `version` | UTC 생성 시각, 제품 버전(`Directory.Build.props`)과 스크립트 버전 |
-| `parameters` | URL/대수/기간/간격/동시성. **비밀값 없음** (앱 토큰 인증 없음) |
+| `parameters` | URL/대수/기간/간격/동시성. **비밀값 없음** (관리자 인증 토큰/HTTPS 인증서 암호는 `appsettings.json` 또는 환경 변수로 별도 설정) |
 | `preflight` | `/api/health` 검증 결과(status=ok, product=UpdateAgent, version 비어 있지 않음, port 일치) 또는 `skipped` |
 | `counts` | `completedRequests`, `success`, `httpFailure`, `transportFailure`, `serverError5xx`, `unauthorized`, `throttled`, 비율 |
 | `statusDistribution` | HTTP 상태 코드별 건수(전송 실패는 `transport`) |
@@ -110,7 +110,7 @@ Ctrl+C로 취소할 수 있고, 취소 신호를 정상 취소로 변환해 보�
 | 교사 PC IP | 고정 IP 또는 DHCP 예약 (예: `192.168.0.10`) |
 | 포트 | TCP 5080 (프리셋 class-a). 교실별 프리셋은 아래 참고 |
 | 폴링 주기 | 30초 (최소 15초), 온라인 판정 90초 |
-| 인증 | 앱 토큰 인증 없음. LabManager는 랩 LAN에서만 노출 |
+| 인증 | 관리자 인증은 기본 비활성(선택적 `AdminAuth.Token`). 켜면 `/api/admin/*`만 토큰 필요. LabManager는 랩 LAN에서만 노출 |
 
 > 기본 배포는 IP 방식입니다. `-LabManagerUrl http://<교사-PC-IP>:5080`으로 명시하거나
 > `-DiscoverLabManager`로 같은 서브넷에서 헬스체크에 응답하는 교사 PC를 찾으면
@@ -824,7 +824,7 @@ Invoke-RestMethod `
 생기지 않습니다.
 
 > **자격증명 정보는 절대 URL·쿼리·클립보드·브로드캐스트·필터 저장 값에 넣지 않습니다.**
-> 앱 토큰 인증은 없어 별도 로그인/토큰 입력 단계가 없습니다. 링크를 받은 사람은
+> 관리자 인증은 기본 비활성이라 별도 로그인/토큰 입력이 없습니다. `LabManager:AdminAuth:Token`을 설정하면 대시보드/모니터 접속 시 관리자 토큰 입력이 필요하며, 토큰은 `X-Admin-Token`/Bearer 헤더로만 전송됩니다(쿼리 문자열/쿠키 사용 안 함). 링크를 받은 사람은
 > 같은 대시보드를 바로 볼 수 있으므로, 공유 링크는 랩 LAN 안에서만 취급하세요.
 
 공유 링크에 알 수 없는 필터 값이 있으면 `확인 불가` 안내를 보여 주고 해당 값은 무시하며
@@ -837,7 +837,7 @@ Invoke-RestMethod `
 ### 8-I. 예약 전원 운영
 
 예약 전원은 **기존 체크인 명령 채널**로 배포합니다. 새 포트/서비스/방화벽 규칙은 없습니다.
-모든 API는 무인증이며 감사 로그를 사용합니다. 랩 LAN 밖으로 노출하지 마세요.
+관리자 인증이 꺼져 있으면 모든 API가 무인증이며 감사 로그를 사용합니다. 인증을 켜면 `/api/admin/*`만 토큰이 필요하고 `/api/agent/*` 체크인은 기존처럼 동작합니다. 랩 LAN 밖으로 노출하지 마세요.
 
 ```text
 POST /api/admin/agents/{agentId}/power-schedule        { rules: [...], overwrite: true }
@@ -873,7 +873,7 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 
 ## 9. 보안 주의
 
-- 앱에는 토큰 인증이 없습니다. 배포 폴더와 USB를 보호하고 LabManager 프리셋 포트(기본 5080)는 랩 LAN에서만 노출하세요.
+- 관리자 인증은 기본 비활성입니다. 필요하면 `LabManager:AdminAuth:Token`으로 `/api/admin/*`를 보호하고, `LabManager:Https`로 HTTPS를 활성화하세요(기본 HTTP). 배포 폴더와 USB를 보호하고 LabManager 프리셋 포트(기본 5080)는 랩 LAN에서만 노출하세요.
 - 설치 exe와 같은 폴더의 `agent-install.ini`에는 LabManager URL만 둡니다.
 - 학생이 로컬 관리자이므로 `agent.json`과 서비스 설정을 직접 볼 수 있습니다.
   ACL은 관리자/SYSTEM으로 제한되어 있지만, 관리자 권한 자체는 막을 수 없습니다.
@@ -890,7 +890,7 @@ POST /api/admin/power/wake-roster                      { csv: "seat_no,ip,mac,ho
 |---|---|---|
 | 평문 HTTP | 기본 배포는 `http://<교사-PC>:<프리셋 포트>`이며 명령·작업 상태가 LAN에 노출됩니다. 서버는 시작 시 경고를 기록합니다. | 신뢰된 교실 VLAN에서만 프리셋 포트를 허용하고, 가능하면 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용합니다. 인터넷에 직접 노출하지 않습니다. |
 | 자동 로그온 암호 전달 | 설정 명령은 10분 TTL로 발급되고 서버 DB에는 DPAPI로 보호되지만, 에이전트 체크인 응답은 기본 HTTP로 전달되어 LAN에서 스니핑될 수 있습니다. | 신뢰된 VLAN/HTTPS에서만 자동 로그온을 설정하고, 업무용 계정과 다른 암호를 사용합니다. 작업 종료 시 자동 해제되는지 확인합니다. |
-| 무인증 API | 모든 학생 PC와 브라우저가 토큰 없이 체크인/관리자 API를 호출할 수 있으며, LAN 내부에서는 다른 `agentId`를 사칭할 수 있습니다. 명령 결과 소유자·ID 형식·상한 검증으로 피해를 줄이지만 사칭 자체는 막지 못합니다. | 프리셋 포트를 신뢰된 교실 VLAN으로 제한합니다. 학생 PC를 신뢰할 수 없으면 per-agent 인증서/토큰 도입 전까지 원격 명령을 최소화합니다. |
+| 무인증/선택 인증 | 기본값은 무인증입니다. `AdminAuth.Token`을 설정하면 `/api/admin/*`는 토큰이 필요하지만, `/api/agent/*` 체크인은 여전히 무인증이며 LAN 내부에서는 다른 `agentId`를 사칭할 수 있습니다. 명령 결과 소유자·ID 형식·상한 검증으로 피해를 줄이지만 사칭 자체는 막지 못합니다. | 프리셋 포트를 신뢰된 교실 VLAN으로 제한하고, 필요 시 `AdminAuth.Token`+HTTPS를 켭니다. 학생 PC를 신뢰할 수 없으면 per-agent 인증서/토큰 도입 전까지 원격 명령을 최소화합니다. |
 | `MachineGuid` 복제 | `agentId`는 `MachineGuid`에서 파생됩니다. sysprep 없이 이미지를 복제하면 여러 PC가 같은 ID로 체크인합니다. 서버는 컴퓨터 이름 변경을 감사 로그에 남깁니다. | 이미지 배포 전 `sysprep /generalize`를 실행하거나 복제 후 `MachineGuid`를 새로 생성합니다. 동일 ID가 보이면 감사 로그의 `agent-name-changed`를 확인합니다. |
 | 온라인 판정 90초 vs 재시도 300초 | 서버/대시보드는 90초 동안 체크인이 없으면 오프라인으로 표시하지만, 에이전트 재시도 백오프는 최대 300초입니다. 일시적 네트워크 오류에도 오프라인으로 보일 수 있습니다. | 90초는 “최신” 표시 기준이며 PC 고장으로 단정하지 않습니다. 장시간 오프라인이면 네트워크/서비스 로그를 확인합니다. |
 | 명령 TTL | 즉시 전원 명령 10분, `StartJob` 12시간, 예약 전원은 영속입니다. 장기 오프라인 PC는 즉시성 명령을 놓칠 수 있습니다. | 예약 전원은 desired-state로 다시 발급되고, 즉시 재부팅/종료가 필요하면 PC가 온라인일 때 실행합니다. |

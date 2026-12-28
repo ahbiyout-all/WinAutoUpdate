@@ -154,7 +154,7 @@ C:\Program Files\UpdateAgent\LabManager\
       실행 중인 서비스에 작업을 요청합니다. **업데이트 설정** 창에서 프리셋·업데이트 범위·동작과 컴퓨터 복구 프로그램 사용 확인 여부를 미리 정해 둘 수 있고,
       선택 값은 파이프 요청의 `options`로 전달됩니다. 학생 계정(UAC 필터링 토큰 포함)이 연결할 수 있도록 파이프 ACL에
       인증 사용자가 포함됩니다.
-   - LabManager: 앱 토큰 인증이 없어 내장 토큰 검사는 없습니다. 업데이트의 재사용/무인 설치는 기존 `appsettings.json`을 그대로 유지합니다.
+   - LabManager: 관리자 인증은 기본 비활성이며(선택적 `AdminAuth.Token`), 업데이트의 재사용/무인 설치는 기존 `appsettings.json`을 그대로 유지합니다. 인증/HTTPS를 켜려면 설치 후 `appsettings.json`의 `LabManager:AdminAuth`/`LabManager:Https`를 설정하세요.
      바로가기는 **런처**(`UpdateAgent.LabManager.Desktop.exe`)를 가리키며, 런처가 Edge/Chrome 앱 모드 창으로 대시보드를 엽니다.
       모든 사용자 시작 프로그램의 `UpdateAgent.Tray.exe --mode=labmanager`는 서비스 상태를 표시하고 대시보드를 엽니다.
 

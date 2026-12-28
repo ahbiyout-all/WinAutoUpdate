@@ -17,7 +17,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.135</Version>
+<Version>0.1.136</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.
@@ -289,7 +289,7 @@ API에서 `requireUserConfirmation: false`를 명시하면 사용자 확인 없�
       (저장소·로그·릴리스 노트에 지문 없음)
 - [ ] `scripts\build-inno.ps1`로 두 설치 파일 생성
 - [ ] `artifacts\inno\build-info.json`의 `containsSecrets`가 `false`인가
-      (앱 토큰 인증이 없어 설치 파일에 토큰을 내장하지 않는다)
+      (관리자 인증은 기본 비활성이라 설치 파일에 토큰을 내장하지 않는다. 인증 사용 시 `AdminAuth.Token`을 설치 후 설정한다)
 - [ ] 설치 파일·릴리스 노트·로그에 토큰 같은 비밀값이 포함되지 않았는가
 - [ ] `-DryRun`이 git config를 포함한 git 설정을 변경하지 않는가
 - [ ] 릴리스 노트의 주요 변경 사항이 이전 태그 이후 커밋 제목에서 생성되었는가 (제품 범위 불변 문구는 예외)

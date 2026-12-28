@@ -29,6 +29,12 @@ public sealed class LabManagerOptions
     /// <summary>WoL 패킷 반복 횟수.</summary>
     public int WakeRepeatCount { get; set; } = 3;
 
+    /// <summary>선택적 관리자 인증. Token이 비어 있으면 비활성화된다.</summary>
+    public AdminAuthOptions AdminAuth { get; set; } = new();
+
+    /// <summary>선택적 HTTPS 바인딩. 기본값은 평문 HTTP다.</summary>
+    public HttpsOptions Https { get; set; } = new();
+
     public string ResolveDataDirectory()
     {
         if (!string.IsNullOrWhiteSpace(DataDirectory))

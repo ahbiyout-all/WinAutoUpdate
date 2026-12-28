@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Serilog;
+using UpdateAgent.LabManager.Auth;
 using UpdateAgent.LabManager.Configuration;
 using UpdateAgent.LabManager.Live;
 using UpdateAgent.LabManager.Models;
@@ -32,12 +33,37 @@ var hostArgs = args
 
 var builder = WebApplication.CreateBuilder(hostArgs);
 
+// 서비스는 SYSTEM 프로필을 사용하므로 데이터 경로를 설정에서 먼저 읽는다.
+// 설치된 제품은 %PROGRAMDATA%\UpdateAgent\LabManager를 지정하고, 개발 실행은 기본값을 사용한다.
+var startupOptions = builder.Configuration
+    .GetSection(LabManagerOptions.SectionName)
+    .Get<LabManagerOptions>() ?? new LabManagerOptions();
+
 // 체크인 본문은 정상적으로 수백 KB를 넘지 않는다. 큰 본문을 반복 전송해
-// 메모리/DB를 팽창시키지 않도록 상한을 둔다.
-builder.WebHost.ConfigureKestrel(options =>
+// 메모리/DB를 팽창시키지 않도록 상한을 둔다. HTTPS가 켜지면 Urls의 HTTP 대신
+// PFX 인증서로 같은(또는 지정한) 포트만 TLS로 바인딩한다.
+var httpsPort = 0;
+if (startupOptions.Https.Enabled)
 {
-    options.Limits.MaxRequestBodySize = 4 * 1024 * 1024;
-});
+    startupOptions.Https.ValidateForStartup(builder.Configuration["Urls"], AppContext.BaseDirectory);
+    httpsPort = startupOptions.Https.ResolvePort(builder.Configuration["Urls"]);
+    var certificatePath = startupOptions.Https.ResolveCertificatePath(AppContext.BaseDirectory);
+    var certificatePassword = string.IsNullOrEmpty(startupOptions.Https.CertificatePassword)
+        ? null
+        : startupOptions.Https.CertificatePassword;
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        options.Limits.MaxRequestBodySize = 4 * 1024 * 1024;
+        options.ListenAnyIP(httpsPort, listen => listen.UseHttps(certificatePath, certificatePassword));
+    });
+}
+else
+{
+    builder.WebHost.ConfigureKestrel(options =>
+    {
+        options.Limits.MaxRequestBodySize = 4 * 1024 * 1024;
+    });
+}
 
 // SCM에서 실행될 때만 Windows 서비스 수명 주기/콘텐츠 루트를 사용한다.
 // 로그온 작업이나 런처가 --headless로 띄우는 일반 프로세스 경로는 그대로 유지한다.
@@ -46,11 +72,6 @@ if (WindowsServiceHelpers.IsWindowsService())
     builder.Host.UseWindowsService();
 }
 
-// 서비스는 SYSTEM 프로필을 사용하므로 데이터 경로를 설정에서 먼저 읽는다.
-// 설치된 제품은 %PROGRAMDATA%\UpdateAgent\LabManager를 지정하고, 개발 실행은 기본값을 사용한다.
-var startupOptions = builder.Configuration
-    .GetSection(LabManagerOptions.SectionName)
-    .Get<LabManagerOptions>() ?? new LabManagerOptions();
 var dataDirectory = startupOptions.ResolveDataDirectory();
 var logDirectory = Path.Combine(dataDirectory, "logs");
 Directory.CreateDirectory(logDirectory);
@@ -101,6 +122,7 @@ builder.Services.AddSingleton(sp => new AgentIntegrityService(
     sp.GetRequiredService<LabStore>(),
     sp.GetRequiredService<IOptions<LabManagerOptions>>().Value.ExpectedAgentVersion));
 builder.Services.AddSingleton(observability);
+builder.Services.AddSingleton(new AdminAuthenticator(startupOptions.AdminAuth.ResolveToken()));
 builder.Services.AddSingleton<JobStartService>();
 builder.Services.AddSingleton<CheckinGateRegistry>();
 
@@ -110,16 +132,39 @@ builder.Services.AddHostedService<JobRolloutDispatcherService>();
 var app = builder.Build();
 
 // 기본 배포는 평문 HTTP다. 원격 명령이 LAN에 노출된다는 사실을 운영 로그에 남긴다.
-// 실제 차단은 TLS 역방향 프록시 또는 Kestrel HTTPS 설정으로 수행한다.
+// 실제 차단은 TLS 역방향 프록시 또는 LabManager:Https(Kestrel HTTPS) 설정으로 수행한다.
 var configuredUrls = builder.Configuration["Urls"] ?? "";
-if (configuredUrls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-    .Any(url => url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                !url.Contains("localhost", StringComparison.OrdinalIgnoreCase) &&
-                !url.Contains("127.0.0.1", StringComparison.Ordinal)))
+var configuredUrlList = configuredUrls.Split(
+    ';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+var listensHttps = startupOptions.Https.Enabled ||
+    (configuredUrlList.Length > 0 &&
+     configuredUrlList.All(url => url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)));
+if (!startupOptions.Https.Enabled &&
+    configuredUrlList.Any(url => url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                                 !url.Contains("localhost", StringComparison.OrdinalIgnoreCase) &&
+                                 !url.Contains("127.0.0.1", StringComparison.Ordinal)))
 {
     app.Logger.LogWarning(
         "LabManager가 평문 HTTP로 수신합니다. 원격 명령이 LAN에 노출될 수 있으므로 " +
         "운영에서는 HTTPS 역방향 프록시 또는 Kestrel 인증서를 사용하세요.");
+}
+if (startupOptions.Https.Enabled)
+{
+    app.Logger.LogInformation("LabManager가 HTTPS(포트 {Port})로 수신합니다.", httpsPort);
+}
+
+var adminAuthenticator = app.Services.GetRequiredService<AdminAuthenticator>();
+if (adminAuthenticator.IsEnabled)
+{
+    app.Logger.LogInformation(
+        "관리자 인증이 활성화되었습니다. /api/admin/* 요청에는 {Header} 또는 " +
+        "Authorization: Bearer 토큰이 필요합니다.", AdminAuthOptions.HeaderName);
+    if (!listensHttps)
+    {
+        app.Logger.LogWarning(
+            "관리자 토큰이 HTTPS가 아닌 평문 HTTP로 전송될 수 있습니다. " +
+            "LabManager:Https를 활성화하거나 TLS 역방향 프록시를 사용하세요.");
+    }
 }
 
 app.UseSerilogRequestLogging(options =>
@@ -158,11 +203,12 @@ app.Use(async (context, next) =>
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseMiddleware<AdminAuthMiddleware>();
 
 var store = app.Services.GetRequiredService<LabStore>();
 await store.InitializeAsync();
 
-app.MapGet("/api/health", (HttpContext context) =>
+app.MapGet("/api/health", (HttpContext context, AdminAuthenticator auth) =>
 {
     var port = context.Connection.LocalPort;
     return Results.Ok(new
@@ -173,8 +219,17 @@ app.MapGet("/api/health", (HttpContext context) =>
         serverTime = DateTimeOffset.UtcNow,
         port,
         portPreset = port > 0 ? LabManagerPortPresets.DescribePort(port) : null,
+        adminAuthRequired = auth.IsEnabled,
     });
 });
+
+// 로그인 화면이 토큰을 검증할 때 사용한다. 인증이 켜져 있으면 미들웨어가 401로 막는다.
+app.MapGet("/api/admin/auth/check", (AdminAuthenticator auth) =>
+    Results.Ok(new
+    {
+        authenticated = true,
+        adminAuthRequired = auth.IsEnabled,
+    }));
 
 // ---------------- 앱 업데이트 확인 ----------------
 

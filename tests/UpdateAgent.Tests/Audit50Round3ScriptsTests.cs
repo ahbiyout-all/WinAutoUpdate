@@ -149,10 +149,10 @@ public sealed class Audit50Round3ScriptsTests
         Assert.DoesNotContain("$lines.Add($env:", notesStep);
         Assert.DoesNotContain("$lines.Add(('{0}' -f $env:", notesStep);
 
-        // Release notes must follow the IP-based deployment flow without token authentication.
+        // Release notes must follow the IP-based deployment flow; admin auth is optional and off by default.
         Assert.Contains("$lines.Add('LabManagerUrl=http://<교사-PC-IP>:5080')", notesStep);
         Assert.Contains("-DiscoverLabManager", notesStep);
-        Assert.Contains("앱에는 토큰 인증이 없으므로", notesStep);
+        Assert.Contains("관리자 인증은 기본 비활성", notesStep);
         Assert.DoesNotContain("$lines.Add('LabManagerUrl=http://labmanager:5080')", notesStep);
         Assert.DoesNotContain("내장 토큰", notesStep);
     }

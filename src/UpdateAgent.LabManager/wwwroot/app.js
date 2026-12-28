@@ -133,7 +133,7 @@ async function api(path, options = {}) {
     options.body ? { 'Content-Type': 'application/json' } : {},
     options.headers || {}
   );
-  const response = await fetch(path, Object.assign({}, options, { headers }));
+  const response = await UaAdminAuth.adminFetch(path, Object.assign({}, options, { headers }));
   if (!response.ok) {
     let message = `요청 실패 (${response.status})`;
     try {
@@ -141,7 +141,9 @@ async function api(path, options = {}) {
       const messages = [...new Set([body.error, ...(body.errors || [])].filter(Boolean))];
       message = messages.length > 0 ? messages.join(' / ') : message;
     } catch {}
-    throw new Error(message);
+    const error = new Error(message);
+    error.unauthorized = response.status === 401;
+    throw error;
   }
   if (response.status === 204) return null;
   return await response.json();
@@ -992,14 +994,36 @@ function dateStamp() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// 앱 모드 창에서는 window.open이 막힐 수 있어 링크 클릭으로 내려받는다.
-function downloadFile(url, fileName) {
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+// 앱 모드 창에서는 window.open이 막힐 수 있고, 선택적 관리자 인증에서는
+// 링크 이동에 토큰 헤더를 붙일 수 없으므로 fetch로 받아 로컬 Blob 링크로 내려받는다.
+async function downloadFile(url, fileName) {
+  try {
+    const response = await UaAdminAuth.adminFetch(url, { cache: 'no-store' });
+    if (!response.ok) {
+      let message = `다운로드 실패 (${response.status})`;
+      try {
+        const body = await response.json();
+        const messages = [...new Set([body.error, ...(body.errors || [])].filter(Boolean))];
+        message = messages.length > 0 ? messages.join(' / ') : message;
+      } catch {}
+      const error = new Error(message);
+      error.unauthorized = response.status === 401;
+      throw error;
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } catch (error) {
+    if (!error?.unauthorized) {
+      toast(error?.message || '다운로드에 실패했습니다.', 'error');
+    }
+  }
 }
 
 function downloadAuditCsv() {
@@ -1057,7 +1081,9 @@ async function refresh() {
     // 첫 성공 이후 백그라운드에서 GitHub Releases를 확인한다(30분 간격).
     maybeCheckForUpdates(false);
   } catch (error) {
-    setError(`서버 연결 오류: ${error.message}`);
+    if (!error?.unauthorized) {
+      setError(`서버 연결 오류: ${error.message}`);
+    }
   }
 }
 

@@ -5,7 +5,10 @@ Prepares the teacher PC to host the UpdateAgent LabManager for a lab deployment.
 .DESCRIPTION
 One-shot setup for the hub-and-spoke (~50 PCs) topology:
   1. Writes the listen URL into the installed or published appsettings.json.
-     The app has no token authentication.
+     Optional admin token authentication (LabManager:AdminAuth:Token) and
+     HTTPS (LabManager:Https) are off by default and preserved by this script.
+     When HTTPS is enabled in appsettings.json, health checks and printed URLs
+     use https:// on the same (or LabManager:Https:Port) port.
   2. Opens inbound TCP <Port> on Domain/Private network profiles only.
   3. Registers the headless API server as the UpdateAgentLabManager Windows service.
      Any legacy at-logon scheduled task is removed to avoid duplicate servers.
@@ -93,6 +96,38 @@ function Resolve-ConfigPath {
     throw 'LabManager appsettings.json not found. Install LabManager, run scripts\publish.ps1, or pass -ConfigPath.'
 }
 
+function Get-LabManagerListenProfile {
+    param([Parameter(Mandatory = $true)][string]$ConfigPath, [Parameter(Mandatory = $true)][int]$Port)
+
+    $result = [pscustomobject]@{
+        Scheme = 'http'
+        Port = $Port
+        HttpsEnabled = $false
+        HttpsPort = $null
+    }
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
+        return $result
+    }
+
+    $config = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($null -eq $config) { return $result }
+    $labProperty = $config.PSObject.Properties['LabManager']
+    if ($null -eq $labProperty -or $null -eq $labProperty.Value) { return $result }
+    $httpsProperty = $labProperty.Value.PSObject.Properties['Https']
+    if ($null -eq $httpsProperty -or $null -eq $httpsProperty.Value) { return $result }
+    $enabledProperty = $httpsProperty.Value.PSObject.Properties['Enabled']
+    if ($null -eq $enabledProperty -or $enabledProperty.Value -ne $true) { return $result }
+
+    $result.HttpsEnabled = $true
+    $result.Scheme = 'https'
+    $portProperty = $httpsProperty.Value.PSObject.Properties['Port']
+    if ($null -ne $portProperty -and $null -ne $portProperty.Value -and
+        "$($portProperty.Value)" -ne '') {
+        $result.HttpsPort = [int]$portProperty.Value
+    }
+    return $result
+}
+
 function Test-Health {
     param([string]$Url)
 
@@ -101,6 +136,15 @@ function Test-Health {
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.UseProxy = $false
     $handler.AllowAutoRedirect = $false
+    $probeUri = $null
+    if ([Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$probeUri) -and
+        $probeUri.Scheme -eq 'https' -and $probeUri.IsLoopback) {
+        # A local HTTPS probe may use a lab self-signed certificate.
+        $handler.ServerCertificateCustomValidationCallback = {
+            param($request, $certificate, $chain, $sslPolicyErrors)
+            return $true
+        }
+    }
     $client = New-Object System.Net.Http.HttpClient($handler)
     $client.Timeout = [TimeSpan]::FromSeconds(5)
     try {
@@ -203,8 +247,14 @@ if ($Port -lt 1025 -or $Port -gt 65535) {
 $configPath = Resolve-ConfigPath -Explicit $ConfigPath
 $installDir = Split-Path -Parent $configPath
 $serverExe = Join-Path $installDir 'UpdateAgent.LabManager.exe'
+$listenProfile = Get-LabManagerListenProfile -ConfigPath $configPath -Port $Port
+if ($listenProfile.HttpsEnabled -and $null -ne $listenProfile.HttpsPort -and
+    $listenProfile.HttpsPort -ne $Port) {
+    throw "LabManager:Https:Port is $($listenProfile.HttpsPort) but -Port is $Port. Pass a matching -Port/-PortPreset or update LabManager:Https:Port."
+}
+$scheme = $listenProfile.Scheme
 if ([string]::IsNullOrWhiteSpace($HealthUrl)) {
-    $HealthUrl = "http://127.0.0.1:$Port/api/health"
+    $HealthUrl = "$scheme://127.0.0.1:$Port/api/health"
 }
 
 if ($installDir -like "*\publish\labmanager") {
@@ -226,12 +276,12 @@ else {
 
 if (-not $SkipConfigure) {
     if ($DryRun) {
-        Write-Host "[DRY RUN] Would configure $configPath and listen on http://0.0.0.0:$Port"
+        Write-Host "[DRY RUN] Would configure $configPath and listen on ${scheme}://0.0.0.0:$Port"
     }
     else {
         & (Join-Path $PSScriptRoot 'configure-labmanager.ps1') `
             -PublishDir $installDir `
-            -ListenUrl "http://0.0.0.0:$Port"
+            -ListenUrl "${scheme}://0.0.0.0:$Port"
         Write-Host "Configured $configPath" -ForegroundColor Green
     }
 }
@@ -340,7 +390,7 @@ else {
 Write-Host ''
 Write-Host 'Teacher PC setup complete.' -ForegroundColor Green
 Write-Host "  Config      : $configPath"
-Write-Host "  Listen      : http://0.0.0.0:$Port"
+Write-Host "  Listen      : ${scheme}://0.0.0.0:$Port"
 Write-Host "  Health      : $HealthUrl"
 Write-Host "  Service     : $ServiceName"
 Write-Host '  DNS alias   : labmanager -> this PC (or use this PC IP in -LabManagerUrl)'

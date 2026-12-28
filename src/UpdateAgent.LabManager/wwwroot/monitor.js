@@ -680,7 +680,7 @@ async function connect() {
 
   controller = new AbortController();
   try {
-    const response = await fetch('/api/admin/live', {
+    const response = await UaAdminAuth.adminFetch('/api/admin/live', {
       cache: 'no-store',
       signal: controller.signal,
     });
@@ -715,7 +715,11 @@ async function connect() {
     }
     if (endedNormally) setError('');
   } catch (error) {
-    if (error.name === 'AbortError') return;
+    if (error?.name === 'AbortError') return;
+    if (error?.unauthorized) {
+      setConnectionState('disconnected', '인증 필요');
+      return;
+    }
     setConnectionState('disconnected', '연결 끊김');
     setError(`실시간 스트림 오류: ${error.message}. 재연결합니다.`);
   }
@@ -735,7 +739,7 @@ async function monitorJobCommand(jobId, action) {
   const label = action === 'pause' ? '일시중지' : action === 'resume' ? '재개' : '취소';
   if (!confirm(`이 작업을 ${label}할까요?`)) return;
   try {
-    const response = await fetch(
+    const response = await UaAdminAuth.adminFetch(
       `/api/admin/jobs/${encodeURIComponent(jobId)}/${action}`,
       { method: 'POST' });
     if (!response.ok) {
@@ -782,7 +786,7 @@ function wireEvents() {
     const button = event.target.closest?.('button[data-baseline-agent-id]');
     if (!button) return;
     try {
-      const response = await fetch(
+      const response = await UaAdminAuth.adminFetch(
         `/api/admin/agents/${encodeURIComponent(button.dataset.baselineAgentId)}/integrity/baseline`,
         { method: 'POST' });
       if (!response.ok) throw new Error(`기준 재설정 실패 (${response.status})`);
