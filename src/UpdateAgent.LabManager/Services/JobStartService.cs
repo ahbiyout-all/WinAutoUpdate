@@ -65,13 +65,41 @@ public sealed class JobStartService
             ? candidate
             : Guid.NewGuid().ToString("N");
 
+        // 예약 시작은 미래 시각만 허용한다. 현재 시각과 같거나 과거면 거부한다.
+        var scheduledUtc = request.ScheduledStartAt?.ToUniversalTime();
+        var isScheduled = scheduledUtc is not null;
+        if (isScheduled && scheduledUtc <= utcNow)
+        {
+            return Reject("예약 시작 시각은 현재 시각보다 미래여야 합니다.");
+        }
+
         // 요청 정책이 없으면 서버 기본 정책에서 롤아웃 설정을 읽는다.
         // PC별 정책의 롤아웃 값은 일괄 시작 범위가 아니므로 사용하지 않는다.
         var rolloutPolicy = request.Policy ?? await _policies.GetDefaultAsync(cancellationToken);
         if (!RolloutConfiguration.TryCreate(rolloutPolicy, out var rollout, out var configErrors))
             return Reject(configErrors);
 
-        if (!rollout.IsWithinWindow(localNow))
+        var scheduledLocal = localNow;
+        if (isScheduled)
+        {
+            // 현재 로컬 시각에 (예약 UTC - 현재 UTC) 차이를 더해 서버 로컬 기준 예약 시각을 구한다.
+            try
+            {
+                scheduledLocal = localNow + (scheduledUtc!.Value - utcNow);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return Reject("예약 시작 시각이 범위를 벗어났습니다.");
+            }
+
+            if (!rollout.IsWithinWindow(scheduledLocal))
+            {
+                return Reject(
+                    $"예약 시작 시각({scheduledLocal:HH:mm})은 유지보수 시간({rollout.WindowLabel})이 아닙니다. " +
+                    "유지보수 시간 안의 시각을 선택하세요.");
+            }
+        }
+        else if (!rollout.IsWithinWindow(localNow))
         {
             return Reject(
                 $"현재 시간({localNow:HH:mm})은 유지보수 시간({rollout.WindowLabel})이 아닙니다. " +
@@ -85,6 +113,8 @@ public sealed class JobStartService
         var batchCount = rollout.BatchCount(targets.Count);
 
         // 오버플로로 일부 작업만 생성되는 것을 막기 위해 모든 예약 시각을 먼저 계산한다.
+        // 예약 시작이면 첫 배치도 즉시가 아니라 예약 시각부터 시작한다.
+        var startBaseUtc = scheduledUtc ?? utcNow;
         DateTimeOffset[] dueTimes;
         try
         {
@@ -92,7 +122,7 @@ public sealed class JobStartService
             {
                 var batch = rollout.BatchIndexOf(index);
                 var seconds = (long)(batch - 1) * rollout.IntervalSeconds;
-                return utcNow.Add(TimeSpan.FromSeconds(seconds));
+                return startBaseUtc.Add(TimeSpan.FromSeconds(seconds));
             }).ToArray();
         }
         catch (ArgumentOutOfRangeException)
@@ -169,14 +199,19 @@ public sealed class JobStartService
             var jobId = JobIdGuard.Create(utcNow, Guid.NewGuid());
             createdJobId = jobId;
 
+            var initialPhase = isScheduled ? "예약 시작 대기" : "명령 전달 대기";
+            var initialMessage = isScheduled
+                ? $"{scheduledLocal:yyyy-MM-dd HH:mm} 예약 시작 대기"
+                : "교사가 업데이트 작업을 배정했습니다.";
+
             await _store.SaveJobSummaryAsync(new JobSummary
             {
                 JobId = jobId,
                 AgentId = agentId,
                 AgentName = agent.Agent.MachineName,
                 State = UpdateJobState.Pending,
-                Phase = "명령 전달 대기",
-                Message = "교사가 업데이트 작업을 배정했습니다.",
+                Phase = initialPhase,
+                Message = initialMessage,
                 StartedAt = utcNow,
                 UpdatedAt = utcNow,
                 ReportedAt = utcNow,
@@ -191,12 +226,31 @@ public sealed class JobStartService
                 Event = "created",
                 FromState = null,
                 ToState = UpdateJobState.Pending.ToString(),
-                Phase = "명령 전달 대기",
-                Message = "교사가 업데이트 작업을 배정했습니다.",
+                Phase = initialPhase,
+                Message = isScheduled
+                    ? "교사가 업데이트 작업을 예약했습니다."
+                    : "교사가 업데이트 작업을 배정했습니다.",
                 Actor = "teacher",
                 CorrelationId = correlationId,
                 DedupeKey = $"created:{jobId}",
             }, cancellationToken);
+
+            if (isScheduled)
+            {
+                await _store.AddJobTransitionAsync(new JobTransition
+                {
+                    JobId = jobId,
+                    Timestamp = utcNow,
+                    Event = "start-scheduled",
+                    FromState = UpdateJobState.Pending.ToString(),
+                    ToState = null,
+                    Phase = "예약 시작 대기",
+                    Message = $"예약 시작 시각 {scheduledLocal:yyyy-MM-dd HH:mm} 등록",
+                    Actor = "teacher",
+                    CorrelationId = correlationId,
+                    DedupeKey = $"scheduled:{jobId}",
+                }, cancellationToken);
+            }
 
             await _store.SaveChecklistAsync(new MaestroChecklist
             {
@@ -216,10 +270,11 @@ public sealed class JobStartService
                 CorrelationId = correlationId,
             });
 
-            // 배치 옵션이 없으면 예약 상태를 만들지 않고 기존과 같이 바로 명령을 발급한다.
+            // 배치 옵션이 없고 예약 시작도 아니면 예약 상태를 만들지 않고 기존과 같이 바로 명령을 발급한다.
             // 배치 옵션이 있으면 첫 배치만 즉시 명령화하고 나머지는 저장된 예약을 읽어 발급한다.
+            // 예약 시작이면 첫 배치도 저장된 예약으로 남겨 두고 예약 시각에 서버가 발급한다.
             AgentCommand? firstCommand;
-            if (rollout.BatchSize <= 0)
+            if (rollout.BatchSize <= 0 && !isScheduled)
             {
                 firstCommand = NewStartCommand(agentId, payload, utcNow);
                 await _store.AddCommandAsync(firstCommand, cancellationToken);
@@ -227,7 +282,7 @@ public sealed class JobStartService
             }
             else
             {
-                firstCommand = batch == 1
+                firstCommand = !isScheduled && batch == 1
                     ? NewStartCommand(agentId, payload, utcNow)
                     : null;
                 await _store.SaveRolloutScheduleAsync(new JobRolloutSchedule
@@ -267,11 +322,16 @@ public sealed class JobStartService
                 scheduledBatchIndexes.Add(batch);
             }
 
+            var auditDetail = !string.IsNullOrWhiteSpace(request.Note)
+                ? request.Note
+                : isScheduled
+                    ? $"예약 시작 등록({scheduledLocal:yyyy-MM-dd HH:mm})"
+                    : "업데이트 작업 시작";
             await _store.AddAuditAsync(
                 "teacher",
                 "job-start",
                 $"{agent.Agent.MachineName}/{jobId}",
-                string.IsNullOrWhiteSpace(request.Note) ? "업데이트 작업 시작" : request.Note,
+                auditDetail,
                 cancellationToken,
                 correlationId);
 
@@ -303,7 +363,18 @@ public sealed class JobStartService
 
         var pendingBatches = scheduledBatchIndexes.Count;
         var createdBatches = dispatchedBatches + pendingBatches;
-        if (createdBatches > 1 && jobIds.Count > 0)
+        if (isScheduled && jobIds.Count > 0)
+        {
+            var intervalText = rollout.IntervalSeconds == 0
+                ? "바로"
+                : $"{rollout.IntervalSeconds}초 간격으로";
+            warnings.Add(createdBatches > 1
+                ? $"{jobIds.Count}대 작업을 {scheduledLocal:yyyy-MM-dd HH:mm} 예약 시작으로 등록했습니다. " +
+                  $"{createdBatches}개 배치를 {intervalText} 전송합니다."
+                : $"{jobIds.Count}대 작업을 {scheduledLocal:yyyy-MM-dd HH:mm} 예약 시작으로 등록했습니다.");
+            warnings.Add($"{pendingBatches}/{createdBatches}개 배치가 서버에 대기 중입니다.");
+        }
+        else if (createdBatches > 1 && jobIds.Count > 0)
         {
             var intervalText = rollout.IntervalSeconds == 0
                 ? "바로"
@@ -332,6 +403,7 @@ public sealed class JobStartService
                 TotalBatches = createdBatches,
                 DispatchedBatches = dispatchedBatches,
                 PendingBatches = pendingBatches,
+                ScheduledStartAt = scheduledUtc,
                 CorrelationId = correlationId,
                 JobCorrelations = jobCorrelations,
             },

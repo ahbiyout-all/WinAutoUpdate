@@ -5511,3 +5511,18 @@ v0.1.24~v0.1.26 배포·검증 후 설치 관리자, 배포 스크립트/CI, 에
 - `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1041개 통과(신규 `Improvement05MaintenanceAutoPauseTests` 9개 포함).
 - `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
 - 문서 확인: `docs/DEPLOYMENT.md` 8-D 자동 일시정지 절, 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.137).
+
+## 2026-12-29 v0.1.138 — 야간 예약 시작
+
+- 작업 시작 요청에 `ScheduledStartAt`(오프셋 포함 ISO 8601)과 대시보드 **예약 시작 시각** 입력을 추가했습니다. 지정하면 현재 시각이 유지보수 창 밖이어도 예약 시각의 로컬 `HH:mm`이 창 안이면 작업을 등록하고, 첫 배치부터 `job_rollout`에 `DueAt`을 예약 시각으로 저장해 기존 1초 디스패처가 `system` 발급으로 시작하게 했습니다.
+- 예약 시각은 미래여야 하며, 과거·현재와 같은 시각 또는 유지보수 창 밖 시각은 작업·명령·감사 생성 전에 400으로 거부합니다. 유지보수 창이 없는 정책은 미래 시각이면 예약할 수 있고, 기존 즉시 시작 요청은 `scheduledStartAt`이 없으면 그대로 동작합니다.
+- 예약 작업은 `Pending`·`예약 시작 대기` 상태와 `예약 시작 시각 ... 등록` 타임라인(`start-scheduled`)으로 표시되며, 응답에 `scheduledStartAt`과 예약 배치 수를 포함합니다. 배치 간격은 예약 시각부터 계산하고, 취소·서버 재시작·유지보수 창 밖 발급 지연은 기존 `dispatched_at`/`cancelled_at`과 창 검사를 그대로 따릅니다.
+- 대시보드 작업 시작 창에 `datetime-local` 예약 입력을 추가하고, 앱 시작 시 비우면 기존처럼 즉시 시작하며 서버 응답의 예약 시각을 토스트로 안내합니다. 문서 `docs/DEPLOYMENT.md` 8-D에 야간 예약 시작 절을 추가했습니다.
+- 회귀 테스트 `Improvement06ScheduledStartTests` 5개와 문서·버전(0.1.138)을 갱신했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1046개 통과(신규 `Improvement06ScheduledStartTests` 5개 포함).
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+- 문서 확인: `docs/DEPLOYMENT.md` 8-D 야간 예약 시작 절, 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.138).

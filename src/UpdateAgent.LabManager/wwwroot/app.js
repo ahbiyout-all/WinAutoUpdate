@@ -2160,6 +2160,21 @@ async function submitStart() {
   }
 
   const note = $('#p-note').value.trim();
+  const scheduledRaw = $('#p-scheduled-start')?.value?.trim() || '';
+  let scheduledStartAt = null;
+  if (scheduledRaw) {
+    const scheduled = new Date(scheduledRaw);
+    if (Number.isNaN(scheduled.getTime())) {
+      toast('예약 시작 시각이 올바르지 않습니다.', 'error');
+      return;
+    }
+    if (scheduled.getTime() <= Date.now()) {
+      toast('예약 시작 시각은 현재 시각보다 미래여야 합니다.', 'error');
+      return;
+    }
+    scheduledStartAt = scheduled.toISOString();
+  }
+
   const button = $('#start-submit');
   button.disabled = true;
   try {
@@ -2172,6 +2187,7 @@ async function submitStart() {
         maestroConfirmed: true,
         confirmedBy: 'teacher',
         note,
+        scheduledStartAt,
       }),
     });
 
@@ -2182,7 +2198,14 @@ async function submitStart() {
       toast(result.errors.join(' / '), 'error');
     }
     if (result.jobIds && result.jobIds.length > 0) {
-      toast(`${result.jobIds.length}대에 작업을 배정했습니다.`, 'success');
+      const scheduledLabel = result.scheduledStartAt
+        ? new Date(result.scheduledStartAt).toLocaleString('ko-KR', {
+          month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+        })
+        : '';
+      toast(scheduledLabel
+        ? `${result.jobIds.length}대 작업을 ${scheduledLabel} 예약 시작으로 등록했습니다.`
+        : `${result.jobIds.length}대에 작업을 배정했습니다.`, 'success');
       $('#start-modal').classList.add('hidden');
       for (const id of agentIds) selected.delete(id);
       startTargetIds = [];
@@ -2250,6 +2273,8 @@ function openStartDialog(agentIds) {
   };
   $('#p-use-saved-policy').checked = false;
   $('#p-save-policy').checked = false;
+  const scheduledInput = $('#p-scheduled-start');
+  if (scheduledInput) scheduledInput.value = '';
   updateSavedPolicyUi();
 
   $('#start-target-count').textContent = `${records.length}대`;

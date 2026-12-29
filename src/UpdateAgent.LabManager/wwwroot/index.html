@@ -233,6 +233,13 @@
         <div class="section-label">메모</div>
         <input type="text" id="p-note" class="text-input" placeholder="예: 2026-11 월간 보안 업데이트" />
 
+        <div class="section-label">예약 시작 (선택)</div>
+        <label class="field">
+          <span>예약 시작 시각 (비우면 지금 시작)</span>
+          <input type="datetime-local" id="p-scheduled-start" />
+        </label>
+        <div class="muted small">유지보수 시간이 설정된 경우 예약 시작 시각은 그 시간 안이어야 합니다. 서버가 예약 시각에 첫 배치부터 발급합니다.</div>
+
         <label class="check-line save-policy-line">
           <input type="checkbox" id="p-use-saved-policy" />
           <span>선택한 PC에 저장된 개별 옵션 사용 (위 옵션 대신 저장된 값 적용)</span>

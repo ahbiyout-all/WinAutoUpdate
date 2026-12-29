@@ -25,6 +25,13 @@ public sealed record StartJobsRequest
     public bool SaveAsAgentPolicy { get; init; }
 
     /// <summary>
+    /// 예약 시작 시각(UTC 오프셋 포함 ISO 8601). null이면 기존처럼 즉시 시작한다.
+    /// 미래 시각이어야 하며, 유지보수 창이 설정된 정책이면 그 창 안의 시각이어야 한다.
+    /// 첫 배치를 포함한 모든 StartJob을 이 시각부터 서버가 발급한다.
+    /// </summary>
+    public DateTimeOffset? ScheduledStartAt { get; init; }
+
+    /// <summary>
     /// 작업 추적용 상관관계 ID. 비어 있거나 형식이 잘못되면 서버가 발급한다.
     /// 토큰이 아니라 임의의 식별자이므로 명령 payload와 감사 로그에만 사용한다.
     /// </summary>
@@ -47,6 +54,9 @@ public sealed record StartJobsResponse
 
     /// <summary>서버가 이후에 전송할 예약 배치 수.</summary>
     public int PendingBatches { get; init; }
+
+    /// <summary>예약 시작으로 등록된 경우 그 시작 시각(UTC). 즉시 시작이면 null.</summary>
+    public DateTimeOffset? ScheduledStartAt { get; init; }
 
     /// <summary>요청 전체에 부여한 상관관계 ID. 실패 응답에는 비어 있다.</summary>
     public string CorrelationId { get; init; } = "";
