@@ -82,10 +82,15 @@ public sealed class JobStartService
         var scheduledLocal = localNow;
         if (isScheduled)
         {
-            // 현재 로컬 시각에 (예약 UTC - 현재 UTC) 차이를 더해 서버 로컬 기준 예약 시각을 구한다.
+            // 현재 오프셋을 그대로 더하면 예약 시각까지 DST(서머타임)가 바뀌는 경우 로컬 시각이
+            // 어긋난다. 서버 로컬 시간대라면 예약 시점의 실제 오프셋으로 변환하고, 테스트처럼
+            // 임의 오프셋이 주어지면 전달된 localNow 오프셋을 사용한다.
             try
             {
-                scheduledLocal = localNow + (scheduledUtc!.Value - utcNow);
+                var localZone = TimeZoneInfo.Local;
+                scheduledLocal = localNow.Offset == localZone.GetUtcOffset(localNow)
+                    ? TimeZoneInfo.ConvertTime(scheduledUtc!.Value, localZone)
+                    : localNow + (scheduledUtc!.Value - utcNow);
             }
             catch (ArgumentOutOfRangeException)
             {
@@ -134,7 +139,7 @@ public sealed class JobStartService
         var jobCorrelations = new List<JobCorrelation>();
         var errors = new List<string>();
         var warnings = new List<string>();
-        var dispatchedBatches = 0;
+        var dispatchedBatchIndexes = new HashSet<int>();
         var scheduledBatchIndexes = new HashSet<int>();
 
         for (var i = 0; i < targets.Count; i++)
@@ -297,12 +302,13 @@ public sealed class JobStartService
                     PayloadJson = payload,
                 }, firstCommand, cancellationToken);
                 commandPersisted = true;
+                if (firstCommand is null) scheduledBatchIndexes.Add(batch);
             }
 
             // 실제로 즉시 발급/예약된 배치만 응답에 반영한다(앞선 배치가 전부 실패할 수 있음).
             if (firstCommand is not null)
             {
-                dispatchedBatches = 1;
+                dispatchedBatchIndexes.Add(batch);
                 await _store.AddJobTransitionAsync(new JobTransition
                 {
                     JobId = jobId,
@@ -316,10 +322,6 @@ public sealed class JobStartService
                     CorrelationId = correlationId,
                     DedupeKey = $"command:{firstCommand.CommandId}",
                 }, cancellationToken);
-            }
-            else
-            {
-                scheduledBatchIndexes.Add(batch);
             }
 
             var auditDetail = !string.IsNullOrWhiteSpace(request.Note)
@@ -349,7 +351,7 @@ public sealed class JobStartService
             {
                 await CompensateIssuanceAsync(
                     createdJobId, compensationMachineName, commandPersisted, compensationBatch,
-                    jobIds, jobCorrelations, scheduledBatchIndexes, correlationId);
+                    jobIds, jobCorrelations, dispatchedBatchIndexes, scheduledBatchIndexes, correlationId);
                 throw;
             }
             catch (Exception ex)
@@ -357,10 +359,11 @@ public sealed class JobStartService
                 errors.Add($"{agentId}: {TextGuard.Truncate(ex.Message, TextGuard.MaxAuditTextLength)}");
                 await CompensateIssuanceAsync(
                     createdJobId, compensationMachineName, commandPersisted, compensationBatch,
-                    jobIds, jobCorrelations, scheduledBatchIndexes, correlationId);
+                    jobIds, jobCorrelations, dispatchedBatchIndexes, scheduledBatchIndexes, correlationId);
             }
         }
 
+        var dispatchedBatches = dispatchedBatchIndexes.Count;
         var pendingBatches = scheduledBatchIndexes.Count;
         var createdBatches = dispatchedBatches + pendingBatches;
         if (isScheduled && jobIds.Count > 0)
@@ -422,6 +425,7 @@ public sealed class JobStartService
         int? batch,
         List<string> jobIds,
         List<JobCorrelation> jobCorrelations,
+        HashSet<int> dispatchedBatchIndexes,
         HashSet<int> scheduledBatchIndexes,
         string correlationId)
     {
@@ -434,6 +438,12 @@ public sealed class JobStartService
                 {
                     jobIds.Add(jobId);
                     jobCorrelations.Add(new JobCorrelation(jobId, correlationId));
+                    // 저장까지 끝난 배치는 이후 감사/정책 저장 실패로 응답에서 누락되지 않게 한다.
+                    if (batch is { } persistedBatch &&
+                        !dispatchedBatchIndexes.Contains(persistedBatch))
+                    {
+                        scheduledBatchIndexes.Add(persistedBatch);
+                    }
                 }
 
                 return;

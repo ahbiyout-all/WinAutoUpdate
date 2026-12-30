@@ -451,7 +451,9 @@ public sealed class CommandExecutor
                     ? PauseReason.MaintenanceWindow
                     : PauseReason.Manual;
                 var summary = await _runner.PauseAsync(reason, cancellationToken);
-                if (summary is null) return Ok(command, "일시중지할 작업이 없습니다.");
+                if (summary is null) return Ok(command, reason == PauseReason.MaintenanceWindow
+                    ? "유지보수 창 밖이므로 다음 시작 작업을 일시정지 상태로 유지합니다."
+                    : "일시중지할 작업이 없습니다.");
                 return Ok(command, reason == PauseReason.MaintenanceWindow
                     ? "유지보수 시간이 종료되어 작업을 일시정지했습니다."
                     : "작업을 일시중지했습니다.");

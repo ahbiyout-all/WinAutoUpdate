@@ -5526,3 +5526,19 @@ v0.1.24~v0.1.26 배포·검증 후 설치 관리자, 배포 스크립트/CI, 에
 - `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1046개 통과(신규 `Improvement06ScheduledStartTests` 5개 포함).
 - `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
 - 문서 확인: `docs/DEPLOYMENT.md` 8-D 야간 예약 시작 절, 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.138).
+
+## 2026-12-30 v0.1.139 — 기능 점검 후속 오류 수정
+
+- **긴급 유지보수 자동 일시정지 순서 보장**: 바쁜 에이전트의 긴급 명령 레인에서 `PauseJob(reason=maintenanceWindow)`가 아직 배달되지 않은 `StartJob`보다 먼저 실행되면 활성 작업이 없어 no-op으로 사라지고 서버의 `maintenance_paused_at` 때문에 재발급도 막히던 문제를 수정했습니다. `UpdateJobRunner`가 유지보수 자동 일시정지 의도를 다음 시작 루프까지 보존하고, `CommandExecutor`는 활성 작업이 없을 때도 창 밖 유지 상태를 명확히 응답합니다. 수동 일시정지의 기존 no-op 동작은 유지했습니다.
+- **대시보드 시작 시 서버 기본 정책 승계**: 시작 모달에서 정책을 전송할 때 요청 정책에 롤아웃/유지보수 창 필드가 없어 `PUT /api/admin/policy`로 설정한 값이 0/null로 덮어써지던 문제를 수정했습니다. 제출 직전 `/api/admin/policy`의 기본 정책에서 `rolloutBatchSize`·`rolloutIntervalSeconds`·`maintenanceWindowStart`·`maintenanceWindowEnd`·`maxPauseHours`를 병합합니다.
+- **예약 시작 로컬 시각 보정**: 서버 로컬 시간대라면 `(예약 UTC - 현재 UTC)`를 더하는 대신 예약 시점의 오프셋으로 변환해 DST 전환 시 유지보수 창 판정이 디스패처와 어긋나지 않게 했습니다. 임의 오프셋을 쓰는 테스트 경로는 기존 계산을 유지합니다.
+- **발급 보상 집계 정리**: 배치별 발급/예약 상태를 집합으로 추적해 감사·정책 저장 실패 후 보상 시 이미 저장된 배치 수가 응답에서 누락되지 않게 했습니다.
+- **자동 일시정지 후보 조회 보정**: 미발송 `job_rollout` 행이 취소된 경우에도 활성 작업이 창 밖 자동 일시정지 대상에서 빠지지 않도록 `cancelled_at IS NULL` 조건을 추가했습니다.
+- 회귀 테스트 4개를 추가하고 문서·버전(0.1.139)을 갱신했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1050개 통과(신규 회귀 테스트 4개 포함).
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+- 문서 확인: 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.139).

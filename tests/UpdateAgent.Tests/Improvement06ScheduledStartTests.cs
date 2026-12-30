@@ -282,6 +282,79 @@ public sealed class Improvement06ScheduledStartTests
     }
 
     [Fact]
+    public async Task ScheduledStart_CompensationAfterAuditFailure_KeepsBatchCounts()
+    {
+        await WithStoreAsync(async (store, root) =>
+        {
+            await AddAgentAsync(store, "pc-audit-fail");
+            // 예약 배치 저장 직후(감사 기록) 실패를 주입해 보상 경로의 배치 수를 검증한다.
+            await using (var connection = new SqliteConnection(
+                new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(root, "lab.db"),
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Cache = SqliteCacheMode.Shared,
+                    Pooling = true,
+                }.ToString()))
+            {
+                await connection.OpenAsync();
+                await using var trigger = connection.CreateCommand();
+                trigger.CommandText = """
+                    CREATE TRIGGER fail_job_start_audit BEFORE INSERT ON audit
+                    WHEN NEW.action = 'job-start'
+                    BEGIN
+                        SELECT RAISE(ABORT, 'injected audit failure');
+                    END;
+                    """;
+                await trigger.ExecuteNonQueryAsync();
+            }
+
+            var localNoon = UtcNoon.ToLocalTime();
+            var scheduledUtc = localNoon.AddHours(2).ToUniversalTime();
+            var result = await CreateStartService(store).StartAsync(
+                Request(["pc-audit-fail"], new UpdatePolicy(), scheduledStartAt: scheduledUtc),
+                localNoon, UtcNoon, default);
+
+            Assert.Equal(StatusCodes.Status200OK, result.StatusCode);
+            var response = result.Response!;
+            Assert.Single(response.JobIds);
+            Assert.Equal(1, response.TotalBatches);
+            Assert.Equal(1, response.PendingBatches);
+            Assert.Equal(0, response.DispatchedBatches);
+            Assert.NotNull(await store.GetRolloutScheduleAsync(Assert.Single(response.JobIds)));
+        });
+    }
+
+    [Fact]
+    public async Task ScheduledStart_ServerLocalZone_UsesScheduledUtcOffset()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var starts = CreateStartService(store);
+            await AddAgentAsync(store, "pc-local-zone");
+            var localZone = TimeZoneInfo.Local;
+            var localNow = TimeZoneInfo.ConvertTime(UtcNoon, localZone);
+            var scheduledUtc = UtcNoon.AddHours(2);
+            var scheduledLocal = TimeZoneInfo.ConvertTime(scheduledUtc, localZone);
+            var policy = new UpdatePolicy
+            {
+                MaintenanceWindowStart = scheduledLocal.AddMinutes(-30).ToString("HH:mm"),
+                MaintenanceWindowEnd = scheduledLocal.AddMinutes(30).ToString("HH:mm"),
+            };
+
+            var result = await starts.StartAsync(
+                Request(["pc-local-zone"], policy, scheduledStartAt: scheduledUtc),
+                localNow, UtcNoon, default);
+
+            Assert.Equal(StatusCodes.Status200OK, result.StatusCode);
+            var jobId = Assert.Single(result.Response!.JobIds);
+            var transition = Assert.Single(
+                await store.GetTransitionsAsync(jobId), item => item.Event == "start-scheduled");
+            Assert.Contains(scheduledLocal.ToString("HH:mm"), transition.Message);
+        });
+    }
+
+    [Fact]
     public void DashboardAndDocs_DescribeScheduledNightStart()
     {
         var contracts = Read("src/UpdateAgent.LabManager/Models/ApiContracts.cs");
@@ -294,6 +367,10 @@ public sealed class Improvement06ScheduledStartTests
         var appJs = Read("src/UpdateAgent.LabManager/wwwroot/app.js");
         Assert.Contains("scheduledStartAt", appJs);
         Assert.Contains("예약 시작으로 등록했습니다", appJs);
+        // 시작 모달이 요청 정책을 보낼 때 서버 기본 정책의 롤아웃/유지보수 창을 병합해야 한다.
+        Assert.Contains("effective?.policy", appJs);
+        Assert.Contains("rolloutBatchSize: defaults.rolloutBatchSize", appJs);
+        Assert.Contains("maintenanceWindowStart: defaults.maintenanceWindowStart", appJs);
 
         var deployment = Read("docs/DEPLOYMENT.md");
         foreach (var keyword in new[]

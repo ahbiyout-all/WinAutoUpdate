@@ -17,7 +17,7 @@
 버전은 **`Directory.Build.props`의 `<Version>` 하나**만 사용합니다.
 
 ```xml
-<Version>0.1.138</Version>
+<Version>0.1.139</Version>
 ```
 
 이 값이 다음 위치에 그대로 반영됩니다.

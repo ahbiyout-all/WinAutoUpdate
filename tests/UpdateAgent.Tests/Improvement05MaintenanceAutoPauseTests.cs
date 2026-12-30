@@ -492,6 +492,109 @@ public sealed class Improvement05MaintenanceAutoPauseTests
     }
 
     [Fact]
+    public async Task UrgentMaintenancePauseBeforeStartJob_KeepsNextJobPausedWithoutScanning()
+    {
+        var scanCount = 0;
+        var wua = new FakeWua
+        {
+            ScanHandler = (_, _) =>
+            {
+                Interlocked.Increment(ref scanCount);
+                return Task.FromResult(new WuaScanResult());
+            },
+        };
+        var store = new FakeAgentStore();
+        await using var runner = CreateRunner(store, wua);
+        await runner.InitializeAsync();
+        var executor = new CommandExecutor(
+            runner, null!, null!, store, new ServerPolicyProvider(store),
+            NullLogger<CommandExecutor>.Instance);
+
+        // 바쁜 에이전트의 긴급 레인에서 유지보수 자동 일시정지가 StartJob보다 먼저 도착할 수 있다.
+        // 활성 작업이 없으므로 PauseJob은 no-op 성공을 돌려주지만, 다음 시작에 의도가 이어져야 한다.
+        await executor.ExecuteAsync(
+        [
+            new AgentCommand
+            {
+                CommandId = "cmd-pause-early",
+                AgentId = "agent-test",
+                Type = CommandType.PauseJob,
+                PayloadJson = UpdateAgentJson.Serialize(new PauseJobCommandPayload
+                {
+                    Reason = PauseReason.MaintenanceWindow,
+                    CorrelationId = "corr-maint-early",
+                }),
+            },
+        ]);
+        var pauseResult = Assert.Single(executor.SnapshotResults());
+        Assert.True(pauseResult.Success);
+        Assert.Contains("유지보수 창 밖", pauseResult.Message);
+
+        await executor.ExecuteAsync(
+        [
+            new AgentCommand
+            {
+                CommandId = "cmd-start-after-pause",
+                AgentId = "agent-test",
+                Type = CommandType.StartJob,
+                PayloadJson = UpdateAgentJson.Serialize(new StartJobCommandPayload
+                {
+                    JobId = "job-after-maint-pause",
+                    MaestroConfirmed = true,
+                    Policy = UpdatePolicy.Default with
+                    {
+                        RequireMaestroManualConfirmation = false,
+                        PauseOnUserLogon = false,
+                    },
+                }),
+            },
+        ]);
+
+        await WaitUntilAsync(() => store.Saved.Any(item =>
+            item.Summary.State == UpdateJobState.Paused &&
+            item.Summary.PauseReason == PauseReason.MaintenanceWindow));
+        var paused = store.Saved[^1].Summary;
+        Assert.Equal("job-after-maint-pause", paused.JobId);
+        Assert.Equal(PauseReason.MaintenanceWindow, paused.PauseReason);
+        Assert.Null(paused.PauseUntil);
+        Assert.Equal(0, scanCount);
+    }
+
+    [Fact]
+    public async Task AutoPause_AfterCancellingPendingRolloutRows_StillPausesActiveJob()
+    {
+        await WithStoreAsync(async (store, _) =>
+        {
+            var starts = CreateStartService(store);
+            await AddAgentAsync(store, "pc-rollout-a");
+            await AddAgentAsync(store, "pc-rollout-b");
+            var policy = new UpdatePolicy
+            {
+                RolloutBatchSize = 1,
+                RolloutIntervalSeconds = 600,
+                MaintenanceWindowStart = "09:00",
+                MaintenanceWindowEnd = "17:00",
+            };
+            var start = await starts.StartAsync(
+                Request(["pc-rollout-a", "pc-rollout-b"], policy, "corr-cancel-pending"),
+                At(10, 0), At(10, 0), default);
+            Assert.Equal(200, start.StatusCode);
+            var jobIds = start.Response!.JobIds;
+            Assert.Equal(2, jobIds.Count);
+            var pendingJobId = jobIds[1];
+            var schedule = await store.GetRolloutScheduleAsync(pendingJobId);
+            Assert.NotNull(schedule);
+            Assert.Null(schedule!.DispatchedAt);
+            Assert.True(await store.CancelRolloutAsync(pendingJobId, At(10, 1)));
+
+            // 미발송 배치가 취소된 행만 남아 있으므로 이 작업도 창 밖 자동 일시정지 대상이다.
+            var pauseService = CreatePauseService(store);
+            Assert.Contains(pendingJobId, await pauseService.RunOnceAsync(At(17, 0), At(17, 0)));
+            Assert.Empty(await pauseService.RunOnceAsync(At(18, 0), At(18, 0)));
+        });
+    }
+
+    [Fact]
     public void DocsAndWiring_DescribeMaintenanceWindowAutoPause()
     {
         var program = Read("src/UpdateAgent.LabManager/Program.cs");

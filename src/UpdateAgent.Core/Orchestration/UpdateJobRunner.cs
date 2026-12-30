@@ -153,8 +153,17 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         await _control.WaitAsync(cancellationToken);
         try
         {
+            // 유지보수 창 자동 일시정지는 활성 작업이 없을 때 StartJob보다 먼저 도착할 수 있다.
+            // 이 경우 다음 시작 루프가 창 밖 일시정지 상태를 이어받아야 한다(서버의 maintenance_paused_at 1회성 보장).
+            // 수동 일시정지는 기존처럼 명시적 활성 작업이 없으면 no-op으로 처리되어 시작을 막지 않는다.
+            var preserveMaintenancePause = _pauseReason == PauseReason.MaintenanceWindow && !_manualPause;
             _startupPauseRequested = false;
             _startupCancelRequested = false;
+            if (!preserveMaintenancePause && _pauseReason == PauseReason.MaintenanceWindow && _manualPause)
+            {
+                _pauseReason = PauseReason.None;
+                _pausedSince = null;
+            }
 
             // _isRunning만으로는 부족하다. Paused/PendingReboot/Rebooting은 루프가 끝난 뒤에도
             // 비종료 상태로 남으므로, 이전 루프가 아직 끝나지 않았거나 현재/DB에 비종료 작업이
@@ -690,22 +699,32 @@ public sealed class UpdateJobRunner : IAsyncDisposable
         _current = context.ToDetail();
         _isRunning = true;
         // 시작(사전 점검) 중 도착한 취소/일시중지 의도는 루프 시작 시 지우지 않는다.
+        // 유지보수 창 자동 일시정지는 StartJob보다 먼저 도착할 수 있으므로 보존한다.
+        var pendingMaintenancePause = _pauseReason == PauseReason.MaintenanceWindow && !_manualPause;
         var startupCancel = _startupCancelRequested;
         var startupPause = _startupPauseRequested;
         _startupCancelRequested = false;
         _startupPauseRequested = false;
         _cancelRequested = startupCancel;
         if (!startupCancel) _forceCancelled = false;
-        // 서비스 재시작 후 복원된 수동 일시정지도 PauseUntil이 지나면 자동 재개한다.
+        // 재부팅 복귀 후 재개된 일시정지 작업은 PauseUntil이 지나면 자동 재개한다.
         var resumePaused = context.State == UpdateJobState.Paused;
-        _pauseReason = resumePaused ? context.PauseReason : startupPause ? PauseReason.Manual : PauseReason.None;
-        // PauseUntil은 마감 시각이지 일시중지 시작 시각이 아니다. 저장된 마감을 그대로
-        // _pausedSince로 쓰면 재시작할 때마다 최대 일시중지 시간이 다시 더해진다.
+        _pauseReason = resumePaused
+            ? context.PauseReason
+            : startupPause
+                ? PauseReason.Manual
+                : pendingMaintenancePause
+                    ? PauseReason.MaintenanceWindow
+                    : PauseReason.None;
+        // PauseUntil은 자동 재개 시각이지 일시정지 시작 시각이 아니다.
+        // 재부팅 후 남은 일시정지 시간이 다시 연장되지 않도록 기존 pausedSince를 유지한다.
         _pausedSince = resumePaused
             ? context.PauseUntil.HasValue && EffectiveMaxPauseHours(context.Policy) > 0
                 ? SubtractHoursSafely(context.PauseUntil.Value, EffectiveMaxPauseHours(context.Policy))
                 : UtcClock.Now
-            : startupPause ? UtcClock.Now : null;
+            : (startupPause || pendingMaintenancePause)
+                ? (_pausedSince ?? UtcClock.Now)
+                : null;
         _manualPause = startupPause || (resumePaused && context.PauseReason == PauseReason.Manual);
         _runCts = new CancellationTokenSource();
         var token = _runCts.Token;

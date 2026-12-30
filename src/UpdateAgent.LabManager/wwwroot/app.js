@@ -2138,7 +2138,29 @@ async function removeSelectedInstalled() {
 async function submitStart() {
   // 저장된 PC별 옵션을 쓰면 정책을 보내지 않는다(null). 서버가 개별 > 기본 순으로 해석한다.
   const useSaved = !!$('#p-use-saved-policy')?.checked;
-  const policy = useSaved ? null : readPolicyForm('p-');
+  let policy = useSaved ? null : readPolicyForm('p-');
+
+  // 시작 모달에는 단계적 롤아웃/유지보수 창 입력이 없다. 요청 정책을 보낼 때 서버 기본 정책의
+  // 해당 값을 병합하지 않으면 0/null로 덮어써져 PUT /api/admin/policy 설정이 무시된다.
+  if (policy) {
+    try {
+      const effective = await api('/api/admin/policy');
+      const defaults = effective?.policy;
+      if (defaults) {
+        policy = {
+          ...policy,
+          rolloutBatchSize: defaults.rolloutBatchSize ?? 0,
+          rolloutIntervalSeconds: defaults.rolloutIntervalSeconds ?? 0,
+          maintenanceWindowStart: defaults.maintenanceWindowStart ?? null,
+          maintenanceWindowEnd: defaults.maintenanceWindowEnd ?? null,
+          maxPauseHours: defaults.maxPauseHours ?? 0,
+        };
+      }
+    } catch (error) {
+      toast(`기본 정책을 불러오지 못했습니다: ${error.message}`, 'error');
+      return;
+    }
+  }
 
   // 저장 정책을 쓰지 않는 경우 업데이트 범위가 비어 있으면 시작하지 않는다.
   if (policy && !policy.includeSecurity && !policy.includeCritical && !policy.includeImportant &&

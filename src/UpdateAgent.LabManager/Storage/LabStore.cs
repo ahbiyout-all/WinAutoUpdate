@@ -2497,7 +2497,9 @@ public sealed class LabStore
                   AND j.maintenance_paused_at IS NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM job_rollout pending
-                      WHERE pending.job_id = j.job_id AND pending.dispatched_at IS NULL)
+                      WHERE pending.job_id = j.job_id
+                        AND pending.dispatched_at IS NULL
+                        AND pending.cancelled_at IS NULL)
                 ORDER BY j.updated_at, j.job_id;
                 """;
             select.Parameters.AddWithValue("$completed", (int)UpdateJobState.Completed);
