@@ -25,6 +25,7 @@
       <span id="snapshot-meta" class="muted small">최종 갱신: 없음 · 오래됨: 없음</span>
       <button id="refresh-button" class="btn">새로고침</button>
       <button id="monitor-button" class="btn btn-ghost">작업 현황 모니터</button>
+      <button id="agent-register-button" class="btn btn-ghost" title="등록된 PC를 확인하고 재이미징·폐기된 PC를 등록 해제합니다">에이전트 등록 관리</button>
       <button id="agent-update-button" class="btn btn-ghost" title="현재 대상 범위의 PC 에이전트를 최신 버전으로 원격 업데이트합니다">에이전트 업데이트</button>
       <button id="start-button" class="btn btn-primary" title="현재 대상 범위의 PC에 업데이트 작업을 시작합니다">업데이트 작업 시작</button>
     </div>
@@ -162,6 +163,35 @@
     <a href="https://github.com/ahbiyout-all/WinAutoUpdate/releases" target="_blank" rel="noopener noreferrer">릴리스</a>
     <a href="https://ahbiyoutvibe.blogspot.com/" target="_blank" rel="noopener noreferrer">공식 블로그</a>
   </footer>
+
+  <!-- 에이전트 등록 관리 -->
+  <div id="agent-register-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="agent-register-title">에이전트 등록 관리</h3>
+        <button id="agent-register-close" class="icon-btn" aria-label="닫기">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="detail-row"><span>등록 현황</span><span id="agent-register-summary" class="strong"></span></div>
+        <div class="muted small">학생 PC는 에이전트 서비스가 LabManager에 체크인하면 자동으로 등록됩니다.
+          등록 해제는 재이미징·폐기된 PC를 목록에서 정리하는 기능이며, 학생 PC에 설치된 에이전트 서비스는 제거하지 않습니다.
+          서비스가 계속 실행 중이면 다음 체크인에 다시 등록됩니다.</div>
+        <div class="row gap wrap register-tools">
+          <input id="agent-register-filter" class="filter-input" type="search" maxlength="128"
+            placeholder="PC 이름 · 에이전트 ID · IP 검색" aria-label="등록된 PC 검색" />
+          <span id="agent-register-filter-count" class="muted small"></span>
+        </div>
+        <div class="section-label">등록된 PC</div>
+        <div id="agent-register-list" class="item-list register-list"></div>
+        <p class="muted small">등록 해제 시 이 PC의 개별 업데이트 옵션, 무결성 기준선, 설치 업데이트 목록,
+          아직 전달되지 않은 명령과 예약된 단계적 롤아웃이 함께 정리됩니다. 완료된 작업 이력과 감사 로그는 보존됩니다.</p>
+        <div class="modal-foot">
+          <button id="agent-register-reload" class="btn">새로고침</button>
+          <button id="agent-register-done" class="btn">닫기</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- 작업 시작 -->
   <div id="start-modal" class="modal hidden">

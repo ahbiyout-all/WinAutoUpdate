@@ -398,6 +398,14 @@ select.text-input { appearance: auto; }
   align-items: center;
 }
 .item-error { grid-column: 1 / -1; color: #fca5a5; }
+.register-tools { align-items: center; margin: 12px 0 2px; }
+.register-tools .filter-input { flex: 1; min-width: 220px; }
+.register-list { max-height: 380px; overflow-y: auto; }
+.register-row { grid-template-columns: 1fr 150px auto; align-items: center; }
+.register-main { min-width: 0; }
+.register-main .mono { overflow-wrap: anywhere; }
+.register-seen { text-align: right; }
+.register-actions { display: flex; justify-content: flex-end; }
 .diagnosis-row {
   display: flex;
   flex-direction: column;

@@ -5542,3 +5542,17 @@ v0.1.24~v0.1.26 배포·검증 후 설치 관리자, 배포 스크립트/CI, 에
 - `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1050개 통과(신규 회귀 테스트 4개 포함).
 - `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
 - 문서 확인: 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.139).
+
+## 2027-01-01 v0.1.140 — 에이전트 등록 관리 창
+
+- 대시보드 상단에 **에이전트 등록 관리** 버튼과 모달 창을 추가했습니다. 등록된 PC 수(온라인/오프라인), PC 이름·에이전트 ID·IP·OS·에이전트 버전·온라인 상태·마지막 체크인·이탈 표시를 보여 주고 PC 이름/에이전트 ID/IP로 검색할 수 있으며, 5초 자동 새로고침 중에도 목록을 갱신합니다.
+- 각 PC의 **등록 해제** 버튼은 확인 창을 거쳐 기존 `DELETE /api/admin/agents/{agentId}` API를 호출합니다. 등록 해제 시 개별 업데이트 옵션·무결성 기준선·설치 업데이트 목록·미전달 명령·예약된 단계적 롤아웃이 정리되고 완료된 작업 이력은 보존됩니다. 학생 PC의 에이전트 서비스는 제거되지 않으며 서비스가 계속 실행 중이면 다음 체크인에 다시 등록됨을 창과 확인 창에 명시했습니다.
+- `DELETE /api/admin/agents/{agentId}` 감사 로그에 `agent-delete`(행위자 `teacher`, 대상 `<PC 이름>/<에이전트 ID>`, 상세 `PC 등록 해제`)를 기록하도록 추가했습니다.
+- 회귀 테스트 `AgentRegistrationManagementTests` 2개를 추가하고 `README.md`, `docs/DEPLOYMENT.md` 8-J, 버전 문서(0.1.140)를 갱신했습니다.
+
+### 검증
+
+- `dotnet build UpdateAgent.sln -c Release`: 경고 0, 오류 0.
+- `dotnet test tests/UpdateAgent.Tests/UpdateAgent.Tests.csproj -c Release`: 전체 1052개 통과(신규 회귀 테스트 2개 포함).
+- `node --check src/UpdateAgent.LabManager/wwwroot/app.js`: 구문 오류 없음.
+- 문서 확인: `docs/DEPLOYMENT.md` 8-J 에이전트 등록 관리 창, 두 Inno `.iss` UTF-8 BOM/CRLF 유지, 버전 동기화(0.1.140).

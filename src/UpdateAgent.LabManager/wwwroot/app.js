@@ -28,6 +28,8 @@ let installedAgent = null;
 let installedSnapshot = null;
 let installedSelected = new Set();
 let installedPollToken = 0;
+let agentRegisterRecords = [];
+let agentRegisterBusyId = null;
 
 const BULK_SCOPE_LABELS = {
   selected: '선택한 PC',
@@ -1075,6 +1077,10 @@ async function refresh() {
     renderOverview();
     renderOsFilter();
     renderAgents();
+    if (!$('#agent-register-modal')?.classList.contains('hidden')) {
+      agentRegisterRecords = agents;
+      renderAgentRegisterList();
+    }
     renderJobs();
     renderAudit();
     if (openJobId) await refreshJobDetail(openJobId, true);
@@ -1107,6 +1113,130 @@ function consumeDeepLink() {
 }
 
 // ---------------- 동작 ----------------
+
+async function openAgentRegisterDialog() {
+  $('#agent-register-modal')?.classList.remove('hidden');
+  const filter = $('#agent-register-filter');
+  if (filter) filter.value = '';
+  await reloadAgentRegisterList();
+}
+
+async function reloadAgentRegisterList() {
+  try {
+    agentRegisterRecords = (await api('/api/admin/agents')) || [];
+  } catch (error) {
+    toast(error.message || '에이전트 목록을 불러오지 못했습니다.', 'error');
+    renderAgentRegisterList();
+    return;
+  }
+  renderAgentRegisterList();
+}
+
+function agentRegisterMatches(record, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const agent = record?.agent || {};
+  return [agent.machineName, agent.agentId, agent.ipAddress]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(q));
+}
+
+function renderAgentRegisterList() {
+  const list = $('#agent-register-list');
+  if (!list) return;
+  const all = agentRegisterRecords || [];
+  const query = $('#agent-register-filter')?.value || '';
+  const rows = all.filter((record) => agentRegisterMatches(record, query));
+  const onlineCount = all.filter((record) => record.online === true).length;
+  const summary = $('#agent-register-summary');
+  if (summary) {
+    summary.textContent = `등록 ${all.length}대 · 온라인 ${onlineCount}대 · 오프라인 ${all.length - onlineCount}대`;
+  }
+  const filterCount = $('#agent-register-filter-count');
+  if (filterCount) {
+    filterCount.textContent = query.trim() ? `${rows.length}대 표시 / 전체 ${all.length}대` : '';
+  }
+
+  list.innerHTML = '';
+  if (all.length === 0) {
+    list.innerHTML = '<div class="empty">등록된 PC가 없습니다. 학생 PC에 서비스를 설치하고 LabManager 주소를 설정하세요.</div>';
+    return;
+  }
+  if (rows.length === 0) {
+    list.innerHTML = '<div class="empty">검색 조건에 맞는 PC가 없습니다.</div>';
+    return;
+  }
+
+  for (const record of rows) {
+    const agent = record.agent || {};
+    const telemetry = record.telemetry || {};
+    const os = agent.os || {};
+    const online = record.online === true;
+    const busy = agentRegisterBusyId === agent.agentId;
+    const [stateLabel, stateTone] = stateInfo(online ? telemetry.state || 'idle' : 'offline');
+    const departed = record.integrity?.departed === true ||
+      isStale(record.lastSeen, overview.snapshotAt || Date.now());
+
+    const row = el('div', 'item-row register-row');
+    const info = el('div', 'register-main');
+    info.innerHTML = `<div class="strong">${escapeHtml(agent.machineName || '이름 없음')} ${chip(stateLabel, stateTone)}${departed ? ` ${chip('이탈', 'red')}` : ''}</div>
+      <div class="muted small mono">${escapeHtml(agent.agentId || '')}${agent.ipAddress ? ` · ${escapeHtml(agent.ipAddress)}` : ''}</div>
+      <div class="muted small">${escapeHtml(os.shortName || os.productName || 'OS 정보 없음')}${agent.agentVersion ? ` · 에이전트 v${escapeHtml(agent.agentVersion)}` : ''}</div>`;
+    const seen = el('div', 'register-seen small');
+    seen.innerHTML = `<div>${escapeHtml(timeText(record.lastSeen))}</div>
+      <div class="muted">${escapeHtml(agoText(record.lastSeen))}</div>`;
+    const actions = el('div', 'register-actions');
+    const button = el('button', 'btn btn-mini btn-danger', busy ? '해제 중...' : '등록 해제');
+    button.disabled = agentRegisterBusyId !== null;
+    button.title = '이 PC를 등록 목록에서 해제합니다. 학생 PC의 에이전트 서비스는 제거되지 않습니다.';
+    button.addEventListener('click', async () => {
+      try {
+        await unregisterAgent(record);
+      } catch (error) {
+        toast(error.message || '등록 해제에 실패했습니다.', 'error');
+      }
+    });
+    actions.appendChild(button);
+    row.append(info, seen, actions);
+    list.appendChild(row);
+  }
+}
+
+async function unregisterAgent(record) {
+  const agent = record?.agent || {};
+  const agentId = agent.agentId || '';
+  if (!agentId) return;
+  const name = agent.machineName || agentId;
+  const message = [
+    `${name} (${agentId}) PC를 등록 목록에서 해제합니다.`,
+    '',
+    '· 이 PC의 개별 업데이트 옵션, 무결성 기준선, 설치 업데이트 목록,',
+    '  아직 전달되지 않은 명령과 예약된 단계적 롤아웃이 함께 정리됩니다.',
+    '· 완료된 작업 이력과 감사 로그는 보존됩니다.',
+    '· 학생 PC에 설치된 에이전트 서비스는 제거되지 않으며,',
+    '  서비스가 계속 실행 중이면 다음 체크인에 다시 등록됩니다.',
+    '',
+    '계속할까요?',
+  ].join('\n');
+  if (!confirm(message)) return;
+
+  agentRegisterBusyId = agentId;
+  renderAgentRegisterList();
+  try {
+    await api(`/api/admin/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+  } catch (error) {
+    agentRegisterBusyId = null;
+    await reloadAgentRegisterList();
+    throw error;
+  }
+  agentRegisterRecords = agentRegisterRecords.filter(
+    (item) => (item.agent?.agentId || '') !== agentId);
+  selected.delete(agentId);
+  toast(`${name} PC의 등록을 해제했습니다.`);
+  await refresh();
+  agentRegisterBusyId = null;
+  renderAgentRegisterList();
+}
 
 async function wakeAgent(agent) {
   const result = await api(`/api/admin/agents/${encodeURIComponent(agent.agentId)}/wake`, {
@@ -2697,6 +2827,20 @@ function wireEvents() {
       for (const record of visibleAgents()) selected.delete(record.agent.agentId);
     }
     renderAgents();
+  });
+  $('#agent-register-button')?.addEventListener('click', async () => {
+    try {
+      await openAgentRegisterDialog();
+    } catch (error) {
+      toast(error.message || '에이전트 등록 관리 창을 열지 못했습니다.', 'error');
+    }
+  });
+  $('#agent-register-close')?.addEventListener('click', () => $('#agent-register-modal')?.classList.add('hidden'));
+  $('#agent-register-done')?.addEventListener('click', () => $('#agent-register-modal')?.classList.add('hidden'));
+  $('#agent-register-reload')?.addEventListener('click', () => reloadAgentRegisterList());
+  $('#agent-register-filter')?.addEventListener('input', renderAgentRegisterList);
+  $('#agent-register-modal')?.addEventListener('click', (event) => {
+    if (event.target === $('#agent-register-modal')) $('#agent-register-modal')?.classList.add('hidden');
   });
   $('#commands-close')?.addEventListener('click', () => $('#commands-modal')?.classList.add('hidden'));
   $('#commands-reload')?.addEventListener('click', () => reloadCommands());

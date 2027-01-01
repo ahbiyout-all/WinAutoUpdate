@@ -488,6 +488,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 - [ ] 학생 PC 2~3대에 서비스 배포, 재부팅 후 자동 시작 및 체크인 확인
 - [ ] MSI 설치 → 업그레이드 → 제거 반복, `agent.json` 유지 및 데이터 보존 확인
 - [ ] MSI 설치 로그에 비밀값이 없는지 확인
+- [ ] **에이전트 등록 관리** 창에서 등록된 PC 목록·검색을 확인하고, 테스트 PC를 등록 해제한 뒤 감사 로그에 `agent-delete`가 남고 서비스가 실행 중이면 다음 체크인에 다시 등록되는지 확인
 - [ ] **작업 현황 모니터** 버튼으로 별도 창이 열리고 연결 상태가 '실시간 연결'로 표시되는지 확인
 - [ ] 모니터에서 대시보드와 동시에 작업 진행/체크인 변경이 즉시 반영되는지 확인 (`--monitor` 바로가기 포함)
 - [ ] 방화벽 프리셋 포트(기본 5080) 인바운드, 교사 PC 절전/종료 시 동작 정의
@@ -503,7 +504,7 @@ Maestro UI/API 자동화는 2단계로 미뤄져 있습니다.
 | POST | `/api/agents/checkin` | 에이전트 체크인/텔레메트리/명령 수신 |
 | GET | `/api/admin/overview` | 요약 통계 |
 | GET | `/api/admin/agents` | 에이전트 목록 |
-| DELETE | `/api/admin/agents/{id}` | 등록 해제(재이미징/폐기 PC 정리, 작업 이력 유지) |
+| DELETE | `/api/admin/agents/{id}` | 등록 해제(재이미징/폐기 PC 정리, 작업 이력 유지, 감사 로그 `agent-delete` / 대시보드 **에이전트 등록 관리** 창) |
 | GET | `/api/admin/agents/{id}` | 에이전트 상세 |
 | GET/POST | `/api/admin/agents/{id}/commands` | 명령 이력 조회(`status`=all/active/상태 이름, `from`·`to`·`limit`, `format=csv`)/발행 |
 | POST | `/api/admin/agents/{id}/commands/{commandId}/cancel` | 아직 전달 전인 대기 명령 취소 (전달/완료된 명령은 409) |

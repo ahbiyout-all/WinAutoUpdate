@@ -396,8 +396,15 @@ app.MapDelete("/api/admin/agents/{agentId}", async (
     LabStore labStore,
     CancellationToken cancellationToken) =>
 {
+    var agent = await labStore.GetAgentAsync(agentId, cancellationToken);
     var deleted = await labStore.DeleteAgentAsync(agentId, cancellationToken);
-    return deleted ? Results.NoContent() : Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+    if (!deleted) return Results.NotFound(new { error = "등록되지 않은 PC입니다." });
+
+    var canonicalId = AgentIdGuard.Canonical(agentId);
+    await labStore.AddAuditAsync(
+        "teacher", "agent-delete", $"{agent?.Agent.MachineName ?? canonicalId}/{canonicalId}",
+        "PC 등록 해제", cancellationToken);
+    return Results.NoContent();
 });
 
 // 리터럴 경로는 {agentId} 라우트보다 먼저 등록해야 한다.
